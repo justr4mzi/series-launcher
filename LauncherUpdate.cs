@@ -17,6 +17,7 @@ internal static class LauncherUpdate
 {
     private const string Exe = "Grand Theft Auto VI.exe";
     private const string Asset = "Grand-Theft-Auto-VI.exe";
+    private const string DottedAsset = "Grand.Theft.Auto.VI.exe";
     private const string Title = "Mise à jour Grand Theft Auto VI";
     private const string Repository = "justr4mzi/series-launcher";
     private static readonly string Installation = Path.Combine(LauncherFiles.Root, "launcher-location.txt");
@@ -49,7 +50,7 @@ internal static class LauncherUpdate
         foreach (var asset in release.GetProperty("assets").EnumerateArray())
         {
             string? name = asset.GetProperty("name").GetString();
-            if (name is not (Asset or Exe)) continue;
+            if (name is not (Exe or DottedAsset or Asset)) continue;
             var uri = new Uri($"https://github.com/{Repository}/releases/download/{tag}/{Uri.EscapeDataString(name)}");
             if (asset.GetProperty("state").GetString() != "uploaded" ||
                 asset.GetProperty("browser_download_url").GetString() != uri.AbsoluteUri ||
@@ -218,7 +219,9 @@ internal static class LauncherUpdate
     public static void Remember(string path)
     {
         string name = Path.GetFileName(path);
-        if (!name.Equals(Exe, StringComparison.OrdinalIgnoreCase) && !name.Equals(Asset, StringComparison.OrdinalIgnoreCase)) return;
+        if (!name.Equals(Exe, StringComparison.OrdinalIgnoreCase) &&
+            !name.Equals(DottedAsset, StringComparison.OrdinalIgnoreCase) &&
+            !name.Equals(Asset, StringComparison.OrdinalIgnoreCase)) return;
         try
         {
             Directory.CreateDirectory(LauncherFiles.Root);

@@ -1,6 +1,6 @@
 # Series Launcher — v1.0.0
 
-La version publique repart à **1.0.0**. Télécharge `Grand-Theft-Auto-VI.exe` et place-le où tu veux, par exemple sur le Bureau. Le lanceur autonome Windows x64 inclut le Trailer 1, l’habillage et les moteurs AMD et NVIDIA. Il utilise un dossier de jeu choisi localement : aucun fichier du jeu ni aucune sauvegarde n’est fourni.
+La version publique repart à **1.0.0**. Télécharge **Grand Theft Auto VI.exe** et place-le où tu veux, par exemple sur le Bureau. Le lanceur autonome Windows x64 inclut le Trailer 1, l’habillage et les moteurs AMD et NVIDIA. Il utilise un dossier de jeu choisi localement : aucun fichier du jeu ni aucune sauvegarde n’est fourni.
 
 ## Interface et démarrage
 

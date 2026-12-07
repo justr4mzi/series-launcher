@@ -8,4 +8,4 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
 
-Incrémenter `Version` dans `Launcher.csproj` à chaque nouvelle publication. Distribuer l’EXE produit sous le nom `Grand-Theft-Auto-VI.exe` dans une release stable `vX.Y.Z`. Le tag doit correspondre à la version du fichier. Le lanceur vérifie le nom, l’URL, la taille et l’empreinte indiqués par GitHub, ainsi que la version du binaire téléchargé.
+Incrémenter `Version` dans `Launcher.csproj` à chaque nouvelle publication. Distribuer l’EXE produit sous le nom `Grand Theft Auto VI.exe` dans une release stable `vX.Y.Z`. Le tag doit correspondre à la version du fichier. Le lanceur accepte aussi les noms avec points ou tirets et vérifie l’URL, la taille et l’empreinte indiqués par GitHub, ainsi que la version du binaire téléchargé.
