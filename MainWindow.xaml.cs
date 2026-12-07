@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private string? importPath;
     private bool importIsZip;
     private LauncherUpdate.Release? availableUpdate;
+    private bool updateOfferPending;
     private bool checkingNvidia;
 
     public MainWindow()
@@ -143,14 +144,44 @@ public partial class MainWindow : Window
             availableUpdate = await LauncherUpdate.Check(executable);
             if (IsLoaded && availableUpdate is { } update)
             {
-                InstallUpdate.Content = $"Installer la mise à jour {update.Version.ToString(3)}";
-                InstallUpdate.Visibility = Visibility.Visible;
+                ShowUpdate.Content = $"Mise à jour {update.Version.ToString(3)} disponible";
+                ShowUpdate.Visibility = Visibility.Visible;
+                updateOfferPending = true;
+                OpenUpdateOffer();
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException or KeyNotFoundException)
         {
             // Offline and unavailable releases leave the launcher usable.
         }
+    }
+
+    private void OpenUpdateOffer()
+    {
+        if (busy || checkingNvidia || ImportOverlay.Visibility == Visibility.Visible || availableUpdate is not { } update) return;
+        updateOfferPending = false;
+        UpdateDescription.Text = $"La version {update.Version.ToString(3)} est disponible sur GitHub. Installe-la pour mettre à jour le lanceur et le rouvrir automatiquement.";
+        UpdateProgress.Visibility = Visibility.Collapsed;
+        UpdateOverlay.Visibility = Visibility.Visible;
+        MainContent.IsEnabled = false;
+        InstallUpdate.Focus();
+    }
+
+    private void ShowUpdateOffer(object sender, RoutedEventArgs e) => OpenUpdateOffer();
+
+    private void DismissUpdate(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        UpdateOverlay.Visibility = Visibility.Collapsed;
+        MainContent.IsEnabled = true;
+        ShowUpdate.Focus();
+    }
+
+    private void UpdateKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || busy) return;
+        DismissUpdate(sender, e);
+        e.Handled = true;
     }
 
     private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
@@ -160,19 +191,32 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            Status.Text = "Téléchargement de la mise à jour…";
+            UpdateProgress.Value = 0;
+            UpdateProgress.Visibility = Visibility.Visible;
+            UpdateDescription.Text = "Téléchargement depuis GitHub…";
             await LauncherUpdate.DownloadAndStart(update, executable, new Progress<int>(percent =>
-                Status.Text = $"Téléchargement de la mise à jour… {percent} %"));
+            {
+                UpdateProgress.Value = percent;
+                UpdateDescription.Text = percent == 100 ? "Vérification et préparation de la mise à jour…" :
+                    $"Téléchargement depuis GitHub… {percent} %";
+            }));
             restarting = true;
             busy = false;
             System.Windows.Application.Current.Shutdown();
         }
-        catch (InvalidOperationException ex) { Status.Text = ex.Message; }
+        catch (InvalidOperationException ex) { UpdateDescription.Text = ex.Message; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or OperationCanceledException or UnauthorizedAccessException or Win32Exception)
         {
-            Status.Text = "Mise à jour interrompue. Le lanceur actuel est toujours disponible.";
+            UpdateDescription.Text = "Mise à jour interrompue. Tu peux réessayer ou continuer avec la version actuelle.";
         }
-        finally { if (!restarting) SetBusy(false); }
+        finally
+        {
+            if (!restarting)
+            {
+                UpdateProgress.Visibility = Visibility.Collapsed;
+                SetBusy(false);
+            }
+        }
     }
 
     private async Task CheckNvidia()
@@ -197,6 +241,7 @@ public partial class MainWindow : Window
             checkingNvidia = false;
             Play.IsEnabled = true;
             if (IsLoaded && (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) _ = CheckNvidia();
+            if (IsLoaded && updateOfferPending) OpenUpdateOffer();
         }
     }
 
@@ -424,8 +469,11 @@ public partial class MainWindow : Window
     private void SetBusy(bool value)
     {
         busy = value;
-        MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible;
+        MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible;
+        InstallUpdate.IsEnabled = !value;
+        LaterUpdate.IsEnabled = !value;
         UpdateTrailer();
+        if (!value && updateOfferPending) OpenUpdateOffer();
     }
 
     private async void PlayGame(object sender, RoutedEventArgs e)
@@ -437,11 +485,17 @@ public partial class MainWindow : Window
         var size = (SizeChoice)Resolution.SelectedItem;
         launchInProgress = true;
         SetBusy(true);
+        LaunchProgress.IsIndeterminate = true;
+        LaunchProgress.Visibility = Visibility.Visible;
         Status.Text = "Préparation du premier lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
+        string? progressPath = null;
         try
         {
             string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine));
             ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, saved);
+            progressPath = Path.Combine(LauncherFiles.Root, $"shader-progress-{Guid.NewGuid():N}.txt");
+            using (File.Create(progressPath)) { }
+            info.Environment["LARP_LAUNCHER_SHADER_PROGRESS"] = progressPath;
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
             using var process = Process.Start(info) ?? throw new InvalidOperationException("Le moteur n’a pas démarré.");
             while (!process.HasExited)
@@ -453,6 +507,7 @@ public partial class MainWindow : Window
                     Close();
                     return;
                 }
+                RefreshLaunchProgress(progressPath);
                 await Task.Delay(350);
             }
             Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{process.ExitCode:X8}).";
@@ -465,8 +520,32 @@ public partial class MainWindow : Window
         finally
         {
             launchInProgress = false;
+            LaunchProgress.Visibility = Visibility.Collapsed;
+            if (progressPath is not null)
+            {
+                try { File.Delete(progressPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
             if (IsLoaded) SetBusy(false);
         }
+    }
+
+    private void RefreshLaunchProgress(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            string[] fields = reader.ReadToEnd().Split(' ');
+            if (fields is not [var prepared, var queued, var stage] ||
+                !long.TryParse(prepared, out long done) || !long.TryParse(queued, out long total) ||
+                total <= 0 || done < 0 || done > total) return;
+            LaunchProgress.IsIndeterminate = false;
+            LaunchProgress.Value = done * 100.0 / total;
+            string label = stage == "cache" ? "Chargement du cache shaders" : "Préparation des shaders";
+            Status.Text = $"{label}…\n{done:N0} / {total:N0} pipelines";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private void ShowImport(object sender, RoutedEventArgs e)
@@ -519,6 +598,7 @@ public partial class MainWindow : Window
         ImportOverlay.Visibility = Visibility.Collapsed;
         MainContent.IsEnabled = !busy;
         if (!busy) ImportButton.Focus();
+        if (updateOfferPending) OpenUpdateOffer();
     }
 
     private void CancelSaveImport(object sender, RoutedEventArgs e) => CloseImport();

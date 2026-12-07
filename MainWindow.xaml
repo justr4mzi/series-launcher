@@ -167,7 +167,10 @@
                         <Button Content="Choisir le dossier…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock x:Name="Status" Height="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
+                     <TextBlock x:Name="Status" Height="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
+                     <ProgressBar x:Name="LaunchProgress" Height="6" Margin="24,0" Visibility="Collapsed"
+                                  IsIndeterminate="True" Foreground="#D579C4" Background="#452B46"
+                                  AutomationProperties.Name="Progression du lancement du jeu" />
                 </StackPanel>
                 <Border Grid.Column="2" VerticalAlignment="Center" MaxHeight="552"
                         Background="#F019131F" BorderBrush="#784F74" BorderThickness="1" CornerRadius="14">
@@ -257,10 +260,28 @@
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
-                 <Button x:Name="InstallUpdate" Content="Installer la mise à jour" Style="{StaticResource FooterLink}"
-                         HorizontalAlignment="Right" Margin="0,0,8,0" Visibility="Collapsed" Click="InstallUpdate_Click" />
-            </DockPanel>
-        </Grid>
+                 <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
+                         HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
+                         Visibility="Collapsed" Click="ShowUpdateOffer" />
+             </DockPanel>
+         </Grid>
+         <Grid x:Name="UpdateOverlay" Visibility="Collapsed" Background="#AA090710" PreviewKeyDown="UpdateKeyDown"
+               KeyboardNavigation.TabNavigation="Cycle">
+             <Border Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
+                     Background="#211926" BorderBrush="#9B6596" BorderThickness="1" CornerRadius="14">
+                 <StackPanel>
+                     <TextBlock Text="Mise à jour disponible" FontSize="22" FontWeight="SemiBold" />
+                     <TextBlock x:Name="UpdateDescription" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,10,0,16" />
+                     <ProgressBar x:Name="UpdateProgress" Height="6" Visibility="Collapsed" Foreground="#D579C4" Background="#452B46"
+                                  AutomationProperties.Name="Progression du téléchargement" />
+                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                         <Button x:Name="LaterUpdate" Content="Plus tard" Click="DismissUpdate" />
+                         <Button x:Name="InstallUpdate" Content="Installer" Click="InstallUpdate_Click" Margin="8,0,0,0"
+                                 Background="#623354" BorderBrush="#F0A3D9" />
+                     </StackPanel>
+                 </StackPanel>
+             </Border>
+         </Grid>
         <Grid x:Name="ImportOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="ImportKeyDown"
               KeyboardNavigation.TabNavigation="Cycle">
             <Border Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
@@ -281,7 +302,7 @@
                 </StackPanel>
             </Border>
         </Grid>
-        <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,6,0,0" Orientation="Horizontal"
+        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0" Orientation="Horizontal"
                     shell:WindowChrome.IsHitTestVisibleInChrome="True">
             <Button Click="Minimize" Width="32" Height="28" Padding="0" BorderThickness="0" Background="#58231B2A"
                     ToolTip="Réduire" AutomationProperties.Name="Réduire" Content="&#x2212;" />
