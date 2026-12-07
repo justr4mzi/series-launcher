@@ -148,9 +148,6 @@ internal static class LauncherUpdate
     public static void RegisterStartMenu(string executable)
     {
         string name = Path.GetFileName(executable);
-        if (!name.Equals(Exe, StringComparison.OrdinalIgnoreCase) &&
-            !name.Equals(Asset, StringComparison.OrdinalIgnoreCase)) return;
-
         object? shell = null;
         object? link = null;
         try
@@ -166,7 +163,6 @@ internal static class LauncherUpdate
             string current = shortcut.TargetPath;
             if (current.Equals(executable, StringComparison.OrdinalIgnoreCase)) return;
             if (File.Exists(current) && (!IsLauncher(current) ||
-                Path.GetFileName(current).Equals(Exe, StringComparison.OrdinalIgnoreCase) &&
                 !name.Equals(Exe, StringComparison.OrdinalIgnoreCase))) return;
 
             shortcut.TargetPath = executable;
