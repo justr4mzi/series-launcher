@@ -68,9 +68,23 @@ public partial class App : Application
             return;
         }
 
-        if (executable is not null) LauncherUpdate.Remember(executable);
-        new MainWindow().Show();
-        if (e.Args is ["--finish-update", var cleanup]) await LauncherUpdate.CleanDownload(cleanup);
+        if (executable is not null)
+        {
+            LauncherUpdate.Remember(executable);
+            LauncherUpdate.RegisterStartMenu(executable);
+        }
+        var window = new MainWindow();
+        if (executable is not null && e.Args is ["--finish-update", var cleanup])
+        {
+            LauncherUpdate.RefreshInstalledIcon(executable);
+            async void FinishUpdate(object? sender, EventArgs args)
+            {
+                window.ContentRendered -= FinishUpdate;
+                await LauncherUpdate.CleanDownload(cleanup, executable);
+            }
+            window.ContentRendered += FinishUpdate;
+        }
+        window.Show();
     }
 
     private static bool TryAcquire(Mutex mutex)

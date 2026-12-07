@@ -33,6 +33,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        try
+        {
+            if (LauncherFiles.MediaPath("gta.ico") is { } icon)
+            {
+                Icon = BitmapFrame.Create(new Uri(icon), BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
+                Title = "Grand Theft Auto VI";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Windows can still use the icon embedded in the EXE.
+        }
         UpdateTrailer();
         var area = SystemParameters.WorkArea;
         Width = Math.Min(Width, area.Width - 24);
@@ -89,11 +101,6 @@ public partial class MainWindow : Window
             _ = CheckNvidia();
             Poster.Source = ReadImage("poster.jpg");
             Logo.Source = ReadImage("logo-download.png");
-            if (LauncherFiles.MediaPath("gta.ico") is { } icon)
-            {
-                Icon = BitmapFrame.Create(new Uri(icon));
-                Title = "Grand Theft Auto VI";
-            }
             if (Logo.Source is not null)
             {
                 Logo.Visibility = Visibility.Visible;
@@ -233,9 +240,21 @@ public partial class MainWindow : Window
 
     private void InputChanged(object sender, SelectionChangedEventArgs e)
     {
-        bool supportsMouse = InputMode.SelectedItem is InputChoice { Mode: not "pad" };
+        var choice = InputMode.SelectedItem as InputChoice;
+        bool supportsMouse = choice is { Mode: not "pad" };
         MouseOptionsButton.Visibility = supportsMouse ? Visibility.Visible : Visibility.Collapsed;
         if (!supportsMouse) MouseOptions.Visibility = Visibility.Collapsed;
+        if (!ready || choice is null || saved.Input == choice.Key) return;
+        try
+        {
+            var config = saved with { Input = choice.Key };
+            LauncherFiles.Save(config);
+            saved = config;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Le mode de commandes n’a pas pu être mémorisé.";
+        }
     }
 
     private void ToggleMouseOptions(object sender, RoutedEventArgs e)
@@ -362,6 +381,17 @@ public partial class MainWindow : Window
         {
             Status.Text = "Le réglage du son n’a pas pu être mémorisé.";
         }
+    }
+
+    private void TrailerViewportChanged(object sender, SizeChangedEventArgs e)
+    {
+        const double aspect = 16.0 / 9;
+        double width = Math.Max(e.NewSize.Width, e.NewSize.Height * aspect);
+        double height = width / aspect;
+        TrailerFrame.Width = width;
+        TrailerFrame.Height = height;
+        Canvas.SetLeft(TrailerFrame, (e.NewSize.Width - width) / 2);
+        Canvas.SetTop(TrailerFrame, (e.NewSize.Height - height) / 2);
     }
 
     private void UpdateTrailer()

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -120,13 +121,65 @@ internal static class LauncherUpdate
         else Start(target, "--finish-update", cleanup);
     }
 
-    public static async Task CleanDownload(string path)
+    public static async Task CleanDownload(string path, string target)
     {
-        if (!IsDownloadedUpdate(path)) return;
-        for (int attempt = 0; attempt < 10 && File.Exists(path); attempt++)
+        if (!IsDownloadedUpdate(path) || !IsLauncher(path) || !IsLauncher(target) || VersionOf(path) != VersionOf(target)) return;
+        string backup = target + ".previous";
+        bool removeBackup = IsLauncher(backup) && VersionOf(backup) < VersionOf(target);
+        for (int attempt = 0; attempt < 10; attempt++)
         {
+            if (removeBackup) TryDelete(backup);
             TryDelete(path);
-            if (File.Exists(path)) await Task.Delay(250);
+            if (!File.Exists(path) && (!removeBackup || !File.Exists(backup))) return;
+            await Task.Delay(250);
+        }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern void SHChangeNotify(int eventId, uint flags, string item, IntPtr reserved);
+
+    public static void RefreshInstalledIcon(string path)
+    {
+        const int updateItem = 0x00002000;
+        const uint pathW = 0x0005;
+        SHChangeNotify(updateItem, pathW, path, IntPtr.Zero);
+    }
+
+    public static void RegisterStartMenu(string executable)
+    {
+        string name = Path.GetFileName(executable);
+        if (!name.Equals(Exe, StringComparison.OrdinalIgnoreCase) &&
+            !name.Equals(Asset, StringComparison.OrdinalIgnoreCase)) return;
+
+        object? shell = null;
+        object? link = null;
+        try
+        {
+            string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (string.IsNullOrEmpty(programs) || shellType is null) return;
+            Directory.CreateDirectory(programs);
+            string path = Path.Combine(programs, "Grand Theft Auto 6 (GTA 6).lnk");
+            shell = Activator.CreateInstance(shellType);
+            link = ((dynamic)shell!).CreateShortcut(path);
+            dynamic shortcut = link!;
+            string current = shortcut.TargetPath;
+            if (current.Equals(executable, StringComparison.OrdinalIgnoreCase)) return;
+            if (File.Exists(current) && (!IsLauncher(current) ||
+                Path.GetFileName(current).Equals(Exe, StringComparison.OrdinalIgnoreCase) &&
+                !name.Equals(Exe, StringComparison.OrdinalIgnoreCase))) return;
+
+            shortcut.TargetPath = executable;
+            shortcut.WorkingDirectory = Path.GetDirectoryName(executable)!;
+            shortcut.IconLocation = executable + ",0";
+            shortcut.Description = "Grand Theft Auto VI — GTA 6";
+            shortcut.Save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException) { }
+        finally
+        {
+            if (link is not null) Marshal.FinalReleaseComObject(link);
+            if (shell is not null) Marshal.FinalReleaseComObject(shell);
         }
     }
 
@@ -256,6 +309,7 @@ internal static class LauncherUpdate
                 throw new IOException("Copie de la mise à jour incomplète.");
             EnsureGameClosed();
             File.Replace(staged, target, backup, true);
+            RefreshInstalledIcon(target);
         }
         finally
         {

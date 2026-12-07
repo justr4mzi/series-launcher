@@ -162,6 +162,7 @@ internal static class LauncherFiles
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
         env["LARP_CONTROLS"] = input.Mode;
         env["LARP_PROMPTS"] = input.Prompts;
+        if (input.Key == "auto") env["LARP_LAUNCHER_LAST_INPUT"] = Path.Combine(Root, "last-input.txt");
         env["LARP_LAUNCHER_MOUSE_OPTIONS"] = "1";
         env["LARP_MOUSE_SENS"] = config.MouseSensitivity.ToString(CultureInfo.InvariantCulture);
         env["LARP_ADS_SENS"] = config.AimSensitivity.ToString(CultureInfo.InvariantCulture);

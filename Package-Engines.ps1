@@ -48,18 +48,18 @@ foreach ($engine in 'amd', 'nvidia') {
         $patch = "$sources\changes.patch"
         git -C $src -c core.safecrlf=false diff --binary --output=$patch HEAD
         if ($LASTEXITCODE) { throw 'Git diff failed' }
-        if (Test-Path -LiteralPath "$src\crates\larp-gpu\src\xefg.rs") {
-            $xefgPatch = "$sources\xefg.patch"
-            if (!(git -C $src ls-files -- crates/larp-gpu/src/xefg.rs)) {
-                git -C $src -c core.safecrlf=false diff --no-index --binary --output=$xefgPatch -- /dev/null crates/larp-gpu/src/xefg.rs
-                if ($LASTEXITCODE -ne 1 -or !(Test-Path -LiteralPath $xefgPatch)) { throw 'XeFG source missing' }
+        foreach ($file in 'crates/larp-gpu/src/xefg.rs', 'crates/larp-hle/src/modules/gameinput/last_input.rs') {
+            if ((Test-Path -LiteralPath (Join-Path $src $file)) -and !(git -C $src ls-files -- $file)) {
+                $newFilePatch = Join-Path $sources ([IO.Path]::GetFileNameWithoutExtension($file) + '.patch')
+                git -C $src -c core.safecrlf=false diff --no-index --binary --output=$newFilePatch -- /dev/null $file
+                if ($LASTEXITCODE -ne 1 -or !(Test-Path -LiteralPath $newFilePatch)) { throw "Could not package source: $file" }
             }
         }
         $commit = git -C $src rev-parse HEAD
         @"
 LarpCity v1.2.4 - $engine launcher build, base $commit
 Upstream: https://github.com/larpcity/larp
-Extract larp-base.zip and apply changes.patch and, if present, xefg.patch with git apply.
+Extract larp-base.zip and apply changes.patch, then any additional .patch files, with git apply.
 Build: cargo build --locked --release -p larp (Windows x64, with dxc available).
 Release builds use --remap-path-prefix for the workspace and the build account's home directory.
 Set LARP_BUILD_ICON to the path to the optional Windows icon before building.
