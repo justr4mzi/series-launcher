@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Grand Theft Auto VI</AssemblyName>
+    <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
+    <Version>1.2.0</Version>
+    <RootNamespace>LeonidaLauncher</RootNamespace>
+    <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PrivateAssets)' == 'true'">
+    <EmbeddedResource Include="logo-download.png" LogicalName="logo-download.png" />
+    <EmbeddedResource Include="poster.jpg" LogicalName="poster.jpg" />
+    <EmbeddedResource Include="gta.ico" LogicalName="gta.ico" />
+    <EmbeddedResource Include="trailer.mp4" LogicalName="trailer.mp4" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
+    <EmbeddedResource Include="amd.zip" LogicalName="amd.zip" />
+    <EmbeddedResource Include="nvidia.zip" LogicalName="nvidia.zip" />
+  </ItemGroup>
+</Project>

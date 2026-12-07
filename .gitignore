@@ -1,0 +1,20 @@
+﻿# Build outputs and local/private packages
+bin/
+obj/
+final/
+publish/
+publish-*/
+release-*/
+update/
+$preview/
+engine-stage-*/
+*.zip
+*.mp4
+poster.jpg
+logo-download.png
+gta.ico
+trailer-first-frames.png
+*.tmp
+
+# Local test and user data
+.vs/

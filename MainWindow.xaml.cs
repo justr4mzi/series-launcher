@@ -1,0 +1,530 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.ComponentModel;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using Forms = System.Windows.Forms;
+
+namespace LeonidaLauncher;
+
+public partial class MainWindow : Window
+{
+    private Preferences saved = LauncherFiles.Load();
+    private string gameFolder = "";
+    private bool ready;
+    private bool busy;
+    private bool trailerReady;
+    private bool launchInProgress;
+    private string? importPath;
+    private bool importIsZip;
+    private LauncherUpdate.Release? availableUpdate;
+    private bool checkingNvidia;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        UpdateTrailer();
+        var area = SystemParameters.WorkArea;
+        Width = Math.Min(Width, area.Width - 24);
+        Height = Math.Min(Height, area.Height - 24);
+        Left = area.Left + (area.Width - Width) / 2;
+        Top = area.Top + (area.Height - Height) / 2;
+        Loaded += Initialize;
+        StateChanged += (_, _) => UpdateTrailer();
+        Closing += (_, e) =>
+        {
+            if (busy) e.Cancel = true;
+        };
+    }
+
+    private async void Initialize(object sender, RoutedEventArgs e)
+    {
+        Loaded -= Initialize;
+        try
+        {
+            gameFolder = saved.GameFolder;
+            Fullscreen.IsChecked = saved.Fullscreen;
+            MouseSensitivity.Value = saved.MouseSensitivity;
+            AimSensitivity.Value = saved.AimSensitivity;
+            InvertMouseY.IsChecked = saved.InvertMouseY;
+            InvertWheel.IsChecked = saved.InvertWheel;
+            InputMode.ItemsSource = LauncherFiles.InputChoices;
+            InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
+
+            var cards = Hardware.Cards();
+            var choices = new[]
+            {
+                new GraphicsChoice("AMD", cards.FirstOrDefault(c => c.Engine == "amd")),
+                new GraphicsChoice("NVIDIA", cards.FirstOrDefault(c => c.Engine == "nvidia"))
+            };
+            Gpu.ItemsSource = choices;
+            Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card is not null && (c.Card.Engine == saved.Gpu || c.Card.Key == saved.Gpu)) ??
+                               choices.FirstOrDefault(c => c.Card == cards.FirstOrDefault() && c.Card is not null) ?? choices[0];
+            var monitorNames = Hardware.MonitorNames();
+            var screens = Forms.Screen.AllScreens.Select(screen => new Display(screen, monitorNames.GetValueOrDefault(screen.DeviceName))).ToArray();
+            Monitor.ItemsSource = screens;
+            Monitor.SelectedItem = screens.FirstOrDefault(s => s.Key == saved.Screen) ??
+                                   screens.FirstOrDefault(s => s.Screen.Primary) ?? screens.FirstOrDefault();
+            PopulateResolutions(saved.Resolution);
+            ready = true;
+            RefreshGraphicsOptions();
+
+            if (!HasGame())
+            {
+                ShowMissingGame();
+            }
+            if (cards.Count == 0) Status.Text = "Aucune carte AMD Radeon ou NVIDIA GeForce détectée.";
+
+            _ = CheckUpdates();
+            _ = CheckNvidia();
+            Poster.Source = ReadImage("poster.jpg");
+            Logo.Source = ReadImage("logo-download.png");
+            if (LauncherFiles.MediaPath("gta.ico") is { } icon)
+            {
+                Icon = BitmapFrame.Create(new Uri(icon));
+                Title = "Grand Theft Auto VI";
+            }
+            if (Logo.Source is not null)
+            {
+                Logo.Visibility = Visibility.Visible;
+                NeutralLogo.Visibility = Visibility.Collapsed;
+            }
+            string? trailerPath = await LauncherFiles.TrailerPath();
+            if (!IsLoaded) return;
+            if (trailerPath is null)
+            {
+                Sound.Visibility = Visibility.Collapsed;
+                return;
+            }
+            Trailer.Source = new Uri(trailerPath);
+            trailerReady = true;
+            UpdateTrailer();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status.Text = "Le lanceur n’a pas pu préparer ses fichiers locaux.";
+        }
+    }
+
+    private static BitmapImage? ReadImage(string file)
+    {
+        string? path = LauncherFiles.MediaPath(file);
+        if (path is null) return null;
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.UriSource = new Uri(path);
+        image.EndInit();
+        return image;
+    }
+
+    private async Task CheckUpdates()
+    {
+        if (Environment.ProcessPath is not { } executable) return;
+        try
+        {
+            availableUpdate = await LauncherUpdate.Check(executable);
+            if (IsLoaded && availableUpdate is { } update)
+            {
+                InstallUpdate.Content = $"Installer la mise à jour {update.Version.ToString(3)}";
+                InstallUpdate.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException or IOException or InvalidOperationException or KeyNotFoundException)
+        {
+            // Offline and unavailable releases leave the launcher usable.
+        }
+    }
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy || checkingNvidia || availableUpdate is not { } update || Environment.ProcessPath is not { } executable) return;
+        bool restarting = false;
+        SetBusy(true);
+        try
+        {
+            Status.Text = "Téléchargement de la mise à jour…";
+            await LauncherUpdate.DownloadAndStart(update, executable, new Progress<int>(percent =>
+                Status.Text = $"Téléchargement de la mise à jour… {percent} %"));
+            restarting = true;
+            busy = false;
+            System.Windows.Application.Current.Shutdown();
+        }
+        catch (InvalidOperationException ex) { Status.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or OperationCanceledException or UnauthorizedAccessException or Win32Exception)
+        {
+            Status.Text = "Mise à jour interrompue. Le lanceur actuel est toujours disponible.";
+        }
+        finally { if (!restarting) SetBusy(false); }
+    }
+
+    private async Task CheckNvidia()
+    {
+        if (busy || checkingNvidia || Gpu.SelectedItem is not GraphicsChoice { Card: { } gpu } ||
+            NvidiaProfile.RecommendedMiB(gpu) == 0 || LauncherFiles.GameRunning()) return;
+        checkingNvidia = true;
+        Play.IsEnabled = false;
+        try
+        {
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine));
+            if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
+            string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName), gpu);
+            if (IsLoaded && result is not null) SettingsError.Text = result;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (IsLoaded) SettingsError.Text = "Impossible de préparer le profil NVIDIA.";
+        }
+        finally
+        {
+            checkingNvidia = false;
+            Play.IsEnabled = true;
+            if (IsLoaded && (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) _ = CheckNvidia();
+        }
+    }
+
+    private bool HasGame() => !string.IsNullOrWhiteSpace(gameFolder) &&
+        File.Exists(Path.Combine(gameFolder, LauncherFiles.GameName));
+
+    private void ShowMissingGame() => MissingGame.Visibility = Visibility.Visible;
+
+    private void PopulateResolutions(string preferred)
+    {
+        if (Monitor.SelectedItem is not Display display) return;
+        var modes = new[] { new SizeChoice(1920, 1080), new SizeChoice(2560, 1440), new SizeChoice(3840, 2160) };
+        Resolution.ItemsSource = modes;
+        Resolution.SelectedItem = modes.FirstOrDefault(s => s.Key == preferred) ??
+                                  modes.LastOrDefault(s => s.Width <= display.Width && s.Height <= display.Height) ?? modes[0];
+    }
+
+    private void RefreshGraphicsOptions()
+    {
+        var choice = Gpu.SelectedItem as GraphicsChoice;
+        SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
+    }
+
+    private void MonitorChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ready) PopulateResolutions("");
+    }
+
+    private void GpuChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice previous)
+            saved = previous.Name == "NVIDIA" ? saved with { NvidiaXeFg = XeFg.IsChecked == true } : saved with { XeFg = XeFg.IsChecked == true };
+        bool nvidia = (Gpu.SelectedItem as GraphicsChoice)?.Name == "NVIDIA";
+        XeFg.IsChecked = nvidia ? saved.NvidiaXeFg : saved.XeFg;
+        if (ready)
+        {
+            RefreshGraphicsOptions();
+            _ = CheckNvidia();
+        }
+    }
+
+    private void InputChanged(object sender, SelectionChangedEventArgs e)
+    {
+        bool supportsMouse = InputMode.SelectedItem is InputChoice { Mode: not "pad" };
+        MouseOptionsButton.Visibility = supportsMouse ? Visibility.Visible : Visibility.Collapsed;
+        if (!supportsMouse) MouseOptions.Visibility = Visibility.Collapsed;
+    }
+
+    private void ToggleMouseOptions(object sender, RoutedEventArgs e)
+    {
+        bool show = MouseOptions.Visibility != Visibility.Visible;
+        MouseOptions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) MouseOptions.BringIntoView();
+    }
+
+    private void ResetMouseOptions(object sender, RoutedEventArgs e)
+    {
+        var defaults = new Preferences();
+        MouseSensitivity.Value = defaults.MouseSensitivity;
+        AimSensitivity.Value = defaults.AimSensitivity;
+        InvertMouseY.IsChecked = defaults.InvertMouseY;
+        InvertWheel.IsChecked = defaults.InvertWheel;
+    }
+
+    private void BrowseGame(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = $"Choisis le dossier contenant {LauncherFiles.GameName}" };
+        if (picker.ShowDialog(this) != true) return;
+        if (!File.Exists(Path.Combine(picker.FolderName, LauncherFiles.GameName)))
+        {
+            GameFolderError.Text = $"Le fichier {LauncherFiles.GameName} est absent de ce dossier.";
+            ShowMissingGame();
+            return;
+        }
+        gameFolder = picker.FolderName;
+        try
+        {
+            var config = saved with { GameFolder = gameFolder };
+            LauncherFiles.Save(config);
+            saved = config;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Le dossier choisi n’a pas pu être mémorisé.";
+        }
+        GameFolderError.Text = "";
+        MissingGame.Visibility = Visibility.Collapsed;
+        SettingsError.Text = "";
+    }
+
+    private void ShowFolders(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+        button.ContextMenu.IsOpen = true;
+    }
+
+    private void OpenCacheFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Cache);
+
+    private void OpenSaveFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Saves);
+
+    private void OpenDataFolder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            using var explorer = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            Status.Text = "Impossible d’ouvrir ce dossier.";
+        }
+    }
+
+    private bool StoreSettings(bool requireGame = false)
+    {
+        string? error = null;
+        if (requireGame && !HasGame())
+        {
+            ShowMissingGame();
+            return false;
+        }
+        else if (Gpu.SelectedItem is not GraphicsChoice { Card: not null }) error = "Choisis une carte graphique détectée sur ce PC.";
+        else if (Monitor.SelectedItem is not Display || Resolution.SelectedItem is not SizeChoice)
+            error = "Choisis l’écran et sa définition de sortie.";
+
+        if (error is null && Gpu.SelectedItem is GraphicsChoice { Card: { } gpu } && Monitor.SelectedItem is Display monitor && Resolution.SelectedItem is SizeChoice size)
+        {
+            var config = saved with
+            {
+                GameFolder = gameFolder, Gpu = gpu.Engine, Screen = monitor.Key, Resolution = size.Key,
+                Fullscreen = Fullscreen.IsChecked == true,
+                XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
+                NvidiaXeFg = gpu.Engine == "nvidia" ? XeFg.IsChecked == true : saved.NvidiaXeFg,
+                Input = ((InputChoice)InputMode.SelectedItem).Key,
+                MouseSensitivity = Math.Round(MouseSensitivity.Value, 2),
+                AimSensitivity = Math.Round(AimSensitivity.Value, 2),
+                InvertMouseY = InvertMouseY.IsChecked == true,
+                InvertWheel = InvertWheel.IsChecked == true
+            };
+            try
+            {
+                LauncherFiles.Save(config);
+                saved = config;
+                SettingsError.Text = "";
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                error = "Impossible d’enregistrer les réglages sur ce compte Windows.";
+            }
+        }
+        SettingsError.Text = error;
+        return false;
+    }
+
+    private void SaveSettings(object sender, RoutedEventArgs e)
+    {
+        if (!StoreSettings()) return;
+        Status.Text = "Réglages enregistrés.";
+    }
+
+    private void ToggleSound(object sender, RoutedEventArgs e)
+    {
+        saved = saved with { Muted = !saved.Muted };
+        UpdateTrailer();
+        try { LauncherFiles.Save(saved); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Le réglage du son n’a pas pu être mémorisé.";
+        }
+    }
+
+    private void UpdateTrailer()
+    {
+        Trailer.IsMuted = saved.Muted;
+        SoundWaves.Visibility = saved.Muted ? Visibility.Collapsed : Visibility.Visible;
+        SoundCross.Visibility = saved.Muted ? Visibility.Visible : Visibility.Collapsed;
+        Sound.ToolTip = saved.Muted ? "Réactiver le son du trailer" : "Couper le son du trailer";
+        AutomationProperties.SetName(Sound, (string)Sound.ToolTip);
+        if (!trailerReady) return;
+        if (launchInProgress) Trailer.Stop();
+        else if (WindowState == WindowState.Minimized) Trailer.Pause();
+        else Trailer.Play();
+    }
+
+    private void TrailerEnded(object sender, RoutedEventArgs e)
+    {
+        Trailer.Position = TimeSpan.Zero;
+        UpdateTrailer();
+    }
+
+    private void TrailerFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        trailerReady = false;
+        Trailer.Visibility = Visibility.Hidden;
+        Sound.IsEnabled = false;
+        Sound.ToolTip = "La lecture vidéo est indisponible sur ce PC.";
+    }
+
+    private void SetBusy(bool value)
+    {
+        busy = value;
+        MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible;
+        UpdateTrailer();
+    }
+
+    private async void PlayGame(object sender, RoutedEventArgs e)
+    {
+        if (busy || checkingNvidia || !StoreSettings(requireGame: true)) return;
+        if (LauncherFiles.GameRunning()) { Status.Text = "Un jeu est déjà en cours. Ferme-le avant de relancer."; return; }
+        var gpu = ((GraphicsChoice)Gpu.SelectedItem).Card!;
+        var monitor = (Display)Monitor.SelectedItem;
+        var size = (SizeChoice)Resolution.SelectedItem;
+        launchInProgress = true;
+        SetBusy(true);
+        Status.Text = "Préparation du premier lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
+        try
+        {
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine));
+            ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, saved);
+            if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Le moteur n’a pas démarré.");
+            while (!process.HasExited)
+            {
+                process.Refresh();
+                if (process.MainWindowHandle != IntPtr.Zero)
+                {
+                    busy = false;
+                    Close();
+                    return;
+                }
+                await Task.Delay(350);
+            }
+            Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{process.ExitCode:X8}).";
+        }
+        catch (InvalidOperationException ex) { Status.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+        {
+            Status.Text = "Impossible de préparer ou de lancer le moteur sur ce PC.";
+        }
+        finally
+        {
+            launchInProgress = false;
+            if (IsLoaded) SetBusy(false);
+        }
+    }
+
+    private void ShowImport(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        bool gameRunning = LauncherFiles.GameRunning();
+        importPath = null;
+        ImportDescription.Text = gameRunning ? "Ferme le jeu avant d’importer une sauvegarde." : "Choisis un ZIP ou un dossier de sauvegarde Xbox LARP.";
+        ImportChoices.Visibility = gameRunning ? Visibility.Collapsed : Visibility.Visible;
+        ImportSource.Visibility = Visibility.Collapsed;
+        ConfirmImport.Visibility = Visibility.Collapsed;
+        CancelImport.Content = gameRunning ? "Fermer" : "Annuler";
+        ImportOverlay.Visibility = Visibility.Visible;
+        MainContent.IsEnabled = false;
+        (gameRunning ? CancelImport : ImportZip).Focus();
+    }
+
+    private void BrowseSaveZip(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choisir une sauvegarde Xbox LARP",
+            Filter = "Sauvegarde ZIP (*.zip)|*.zip",
+            CheckFileExists = true
+        };
+        if (picker.ShowDialog(this) == true) SelectImport(picker.FileName, true);
+    }
+
+    private void BrowseSaveFolder(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choisir le dossier de sauvegarde Xbox LARP" };
+        if (picker.ShowDialog(this) == true) SelectImport(picker.FolderName, false);
+    }
+
+    private void SelectImport(string path, bool isZip)
+    {
+        importPath = path;
+        importIsZip = isZip;
+        ImportDescription.Text = "La sauvegarde en place, s’il y en a une, sera conservée en secours.";
+        ImportChoices.Visibility = Visibility.Collapsed;
+        ImportSource.Text = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        ImportSource.ToolTip = path;
+        ImportSource.Visibility = Visibility.Visible;
+        ConfirmImport.Visibility = Visibility.Visible;
+        ConfirmImport.Focus();
+    }
+
+    private void CloseImport()
+    {
+        ImportOverlay.Visibility = Visibility.Collapsed;
+        MainContent.IsEnabled = !busy;
+        if (!busy) ImportButton.Focus();
+    }
+
+    private void CancelSaveImport(object sender, RoutedEventArgs e) => CloseImport();
+
+    private void ImportKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            CloseImport();
+            e.Handled = true;
+        }
+    }
+
+    private async void InstallSave(object sender, RoutedEventArgs e)
+    {
+        if (busy || importPath is not string path) return;
+        bool isZip = importIsZip;
+        SetBusy(true);
+        CloseImport();
+        Status.Text = "Vérification de la sauvegarde…";
+        try
+        {
+            bool backup = await Task.Run(() => SaveImport.Install(path, isZip));
+            Status.Text = backup ? "Sauvegarde importée. Copie de secours conservée." : "Sauvegarde importée.";
+        }
+        catch (InvalidDataException ex) { Status.Text = ex.Message; }
+        catch (InvalidOperationException ex) { Status.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible d’importer la sauvegarde. Vérifie le dossier ou le ZIP sélectionné.";
+        }
+        finally { SetBusy(false); }
+    }
+
+    private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
+
+}

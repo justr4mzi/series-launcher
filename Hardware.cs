@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Forms = System.Windows.Forms;
+
+namespace LeonidaLauncher;
+
+internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint Subsystem, string Name, ulong DedicatedVideoBytes)
+{
+    public string Engine => Vendor == 0x1002 ? "amd" : "nvidia";
+    public string Key => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
+}
+
+internal sealed record GraphicsChoice(string Name, GraphicsCard? Card)
+{
+    public override string ToString() => Name;
+}
+
+internal sealed record Display(Forms.Screen Screen, string? Model = null)
+{
+    public string Key => Screen.DeviceName;
+    public int Width => Screen.Bounds.Width;
+    public int Height => Screen.Bounds.Height;
+    public string Label
+    {
+        get
+        {
+            string number = Key.Replace(@"\\.\DISPLAY", "Écran ");
+            return string.IsNullOrWhiteSpace(Model) ? $"{number} ({Width} × {Height})" : $"{number} ({Model})";
+        }
+    }
+    public override string ToString() => Label;
+}
+
+internal sealed record SizeChoice(int Width, int Height)
+{
+    public string Key => $"{Width}x{Height}";
+    public override string ToString() => $"{Width} × {Height}";
+}
+
+internal static class Hardware
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DisplayPath
+    {
+        public long SourceAdapter;
+        public uint SourceId, SourceMode, SourceFlags;
+        // DISPLAYCONFIG_PATH_TARGET_INFO starts at offset 20 and uses 4-byte alignment.
+        public uint TargetAdapterLow;
+        public int TargetAdapterHigh;
+        public uint TargetId, TargetMode, OutputTechnology, Rotation, Scaling;
+        public uint RefreshNumerator, RefreshDenominator, ScanLineOrdering, Available, TargetFlags;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct DisplayNameHeader
+    {
+        public uint Type, Size, AdapterLow;
+        public int AdapterHigh;
+        public uint Id;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplaySourceName
+    {
+        public DisplayNameHeader Header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string GdiName;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayTargetName
+    {
+        public DisplayNameHeader Header;
+        public uint Flags, OutputTechnology;
+        public ushort EdidManufacturer, EdidProduct;
+        public uint ConnectorInstance;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string FriendlyName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DevicePath;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+
+    [DllImport("user32.dll")]
+    private static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] DisplayPath[] entries, ref uint modes, IntPtr modeInfo, IntPtr topology);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    private static extern int GetDisplaySourceName(ref DisplaySourceName name);
+
+    [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+    private static extern int GetDisplayTargetName(ref DisplayTargetName name);
+
+    public static Dictionary<string, string> MonitorNames()
+    {
+        const uint activePaths = 2;
+        const int bufferTooSmall = 122;
+        const int modeInfoSize = 64; // sizeof(DISPLAYCONFIG_MODE_INFO)
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(activePaths, out uint count, out uint modes) != 0 || count == 0) break;
+            var paths = new DisplayPath[count];
+            IntPtr modeInfo = Marshal.AllocHGlobal(checked((int)modes * modeInfoSize));
+            int status;
+            try { status = QueryDisplayConfig(activePaths, ref count, paths, ref modes, modeInfo, IntPtr.Zero); }
+            finally { Marshal.FreeHGlobal(modeInfo); }
+            if (status == bufferTooSmall) continue;
+            if (status != 0) break;
+            for (int i = 0; i < count; i++)
+            {
+                var path = paths[i];
+                var source = new DisplaySourceName { Header = new DisplayNameHeader
+                {
+                    Type = 1, Size = (uint)Marshal.SizeOf<DisplaySourceName>(), Id = path.SourceId,
+                    AdapterLow = (uint)path.SourceAdapter, AdapterHigh = (int)(path.SourceAdapter >> 32)
+                } };
+                var target = new DisplayTargetName { Header = new DisplayNameHeader
+                {
+                    Type = 2, Size = (uint)Marshal.SizeOf<DisplayTargetName>(), Id = path.TargetId,
+                    AdapterLow = path.TargetAdapterLow, AdapterHigh = path.TargetAdapterHigh
+                } };
+                if (GetDisplaySourceName(ref source) != 0 || GetDisplayTargetName(ref target) != 0 ||
+                    string.IsNullOrWhiteSpace(source.GdiName) || string.IsNullOrWhiteSpace(target.FriendlyName)) continue;
+                string model = target.FriendlyName.Trim();
+                if (!names.TryAdd(source.GdiName, model) && !names[source.GdiName].Contains(model, StringComparison.OrdinalIgnoreCase))
+                    names[source.GdiName] += " / " + model;
+            }
+            break;
+        }
+        return names;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetKeyboardLayout(uint threadId);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyExW(uint code, uint mapType, IntPtr layout);
+
+    public static bool IsAzerty()
+    {
+        IntPtr layout = GetKeyboardLayout(0);
+        return MapVirtualKeyExW(0x11, 3, layout) == 'Z' && MapVirtualKeyExW(0x1e, 3, layout) == 'Q' &&
+               MapVirtualKeyExW(0x1f, 3, layout) == 'S' && MapVirtualKeyExW(0x20, 3, layout) == 'D';
+    }
+
+    [DllImport("dxgi.dll")]
+    private static extern int CreateDXGIFactory2(uint flags, in Guid iid, out IntPtr factory);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct AdapterDescription
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Name;
+        public uint Vendor, Device, Subsystem, Revision;
+        public nuint DedicatedVideo, DedicatedSystem, SharedSystem;
+        public uint LuidLow;
+        public int LuidHigh;
+        public uint Flags;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int EnumAdapter(IntPtr self, uint index, uint preference, in Guid iid, out IntPtr adapter);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetDescription(IntPtr self, out AdapterDescription description);
+
+    private static T Method<T>(IntPtr instance, int slot) where T : Delegate =>
+        Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size));
+
+    public static List<GraphicsCard> Cards()
+    {
+        var result = new List<GraphicsCard>();
+        var factoryId = new Guid("c1b6694f-ff09-44a9-b03c-77900a0a1d17");
+        var adapterId = new Guid("29038f61-3839-4626-91fd-086879011a05");
+        if (CreateDXGIFactory2(0, in factoryId, out IntPtr factory) < 0)
+            return result;
+
+        try
+        {
+            // Same order as LARP: IDXGIFactory6::EnumAdapterByGpuPreference, HIGH_PERFORMANCE.
+            var enumerate = Method<EnumAdapter>(factory, 29);
+            for (uint index = 0; enumerate(factory, index, 2, in adapterId, out IntPtr adapter) >= 0; index++)
+            {
+                try
+                {
+                    // IDXGIAdapter1::GetDesc1.
+                    if (Method<GetDescription>(adapter, 10)(adapter, out var desc) >= 0 &&
+                        (desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de)
+                        result.Add(new GraphicsCard(index, desc.Vendor, desc.Device, desc.Subsystem, desc.Name.Trim(), (ulong)desc.DedicatedVideo));
+                }
+                finally { Marshal.Release(adapter); }
+            }
+        }
+        finally { Marshal.Release(factory); }
+        return result;
+    }
+}
