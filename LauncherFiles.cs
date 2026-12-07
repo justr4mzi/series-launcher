@@ -17,7 +17,10 @@ internal sealed record Preferences(
     string Input = "auto", double MouseSensitivity = 0.5, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false);
 
-internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts);
+internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
+{
+    public override string ToString() => Label;
+}
 
 internal static class LauncherFiles
 {
@@ -60,9 +63,14 @@ internal static class LauncherFiles
         Directory.CreateDirectory(Assets);
         if (!File.Exists(path) || new FileInfo(path).Length != source.Length)
         {
-            string staged = path + ".new";
-            using (var output = File.Create(staged)) source.CopyTo(output);
-            File.Move(staged, path, true);
+            string staged = path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                using (var output = File.Create(staged)) source.CopyTo(output);
+                if (!File.Exists(path) || new FileInfo(path).Length != source.Length)
+                    File.Move(staged, path, true);
+            }
+            finally { File.Delete(staged); }
         }
         return path;
     }

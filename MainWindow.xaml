@@ -34,6 +34,22 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="FolderMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#FFF5FC" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Row" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#49364D" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="FooterButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Height" Value="36" />
             <Setter Property="Padding" Value="12,0" />
@@ -168,12 +184,15 @@
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
                              <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
                              <TextBlock Text="Commandes" Style="{StaticResource FieldLabel}" />
-                             <DockPanel Margin="0,4,0,10">
-                                 <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Content="⚙" FontSize="17" Width="37" Height="37"
-                                         Margin="6,0,0,0" Padding="0" Click="ToggleMouseOptions" ToolTip="Réglages clavier-souris"
-                                         AutomationProperties.Name="Réglages clavier-souris" />
-                                 <ComboBox x:Name="InputMode" Margin="0" DisplayMemberPath="Label" SelectionChanged="InputChanged"
-                                           AutomationProperties.Name="Commandes" />
+                              <DockPanel Margin="0,4,0,10">
+                                  <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Content="Souris" Style="{StaticResource FooterLink}"
+                                          Margin="9,0,0,0" Padding="3,8" Click="ToggleMouseOptions" ToolTip="Réglages clavier-souris"
+                                          AutomationProperties.Name="Réglages clavier-souris" />
+                                  <ComboBox x:Name="InputMode" Margin="0" SelectionChanged="InputChanged" AutomationProperties.Name="Commandes">
+                                      <ComboBox.ItemTemplate>
+                                          <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                                      </ComboBox.ItemTemplate>
+                                  </ComboBox>
                              </DockPanel>
                              <Border x:Name="MouseOptions" Visibility="Collapsed" Background="#211926" BorderBrush="#614965"
                                      BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
@@ -213,11 +232,19 @@
                 <Button DockPanel.Dock="Left" Style="{StaticResource FooterLink}" Content="⋯" Margin="12,0,0,0" Padding="6,8"
                         ToolTip="Dossiers du lanceur" AutomationProperties.Name="Dossiers du lanceur" Click="ShowFolders">
                     <Button.ContextMenu>
-                        <ContextMenu Background="#251E2C" Foreground="#FFF5FC" BorderBrush="#614965">
-                            <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
-                            <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
-                            <Separator />
-                            <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
+                            <ContextMenu Background="#251E2C" BorderBrush="#614965" BorderThickness="1" Padding="4"
+                                         ItemContainerStyle="{StaticResource FolderMenuItem}">
+                                <ContextMenu.Template>
+                                    <ControlTemplate TargetType="ContextMenu">
+                                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="7">
+                                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </ContextMenu.Template>
+                                <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
+                                <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
+                                <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>

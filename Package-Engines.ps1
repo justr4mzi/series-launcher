@@ -61,6 +61,8 @@ LarpCity v1.2.4 - $engine launcher build, base $commit
 Upstream: https://github.com/larpcity/larp
 Extract larp-base.zip and apply changes.patch and, if present, xefg.patch with git apply.
 Build: cargo build --locked --release -p larp (Windows x64, with dxc available).
+Release builds use --remap-path-prefix for the workspace and the build account's home directory.
+Set LARP_BUILD_ICON to the path to the optional Windows icon before building.
 See LICENSE.txt and the upstream source's build instructions for details.
 "@ | Set-Content -LiteralPath "$sources\BUILD.txt" -Encoding UTF8
 
