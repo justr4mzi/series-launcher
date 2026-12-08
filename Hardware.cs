@@ -8,6 +8,7 @@ namespace LeonidaLauncher;
 internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint Subsystem, string Name, ulong DedicatedVideoBytes)
 {
     public string Engine => Vendor == 0x1002 ? "amd" : "nvidia";
+    public bool IsRtx50 => Vendor == 0x10de && System.Text.RegularExpressions.Regex.IsMatch(Name, @"\bGeForce\s+RTX\s+50[0-9]{2}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     public string Key => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
 }
 

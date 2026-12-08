@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -20,25 +21,74 @@ internal static class LauncherUpdate
     private const string DottedAsset = "Grand.Theft.Auto.VI.exe";
     private const string Title = "Mise à jour Grand Theft Auto VI";
     private const string Repository = "justr4mzi/series-launcher";
+    public const string ReleasesPage = $"https://github.com/{Repository}/releases/latest";
     private static readonly string Installation = Path.Combine(LauncherFiles.Root, "launcher-location.txt");
     private static readonly string Downloads = Path.Combine(LauncherFiles.Root, "updates");
     private static readonly HttpClient Client = new() { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal sealed record Release(Version Version, Uri Download, long Size, string Digest);
+    internal sealed record Release(Version Version, Uri Download, long Size, string Digest, bool RequiresLogin);
 
     public static async Task<Release?> Check(string executable)
     {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
-        request.Headers.UserAgent.ParseAdd("SeriesLauncher/1.0");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var uri = new Uri($"https://api.github.com/repos/{Repository}/releases/latest");
+        var current = VersionOf(executable);
+        using var request = ReleaseRequest(uri, "application/vnd.github+json");
         using var response = await Client.SendAsync(request, limit.Token);
-        if (!response.IsSuccessStatusCode) return null;
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(limit.Token));
-        return FindRelease(json.RootElement, VersionOf(executable));
+        if (response.IsSuccessStatusCode) return await ReadRelease(response, requiresLogin: false);
+        if (response.StatusCode != System.Net.HttpStatusCode.NotFound) return null;
+
+        string? token = await GitHubToken(limit.Token);
+        if (token is null) return null;
+        using var privateRequest = ReleaseRequest(uri, "application/vnd.github+json", token);
+        using var privateResponse = await Client.SendAsync(privateRequest, limit.Token);
+        return privateResponse.IsSuccessStatusCode ? await ReadRelease(privateResponse, requiresLogin: true) : null;
+
+        async Task<Release?> ReadRelease(HttpResponseMessage reply, bool requiresLogin)
+        {
+            using var json = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(limit.Token));
+            return FindRelease(json.RootElement, current, requiresLogin);
+        }
     }
 
-    internal static Release? FindRelease(JsonElement release, Version current)
+    private static HttpRequestMessage ReleaseRequest(Uri uri, string accept, string? token = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.UserAgent.ParseAdd("SeriesLauncher/1.0");
+        request.Headers.Accept.ParseAdd(accept);
+        if (token is not null) request.Headers.Authorization = new("Bearer", token);
+        return request;
+    }
+
+    private static async Task<string?> GitHubToken(CancellationToken cancellation)
+    {
+        var info = new ProcessStartInfo("gh.exe")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System)
+        };
+        foreach (string arg in new[] { "auth", "token", "--hostname", "github.com" }) info.ArgumentList.Add(arg);
+        info.Environment["GH_PROMPT_DISABLED"] = "1";
+        try
+        {
+            using var gh = Process.Start(info);
+            if (gh is null) return null;
+            var output = gh.StandardOutput.ReadToEndAsync(cancellation);
+            var error = gh.StandardError.ReadToEndAsync(cancellation);
+            try { await Task.WhenAll(gh.WaitForExitAsync(cancellation), output, error); }
+            catch (OperationCanceledException)
+            {
+                try { gh.Kill(); }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
+                throw;
+            }
+            string token = (await output).Trim();
+            return gh.ExitCode == 0 && token.Length > 0 && token.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') ? token : null;
+        }
+        catch (Win32Exception) { return null; }
+    }
+
+    internal static Release? FindRelease(JsonElement release, Version current, bool requiresLogin = false)
     {
         if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) return null;
         string? tag = release.GetProperty("tag_name").GetString();
@@ -57,9 +107,14 @@ internal static class LauncherUpdate
                 !asset.GetProperty("size").TryGetInt64(out long size) || size is <= 0 or > 1_073_741_824 ||
                 !asset.TryGetProperty("digest", out var digestValue)) continue;
             string? digest = digestValue.GetString();
-            if (digest is { Length: 71 } && digest.StartsWith("sha256:", StringComparison.Ordinal) &&
-                digest[7..].All(Uri.IsHexDigit))
-                return new Release(version, uri, size, digest[7..]);
+            if (digest is not { Length: 71 } || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
+                !digest[7..].All(Uri.IsHexDigit)) continue;
+            if (requiresLogin)
+            {
+                if (!asset.TryGetProperty("id", out var assetId) || !assetId.TryGetInt64(out long id) || id <= 0) continue;
+                uri = new Uri(FormattableString.Invariant($"https://api.github.com/repos/{Repository}/releases/assets/{id}"));
+            }
+            return new Release(version, uri, size, digest[7..], requiresLogin);
         }
         return null;
     }
@@ -74,7 +129,11 @@ internal static class LauncherUpdate
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-            using var response = await Client.GetAsync(release.Download, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            string? token = release.RequiresLogin ? await GitHubToken(limit.Token) : null;
+            if (release.RequiresLogin && token is null)
+                throw new InvalidOperationException("Connecte-toi de nouveau à GitHub CLI ou télécharge la mise à jour depuis le menu ⋯.");
+            using var request = ReleaseRequest(release.Download, "application/octet-stream", token);
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             response.EnsureSuccessStatusCode();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var input = await response.Content.ReadAsStreamAsync(limit.Token))

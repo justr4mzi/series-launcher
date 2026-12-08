@@ -14,8 +14,9 @@ namespace LeonidaLauncher;
 internal sealed record Preferences(
     string GameFolder = "", string Gpu = "", string Screen = "", string Resolution = "",
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
-    string Input = "auto", double MouseSensitivity = 0.5, double AimSensitivity = 1,
-    bool InvertMouseY = false, bool InvertWheel = false);
+    string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
+    bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
+    string InstallDestination = "");
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
 {
@@ -205,6 +206,7 @@ internal static class LauncherFiles
         env["LARP_PROMPTS"] = input.Prompts;
         if (input.Key == "auto") env["LARP_LAUNCHER_LAST_INPUT"] = Path.Combine(Root, "last-input.txt");
         env["LARP_LAUNCHER_MOUSE_OPTIONS"] = "1";
+        if (Hardware.IsAzerty()) env["LARP_LAUNCHER_AZERTY"] = "1";
         env["LARP_MOUSE_SENS"] = config.MouseSensitivity.ToString(CultureInfo.InvariantCulture);
         env["LARP_ADS_SENS"] = config.AimSensitivity.ToString(CultureInfo.InvariantCulture);
         env["LARP_MOUSE_INVERT_Y"] = config.InvertMouseY ? "1" : "0";
@@ -235,7 +237,6 @@ internal static class LauncherFiles
             env["LARP_REFLEX"] = "off";
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
-            if (Hardware.IsAzerty()) env["LARP_LAUNCHER_AZERTY"] = "1";
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
@@ -245,10 +246,17 @@ internal static class LauncherFiles
             env["LARP_BORDERLESS_COMPOSED"] = "1";
             env["LARP_OPT_SKIP_EMPTY_LISTS"] = "0";
         }
-        else
+        else if (gpu.IsRtx50)
         {
             env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
             env["LARP_UPSCALER"] = "dlss";
+            env["LARP_FRAME_GENERATOR"] = "dlss";
+            env["LARP_FRAME_GENERATION"] = config.DlssTriple ? "3x" : "2x";
+            env["LARP_REFLEX"] = "on";
+        }
+        else
+        {
+            env["LARP_UPSCALER"] = "fsr";
             SetFrameGeneration(env, config.NvidiaXeFg);
             if (config.NvidiaXeFg) env["LARP_REFLEX"] = "off";
         }

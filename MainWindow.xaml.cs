@@ -6,6 +6,7 @@ using System.Linq;
 using System.ComponentModel;
 using System.Net.Http;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -30,6 +31,9 @@ public partial class MainWindow : Window
     private LauncherUpdate.Release? availableUpdate;
     private bool updateOfferPending;
     private bool checkingNvidia;
+    private GameInstall? gameInstaller;
+    private string installDestination = "";
+    private CancellationTokenSource? gameDownload;
 
     public MainWindow()
     {
@@ -57,7 +61,11 @@ public partial class MainWindow : Window
         StateChanged += (_, _) => UpdateTrailer();
         Closing += (_, e) =>
         {
-            if (busy) e.Cancel = true;
+            if (busy)
+            {
+                gameDownload?.Cancel();
+                e.Cancel = true;
+            }
         };
     }
 
@@ -72,6 +80,7 @@ public partial class MainWindow : Window
             AimSensitivity.Value = saved.AimSensitivity;
             InvertMouseY.IsChecked = saved.InvertMouseY;
             InvertWheel.IsChecked = saved.InvertWheel;
+            DlssTriple.IsChecked = saved.DlssTriple;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
@@ -159,7 +168,8 @@ public partial class MainWindow : Window
 
     private void OpenUpdateOffer()
     {
-        if (busy || checkingNvidia || ImportOverlay.Visibility == Visibility.Visible || availableUpdate is not { } update) return;
+        if (busy || checkingNvidia || GameInstallOverlay.Visibility == Visibility.Visible ||
+            ImportOverlay.Visibility == Visibility.Visible || availableUpdate is not { } update) return;
         updateOfferPending = false;
         UpdateDescription.Text = $"La version {update.Version.ToString(3)} est disponible sur GitHub. Installe-la pour mettre à jour le lanceur et le rouvrir automatiquement.";
         UpdateProgress.Visibility = Visibility.Collapsed;
@@ -249,7 +259,120 @@ public partial class MainWindow : Window
     private bool HasGame() => !string.IsNullOrWhiteSpace(gameFolder) &&
         File.Exists(Path.Combine(gameFolder, LauncherFiles.GameName));
 
-    private void ShowMissingGame() => MissingGame.Visibility = Visibility.Visible;
+    private void ShowMissingGame()
+    {
+        MissingGame.Visibility = Visibility.Visible;
+        try { gameInstaller ??= GameInstall.Load(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
+        {
+            GameFolderError.Text = "La source d’installation est indisponible sur ce lanceur.";
+        }
+        ShowGameInstall.Visibility = gameInstaller is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ShowInstaller(object sender, RoutedEventArgs e)
+    {
+        if (busy || gameInstaller is null) return;
+        if (string.IsNullOrWhiteSpace(installDestination))
+            installDestination = string.IsNullOrWhiteSpace(saved.InstallDestination) ? gameInstaller.DefaultDestination() : saved.InstallDestination;
+        RefreshInstallDestination();
+        GameInstallOverlay.Visibility = Visibility.Visible;
+        MainContent.IsEnabled = false;
+        StartGameInstall.Focus();
+    }
+
+    private void RefreshInstallDestination()
+    {
+        if (gameInstaller is null) return;
+        InstallFolder.Text = installDestination;
+        GameInstallProgress.Visibility = Visibility.Collapsed;
+        StartGameInstall.IsEnabled = true;
+        try
+        {
+            long free = gameInstaller.FreeSpace(installDestination);
+            GameInstallStatus.Text = $"{GameInstall.FormatSize(gameInstaller.Size)} à télécharger · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            StartGameInstall.IsEnabled = false;
+            GameInstallStatus.Text = "Choisis un disque local disponible qui accepte les fichiers de plus de 4 Go.";
+        }
+    }
+
+    private void BrowseInstallFolder(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choisis le dossier où installer le jeu" };
+        if (picker.ShowDialog(this) != true) return;
+        installDestination = GameInstall.Destination(picker.FolderName);
+        RefreshInstallDestination();
+    }
+
+    private void DismissInstaller(object sender, RoutedEventArgs e)
+    {
+        if (gameDownload is not null)
+        {
+            gameDownload.Cancel();
+            return;
+        }
+        GameInstallOverlay.Visibility = Visibility.Collapsed;
+        SetBusy(false);
+    }
+
+    private async void InstallGame(object sender, RoutedEventArgs e)
+    {
+        if (busy || gameInstaller is null) return;
+        GameInstall installer = gameInstaller;
+        string destination = installDestination;
+        using var cancellation = new CancellationTokenSource();
+        gameDownload = cancellation;
+        SetBusy(true);
+        ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = false;
+        CloseGameInstall.Content = "Mettre en pause";
+        GameInstallStatus.Text = "Vérification de l’espace disponible…";
+        GameInstallProgress.Value = 0;
+        GameInstallProgress.IsIndeterminate = true;
+        GameInstallProgress.Visibility = Visibility.Visible;
+        try
+        {
+            var preference = saved with { InstallDestination = destination };
+            LauncherFiles.Save(preference);
+            saved = preference;
+            var progress = new Progress<GameInstall.Progress>(sample =>
+            {
+                if (gameDownload != cancellation) return;
+                GameInstallProgress.IsIndeterminate = sample.Message is not null && sample.Bytes == 0;
+                GameInstallProgress.Value = sample.Bytes * 100.0 / installer.Size;
+                string volume = $"{GameInstall.FormatSize(sample.Bytes)} / {GameInstall.FormatSize(installer.Size)}";
+                if (sample.Message is { } message) GameInstallStatus.Text = $"{message}\n{volume}";
+                else if (sample.BytesPerSecond > 0)
+                {
+                    double minutes = Math.Ceiling((installer.Size - sample.Bytes) / sample.BytesPerSecond / 60);
+                    string remaining = minutes > 60 ? $"{Math.Floor(minutes / 60):N0} h {minutes % 60:00} min" : $"{minutes:N0} min";
+                    GameInstallStatus.Text = $"{volume} · {GameInstall.FormatSize(sample.BytesPerSecond)}/s\nTemps restant estimé : {remaining}";
+                }
+                else GameInstallStatus.Text = $"{volume}\nEn attente de données…";
+            });
+            string installed = await Task.Run(() => installer.Download(destination, progress, cancellation.Token));
+            UseGameFolder(installed);
+            GameInstallOverlay.Visibility = Visibility.Collapsed;
+            Status.Text = "Installation terminée. Le jeu est prêt.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        { GameInstallStatus.Text = "Téléchargement en pause. Clique sur Installer pour reprendre."; }
+        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
+        { GameInstallStatus.Text = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or Win32Exception or JsonException or OperationCanceledException)
+        { GameInstallStatus.Text = "Installation interrompue. Vérifie le disque et la connexion, puis réessaie."; }
+        finally
+        {
+            gameDownload = null;
+            GameInstallProgress.IsIndeterminate = false;
+            ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = true;
+            CloseGameInstall.Content = "Retour";
+            SetBusy(false);
+        }
+    }
 
     private void PopulateResolutions(string preferred)
     {
@@ -263,6 +386,10 @@ public partial class MainWindow : Window
     private void RefreshGraphicsOptions()
     {
         var choice = Gpu.SelectedItem as GraphicsChoice;
+        bool rtx50 = choice?.Card?.IsRtx50 == true;
+        DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
+        XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
+        XeFg.ToolTip = "Le mode XeFG 3× est réservé aux cartes Intel compatibles.";
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -273,7 +400,7 @@ public partial class MainWindow : Window
 
     private void GpuChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice previous)
+        if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice previous && previous.Card?.IsRtx50 != true)
             saved = previous.Name == "NVIDIA" ? saved with { NvidiaXeFg = XeFg.IsChecked == true } : saved with { XeFg = XeFg.IsChecked == true };
         bool nvidia = (Gpu.SelectedItem as GraphicsChoice)?.Name == "NVIDIA";
         XeFg.IsChecked = nvidia ? saved.NvidiaXeFg : saved.XeFg;
@@ -329,7 +456,12 @@ public partial class MainWindow : Window
             ShowMissingGame();
             return;
         }
-        gameFolder = picker.FolderName;
+        UseGameFolder(picker.FolderName);
+    }
+
+    private void UseGameFolder(string folder)
+    {
+        gameFolder = folder;
         try
         {
             var config = saved with { GameFolder = gameFolder };
@@ -381,6 +513,12 @@ public partial class MainWindow : Window
 
     private void OpenSaveFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Saves);
 
+    private void OpenReleases(object sender, RoutedEventArgs e)
+    {
+        try { using var browser = Process.Start(new ProcessStartInfo(LauncherUpdate.ReleasesPage) { UseShellExecute = true }); }
+        catch (Win32Exception) { Status.Text = "Impossible d’ouvrir les releases GitHub."; }
+    }
+
     private void OpenLogsFolder(object sender, RoutedEventArgs e)
     {
         try
@@ -426,7 +564,8 @@ public partial class MainWindow : Window
                 GameFolder = gameFolder, Gpu = gpu.Engine, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
-                NvidiaXeFg = gpu.Engine == "nvidia" ? XeFg.IsChecked == true : saved.NvidiaXeFg,
+                NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
+                DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
                 MouseSensitivity = Math.Round(MouseSensitivity.Value, 2),
                 AimSensitivity = Math.Round(AimSensitivity.Value, 2),
@@ -507,7 +646,8 @@ public partial class MainWindow : Window
     private void SetBusy(bool value)
     {
         busy = value;
-        MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible;
+        MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
+            GameInstallOverlay.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();

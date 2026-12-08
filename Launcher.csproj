@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -26,5 +26,8 @@
   </ItemGroup>
   <ItemGroup Condition="'$(CachePackPath)' != ''">
     <EmbeddedResource Include="$(CachePackPath)" LogicalName="Pack-cache-LARP-AMD-NVIDIA.zip" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(GameInstallManifest)' != ''">
+    <EmbeddedResource Include="$(GameInstallManifest)" LogicalName="game-install.json" />
   </ItemGroup>
 </Project>

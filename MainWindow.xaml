@@ -163,8 +163,10 @@
                     <Button x:Name="Play" Click="PlayGame" HorizontalAlignment="Center" Width="150" Height="43"
                             Background="#2B2130" BorderBrush="#C78DB5" Foreground="#FFF5FC" FontWeight="SemiBold" FontSize="16" Content="Jouer" />
                     <StackPanel x:Name="MissingGame" Visibility="Collapsed" Margin="0,14,0,0">
-                        <TextBlock Text="Dossier du jeu introuvable" Foreground="#FFD7E7" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
-                        <Button Content="Choisir le dossier…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
+                         <TextBlock Text="Configure ton jeu" Foreground="#FFD7E7" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
+                         <Button x:Name="ShowGameInstall" Content="Installer le jeu…" Click="ShowInstaller" Visibility="Collapsed"
+                                 HorizontalAlignment="Center" Margin="0,8,0,0" Background="#623354" BorderBrush="#F0A3D9" />
+                         <Button Content="J’ai déjà le jeu…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                      <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
@@ -189,7 +191,11 @@
                             <TextBlock Text="Définition de sortie" Style="{StaticResource FieldLabel}" />
                             <ComboBox x:Name="Resolution" AutomationProperties.Name="Définition de sortie" />
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
-                             <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
+                              <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
+                              <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
+                                  <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                  <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />
+                              </StackPanel>
                              <TextBlock Text="Commandes" Style="{StaticResource FieldLabel}" />
                               <DockPanel Margin="0,4,0,10">
                                   <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
@@ -213,7 +219,7 @@
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MouseSensitivity, StringFormat=F2}" />
                                          <TextBlock Text="Sensibilité de la souris" Style="{StaticResource FieldLabel}" />
                                      </DockPanel>
-                                     <Slider x:Name="MouseSensitivity" Minimum="0.10" Maximum="2" Value="0.50" TickFrequency="0.05"
+                                     <Slider x:Name="MouseSensitivity" Minimum="0.10" Maximum="2" Value="0.40" TickFrequency="0.05"
                                              IsSnapToTickEnabled="True" Margin="0,4,0,10" AutomationProperties.Name="Sensibilité de la souris" />
                                      <DockPanel>
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=AimSensitivity, StringFormat=F2}" />
@@ -258,6 +264,7 @@
                                  <MenuItem x:Name="ExportCachePackItem" Header="Exporter le pack AMD/NVIDIA…" Click="ExportCachePack" Visibility="Collapsed" />
                                  <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
+                                 <MenuItem Header="Ouvrir les mises à jour sur GitHub…" Click="OpenReleases" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
@@ -266,6 +273,24 @@
                          HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
              </DockPanel>
+         </Grid>
+         <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle">
+             <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
+                     Background="#211926" BorderBrush="#9B6596" BorderThickness="1" CornerRadius="14">
+                 <StackPanel>
+                     <TextBlock Text="Installer le jeu" FontSize="22" FontWeight="SemiBold" />
+                     <TextBlock x:Name="InstallFolder" TextWrapping="Wrap" Margin="0,10,0,4" />
+                     <TextBlock x:Name="GameInstallStatus" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,0,0,12" />
+                     <ProgressBar x:Name="GameInstallProgress" Height="6" Visibility="Collapsed"
+                                  Foreground="#D579C4" Background="#452B46" AutomationProperties.Name="Progression de l’installation du jeu" />
+                     <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
+                         <Button x:Name="ChangeInstallFolder" Content="Changer le dossier…" Click="BrowseInstallFolder" />
+                         <Button x:Name="CloseGameInstall" Content="Retour" Click="DismissInstaller" Margin="8,0,0,0" />
+                         <Button x:Name="StartGameInstall" Content="Installer" Click="InstallGame" Margin="8,0,0,0"
+                                 Background="#623354" BorderBrush="#F0A3D9" />
+                     </WrapPanel>
+                 </StackPanel>
+             </Border>
          </Grid>
          <Grid x:Name="UpdateOverlay" Visibility="Collapsed" Background="#AA090710" PreviewKeyDown="UpdateKeyDown"
                KeyboardNavigation.TabNavigation="Cycle">
