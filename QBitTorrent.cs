@@ -79,7 +79,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
             Session\AddExtensionToIncompleteFiles=false
             Session\TempPathEnabled=false
             Session\RefreshInterval=500
-            Session\SaveResumeDataInterval=15
+            Session\SaveResumeDataInterval=1
             {peerPort}
             """, token);
 
