@@ -290,7 +290,7 @@ public partial class MainWindow : Window
         try
         {
             long free = gameInstaller.FreeSpace(installDestination);
-            GameInstallStatus.Text = $"{GameInstall.FormatSize(gameInstaller.Size)} à télécharger · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
+            GameInstallStatus.Text = $"{GameInstall.FormatSize(gameInstaller.Size)} au total · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
@@ -362,7 +362,8 @@ public partial class MainWindow : Window
         { GameInstallStatus.Text = "Téléchargement en pause. Clique sur Installer pour reprendre."; }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
         { GameInstallStatus.Text = ex.Message; }
-        catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or Win32Exception or JsonException or OperationCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or Win32Exception or
+            JsonException or OperationCanceledException or MonoTorrent.TorrentException)
         { GameInstallStatus.Text = "Installation interrompue. Vérifie le disque et la connexion, puis réessaie."; }
         finally
         {

@@ -8,7 +8,14 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
 
-Pour activer l’installation intégrée, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"`. Ce fichier contient `Source` (le dossier Drive) et `Files` (les chemins relatifs et leurs tailles en octets). L’EXE contient le manifeste, donc le lien est accessible aux destinataires de l’EXE.
+Pour activer l’installation via BitTorrent, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"`. Dans le manifeste :
+
+- `Magnet` : le lien `magnet:?xt=…` complet du torrent, trackers compris.
+- `ExecutableUrl` : le lien public du fichier exécutable sur Google Drive (`/file/d/…/view`) ou une URL HTTPS directe.
+- `ExecutableSize` et `ExecutableSha256` : la taille en octets et le SHA-256 de l’exécutable (`Get-FileHash -Algorithm SHA256`).
+- `Files` : les chemins relatifs et tailles en octets de l’installation complète, dont `game_scarlett_master.exe` à la racine. Le torrent doit contenir les autres fichiers de cette liste et ne doit pas contenir l’EXE. Le lanceur accepte un dossier englobant dans le torrent.
+
+Le manifeste est embarqué dans le lanceur : les deux liens sont accessibles aux destinataires. Sans manifeste valide, le bouton d’installation intégrée est masqué.
 
 Distribuer l’EXE dans une release stable `vX.Y.Z`, avec un tag qui correspond à la version du fichier. Utiliser `Grand.Theft.Auto.VI.exe` comme nom de fichier sur GitHub pour conserver le lien existant. Le lanceur vérifie l’URL, la taille, l’empreinte et la version du fichier téléchargé.
 
