@@ -38,7 +38,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        if (LauncherFiles.HasCachePack) ExportCachePackItem.Visibility = Visibility.Visible;
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -389,7 +388,6 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
-        XeFg.ToolTip = "Le mode XeFG 3× est réservé aux cartes Intel compatibles.";
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -487,37 +485,7 @@ public partial class MainWindow : Window
 
     private void OpenCacheFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Cache);
 
-    private async void ExportCachePack(object sender, RoutedEventArgs e)
-    {
-        if (busy) return;
-        var picker = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "Exporter le pack AMD/NVIDIA",
-            FileName = LauncherFiles.CachePackName,
-            Filter = "Archive ZIP (*.zip)|*.zip"
-        };
-        if (picker.ShowDialog(this) != true) return;
-
-        SetBusy(true);
-        try
-        {
-            await Task.Run(() => LauncherFiles.ExportCachePack(picker.FileName));
-            Status.Text = "Pack AMD/NVIDIA exporté.";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            Status.Text = "Impossible d’exporter le pack AMD/NVIDIA.";
-        }
-        finally { SetBusy(false); }
-    }
-
     private void OpenSaveFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Saves);
-
-    private void OpenReleases(object sender, RoutedEventArgs e)
-    {
-        try { using var browser = Process.Start(new ProcessStartInfo(LauncherUpdate.ReleasesPage) { UseShellExecute = true }); }
-        catch (Win32Exception) { Status.Text = "Impossible d’ouvrir les releases GitHub."; }
-    }
 
     private void OpenLogsFolder(object sender, RoutedEventArgs e)
     {
@@ -775,7 +743,7 @@ public partial class MainWindow : Window
     {
         ImportOverlay.Visibility = Visibility.Collapsed;
         MainContent.IsEnabled = !busy;
-        if (!busy) ImportButton.Focus();
+        if (!busy) MoreButton.Focus();
         if (updateOfferPending) OpenUpdateOffer();
     }
 

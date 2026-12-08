@@ -21,7 +21,6 @@ internal static class LauncherUpdate
     private const string DottedAsset = "Grand.Theft.Auto.VI.exe";
     private const string Title = "Mise à jour Grand Theft Auto VI";
     private const string Repository = "justr4mzi/series-launcher";
-    public const string ReleasesPage = $"https://github.com/{Repository}/releases/latest";
     private static readonly string Installation = Path.Combine(LauncherFiles.Root, "launcher-location.txt");
     private static readonly string Downloads = Path.Combine(LauncherFiles.Root, "updates");
     private static readonly HttpClient Client = new() { Timeout = Timeout.InfiniteTimeSpan };
@@ -131,7 +130,7 @@ internal static class LauncherUpdate
             using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(30));
             string? token = release.RequiresLogin ? await GitHubToken(limit.Token) : null;
             if (release.RequiresLogin && token is null)
-                throw new InvalidOperationException("Connecte-toi de nouveau à GitHub CLI ou télécharge la mise à jour depuis le menu ⋯.");
+                throw new InvalidOperationException("Connecte-toi de nouveau à GitHub CLI ou télécharge la mise à jour depuis GitHub.");
             using var request = ReleaseRequest(release.Download, "application/octet-stream", token);
             using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             response.EnsureSuccessStatusCode();
@@ -176,33 +175,22 @@ internal static class LauncherUpdate
         Replace(source, target);
     }
 
-    public static void Relaunch(string target, string cleanup) => Start(target, "--finish-update", cleanup);
-
-    public static void RelaunchOffline(string target, string backup) => Start(target, "--finish-offline-update", backup);
+    public static void Relaunch(string target, string? cleanup = null)
+    {
+        if (cleanup is null) Start(target);
+        else Start(target, "--finish-update", cleanup);
+    }
 
     public static async Task CleanDownload(string path, string target)
     {
         if (!IsDownloadedUpdate(path) || !IsLauncher(path) || !IsLauncher(target) || VersionOf(path) != VersionOf(target)) return;
-        string backup = Path.ChangeExtension(path, ".previous");
-        // The helper from an older build may have saved the old EXE beside the installation.
-        if (!File.Exists(backup)) backup = target + ".previous";
-        bool removeBackup = IsLauncher(backup) && VersionOf(backup) < VersionOf(target);
-        for (int attempt = 0; attempt < 10; attempt++)
+        // The downloaded helper may still be shutting down when the new window appears.
+        for (int attempt = 0; attempt < 120; attempt++)
         {
-            if (removeBackup) TryDelete(backup);
             TryDelete(path);
-            if (!File.Exists(path) && (!removeBackup || !File.Exists(backup))) return;
+            if (!File.Exists(path)) return;
             await Task.Delay(250);
         }
-    }
-
-    public static void CleanOfflineBackup(string backup, string target)
-    {
-        if (!string.Equals(Path.GetDirectoryName(backup), Downloads, StringComparison.OrdinalIgnoreCase)) return;
-        string name = Path.GetFileName(backup);
-        if (name.Length != 49 || !name.StartsWith("offline-", StringComparison.Ordinal) ||
-            !name.EndsWith(".previous", StringComparison.Ordinal) || !Guid.TryParseExact(name.AsSpan(8, 32), "N", out _)) return;
-        if (IsLauncher(backup) && IsLauncher(target) && VersionOf(backup) < VersionOf(target)) TryDelete(backup);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -317,7 +305,7 @@ internal static class LauncherUpdate
         return (version.ProductName is "Grand Theft Auto VI" or "Series Launcher") && version.OriginalFilename == "Grand Theft Auto VI.dll";
     }
 
-    public static async Task<(string Target, string Backup)?> Run(string source)
+    public static async Task<string?> Run(string source)
     {
         try
         {
@@ -345,8 +333,8 @@ internal static class LauncherUpdate
             if (MessageBox.Show($"Passer de la version {current.ToString(3)} à {next.ToString(3)} ?\n\nLes réglages, sauvegardes et caches restent à leur emplacement.",
                     Title, MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return null;
 
-            string backup = await Task.Run(() => Replace(source, target));
-            return (target, backup);
+            await Task.Run(() => Replace(source, target));
+            return target;
         }
         catch (InvalidOperationException e) { MessageBox.Show(e.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -363,50 +351,27 @@ internal static class LauncherUpdate
         return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
     }
 
-    internal static string Replace(string source, string target)
+    internal static void Replace(string source, string target)
     {
         if (VersionOf(source) <= VersionOf(target))
             throw new InvalidOperationException("La mise à jour doit être plus récente que le lanceur installé.");
 
         EnsureGameClosed();
-        Directory.CreateDirectory(Downloads);
-        string backup = IsDownloadedUpdate(source) ? Path.ChangeExtension(source, ".previous") :
-            Path.Combine(Downloads, $"offline-{Guid.NewGuid():N}.previous");
-        string staged = Path.ChangeExtension(backup, ".part");
-        string? otherVolumeStage = null;
+        // Stage beside the target so Windows can replace it on the same volume.
+        string folder = Path.GetDirectoryName(Path.GetFullPath(target))!;
+        string staged = Path.Combine(folder, $".series-update-{Guid.NewGuid():N}.part");
         try
         {
-            if (!string.Equals(Path.GetPathRoot(target), Path.GetPathRoot(Downloads), StringComparison.OrdinalIgnoreCase))
-            {
-                otherVolumeStage = Path.Combine(Path.GetDirectoryName(target)!, $".series-update-{Guid.NewGuid():N}");
-                Directory.CreateDirectory(otherVolumeStage);
-                File.SetAttributes(otherVolumeStage, FileAttributes.Directory | FileAttributes.Hidden);
-                staged = Path.Combine(otherVolumeStage, Exe);
-            }
             File.Copy(source, staged);
             if (new FileInfo(staged).Length != new FileInfo(source).Length || VersionOf(staged) != VersionOf(source))
                 throw new IOException("Copie de la mise à jour incomplète.");
             EnsureGameClosed();
-            if (otherVolumeStage is null)
-            {
-                File.Replace(staged, target, backup, true);
-            }
-            else
-            {
-                File.Copy(target, backup);
-                File.Replace(staged, target, null, true);
-            }
+            File.Replace(staged, target, destinationBackupFileName: null, ignoreMetadataErrors: true);
             RefreshInstalledIcon(target);
-            return backup;
         }
         finally
         {
             TryDelete(staged);
-            if (otherVolumeStage is not null)
-            {
-                try { Directory.Delete(otherVolumeStage); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
         }
     }
 }

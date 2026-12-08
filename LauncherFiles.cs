@@ -26,7 +26,6 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 internal static class LauncherFiles
 {
     public const string GameName = "game_scarlett_master.exe";
-    public const string CachePackName = "Pack-cache-LARP-AMD-NVIDIA.zip";
     internal const string EngineName = "Grand Theft Auto 6.exe";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grand Theft Auto VI Launcher");
     public static readonly string Data = Path.Combine(Root, "data");
@@ -80,21 +79,6 @@ internal static class LauncherFiles
     }
 
     public static Task<string?> TrailerPath() => Task.Run(() => MediaPath("trailer.mp4"));
-
-    public static bool HasCachePack => Assembly.GetExecutingAssembly().GetManifestResourceInfo(CachePackName) is not null;
-
-    public static void ExportCachePack(string path)
-    {
-        using Stream source = Assembly.GetExecutingAssembly().GetManifestResourceStream(CachePackName)
-            ?? throw new InvalidOperationException("Cette version du lanceur ne contient pas le pack AMD/NVIDIA.");
-        string staged = path + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write)) source.CopyTo(output);
-            File.Move(staged, path, true);
-        }
-        finally { File.Delete(staged); }
-    }
 
     public static bool ExportCrashLog(string gameFolder)
     {

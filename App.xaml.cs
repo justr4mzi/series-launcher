@@ -54,10 +54,10 @@ public partial class App : Application
             (Path.GetFileNameWithoutExtension(executable).StartsWith("Mise à jour Grand Theft Auto VI", StringComparison.OrdinalIgnoreCase) ||
              e.Args.Contains("--update", StringComparer.OrdinalIgnoreCase)))
         {
-            if (await LauncherUpdate.Run(executable) is { } updated)
+            if (await LauncherUpdate.Run(executable) is { } targetPath)
             {
                 instance.ReleaseMutex();
-                try { LauncherUpdate.RelaunchOffline(updated.Target, updated.Backup); }
+                try { LauncherUpdate.Relaunch(targetPath); }
                 catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
                 {
                     MessageBox.Show("Mise à jour installée. Rouvre le lanceur habituel.", "Mise à jour");
@@ -82,15 +82,6 @@ public partial class App : Application
                 await LauncherUpdate.CleanDownload(cleanup, executable);
             }
             window.ContentRendered += FinishUpdate;
-        }
-        else if (executable is not null && e.Args is ["--finish-offline-update", var backup])
-        {
-            void FinishOfflineUpdate(object? sender, EventArgs args)
-            {
-                window.ContentRendered -= FinishOfflineUpdate;
-                LauncherUpdate.CleanOfflineBackup(backup, executable);
-            }
-            window.ContentRendered += FinishOfflineUpdate;
         }
         window.Show();
     }

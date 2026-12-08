@@ -246,9 +246,8 @@
                         <Path x:Name="SoundCross" Visibility="Collapsed" Data="M 2,7 L 5,7 L 10,3 L 10,17 L 5,13 L 2,13 Z M 13,7.5 L 18,12.5 M 18,7.5 L 13,12.5" Stroke="#FAE7F5" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     </Grid>
                 </Button>
-                <Button x:Name="ImportButton" DockPanel.Dock="Left" Style="{StaticResource FooterLink}" Content="Importer une sauvegarde" Click="ShowImport" />
-                <Button DockPanel.Dock="Left" Style="{StaticResource FooterLink}" Content="⋯" Margin="12,0,0,0" Padding="6,8"
-                        ToolTip="Dossiers du lanceur" AutomationProperties.Name="Dossiers du lanceur" Click="ShowFolders">
+                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterLink}" Content="⋯" Padding="6,8"
+                        ToolTip="Options du lanceur" AutomationProperties.Name="Options du lanceur" Click="ShowFolders">
                     <Button.ContextMenu>
                             <ContextMenu Background="#251E2C" BorderBrush="#614965" BorderThickness="1" Padding="4"
                                          ItemContainerStyle="{StaticResource FolderMenuItem}">
@@ -261,10 +260,9 @@
                                     </ControlTemplate>
                                 </ContextMenu.Template>
                                  <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
-                                 <MenuItem x:Name="ExportCachePackItem" Header="Exporter le pack AMD/NVIDIA…" Click="ExportCachePack" Visibility="Collapsed" />
                                  <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
-                                 <MenuItem Header="Ouvrir les mises à jour sur GitHub…" Click="OpenReleases" />
+                                 <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
