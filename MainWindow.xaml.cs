@@ -237,7 +237,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName), gpu);
             if (IsLoaded && result is not null) SettingsError.Text = result;
@@ -480,7 +480,28 @@ public partial class MainWindow : Window
         var button = (Button)sender;
         button.ContextMenu.PlacementTarget = button;
         button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+        foreach (var item in button.ContextMenu.Items.OfType<MenuItem>())
+            if (item.IsCheckable) item.IsChecked = saved.MenyooEnabled;
         button.ContextMenu.IsOpen = true;
+    }
+
+    private void ToggleMenyoo(object sender, RoutedEventArgs e)
+    {
+        var item = (MenuItem)sender;
+        var config = saved with { MenyooEnabled = item.IsChecked };
+        try
+        {
+            LauncherFiles.Save(config);
+            saved = config;
+            Status.Text = saved.MenyooEnabled
+                ? "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
+                : "Menyoo DX12 désactivé pour le prochain lancement.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item.IsChecked = saved.MenyooEnabled;
+            Status.Text = "Impossible d’enregistrer le réglage de Menyoo DX12.";
+        }
     }
 
     private void OpenCacheFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Cache);
@@ -637,8 +658,20 @@ public partial class MainWindow : Window
         string? progressPath = null;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine));
-            ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, saved);
+            var config = saved;
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled));
+            if (config.MenyooEnabled)
+            {
+                Status.Text = "Préparation de Menyoo DX12 (F7)…";
+                try { await Task.Run(() => Menyoo.PrepareAsync(bin)); }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    Status.Text = $"Impossible de préparer Menyoo DX12 : {ex.Message}\nTu peux réessayer ou le désactiver dans ⋯.";
+                    return;
+                }
+            }
+            Status.Text = "Préparation du lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
+            ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, config);
             progressPath = Path.Combine(LauncherFiles.Root, $"shader-progress-{Guid.NewGuid():N}.txt");
             using (File.Create(progressPath)) { }
             info.Environment["LARP_LAUNCHER_SHADER_PROGRESS"] = progressPath;

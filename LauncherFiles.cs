@@ -16,7 +16,7 @@ internal sealed record Preferences(
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
-    string InstallDestination = "");
+    string InstallDestination = "", bool MenyooEnabled = false);
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
 {
@@ -110,26 +110,28 @@ internal static class LauncherFiles
             if (Assembly.GetExecutingAssembly().GetManifestResourceInfo(engine + ".zip") is not null) EnginePath(engine);
     }
 
-    public static string EnginePath(string engine)
+    public static string EnginePath(string engine, bool menyooEnabled = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
-        string marker = Path.Combine(Engines, engine + ".txt");
+        string profile = menyooEnabled ? $"{engine}-menyoo-{Menyoo.Version}" : engine;
+        string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
         {
             if (File.Exists(marker))
             {
                 string folder = File.ReadAllText(marker).Trim();
-                if (folder.StartsWith(engine + "-", StringComparison.Ordinal) && folder == Path.GetFileName(folder))
+                if (folder.StartsWith(profile + "-", StringComparison.Ordinal) && folder == Path.GetFileName(folder))
                 {
                     string installed = Path.Combine(Engines, folder);
                     if (File.Exists(Path.Combine(installed, EngineName))) return installed;
                 }
             }
-            throw new InvalidOperationException($"Moteur {engine.ToUpperInvariant()} absent de cette version du lanceur.");
+            string label = menyooEnabled ? $"{engine.ToUpperInvariant()} avec Menyoo DX12" : engine.ToUpperInvariant();
+            throw new InvalidOperationException($"Moteur {label} absent de cette version du lanceur.");
         }
-        string bin = Path.Combine(Engines, $"{engine}-{zip.Length}");
+        string bin = Path.Combine(Engines, $"{profile}-{zip.Length}");
         if (!File.Exists(Path.Combine(bin, EngineName)))
         {
             string staged = Path.Combine(Engines, Guid.NewGuid().ToString("N"));

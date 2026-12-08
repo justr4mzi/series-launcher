@@ -41,10 +41,15 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
                         <Border x:Name="Row" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
-                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="CheckMark" Text="✓" Width="18" Opacity="0" Visibility="Collapsed" />
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                            </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#49364D" /></Trigger>
+                            <Trigger Property="IsCheckable" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Opacity" Value="1" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -262,7 +267,8 @@
                                  <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
                                  <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
-                                 <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
+                                  <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
+                                  <MenuItem Header="Menyoo DX12 (F7)" IsCheckable="True" Click="ToggleMenyoo" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
