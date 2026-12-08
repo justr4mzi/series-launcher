@@ -16,7 +16,7 @@ internal sealed record Preferences(
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
-    string InstallDestination = "", bool MenyooEnabled = false);
+    string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false);
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
 {
@@ -213,10 +213,10 @@ internal static class LauncherFiles
         env["LARP_FRAME_RATE"] = "30";
         env["LARP_GAMMA"] = "17";
         env["LARP_MOTION_BLUR"] = "off";
-        bool outputIs1080p = size.Width == 1920 && size.Height == 1080;
-        // Use Ultra Quality for 1080p output and a fixed 1080p render for 1440p and 4K.
-        env["LARP_RENDER_1080P"] = outputIs1080p ? "0" : "1";
-        env["LARP_UPSCALER_SCALE"] = outputIs1080p ? "ultra quality" : "native";
+        bool useUltraQuality = size.Is1080p && !config.Native1080p;
+        // The fixed mode renders at exactly 1920x1080, without rounding to the engine's grid.
+        env["LARP_RENDER_1080P"] = useUltraQuality ? "0" : "1";
+        env["LARP_UPSCALER_SCALE"] = useUltraQuality ? "ultra quality" : "native";
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {

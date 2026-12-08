@@ -80,6 +80,7 @@ public partial class MainWindow : Window
             InvertMouseY.IsChecked = saved.InvertMouseY;
             InvertWheel.IsChecked = saved.InvertWheel;
             DlssTriple.IsChecked = saved.DlssTriple;
+            Native1080p.IsChecked = saved.Native1080p;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
@@ -382,6 +383,13 @@ public partial class MainWindow : Window
                                   modes.LastOrDefault(s => s.Width <= display.Width && s.Height <= display.Height) ?? modes[0];
     }
 
+    private void ResolutionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        Native1080p.Visibility = Resolution.SelectedItem is SizeChoice { Is1080p: true }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
     private void RefreshGraphicsOptions()
     {
         var choice = Gpu.SelectedItem as GraphicsChoice;
@@ -552,6 +560,7 @@ public partial class MainWindow : Window
             {
                 GameFolder = gameFolder, Gpu = gpu.Engine, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
+                Native1080p = Native1080p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,

@@ -36,6 +36,7 @@ internal sealed record Display(Forms.Screen Screen, string? Model = null)
 internal sealed record SizeChoice(int Width, int Height)
 {
     public string Key => $"{Width}x{Height}";
+    public bool Is1080p => Width == 1920 && Height == 1080;
     public override string ToString() => $"{Width} × {Height}";
 }
 
