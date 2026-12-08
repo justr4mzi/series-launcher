@@ -29,6 +29,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
         [property: JsonPropertyName("save_path")] string SavePath,
         [property: JsonPropertyName("completed")] long Completed,
         [property: JsonPropertyName("amount_left")] long Left,
+        [property: JsonPropertyName("progress")] double Progress,
         [property: JsonPropertyName("downloaded_session")] long Received,
         [property: JsonPropertyName("dlspeed")] long Speed,
         [property: JsonPropertyName("num_seeds")] int Seeds,
@@ -77,6 +78,8 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
             [BitTorrent]
             Session\AddExtensionToIncompleteFiles=false
             Session\TempPathEnabled=false
+            Session\RefreshInterval=500
+            Session\SaveResumeDataInterval=15
             {peerPort}
             """, token);
 
@@ -185,8 +188,19 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
 
     public async Task<Transfer?> GetTransfer(string hash, CancellationToken token)
     {
-        byte[] data = await http.GetByteArrayAsync("torrents/info?hashes=" + hash, token);
-        return JsonSerializer.Deserialize<Transfer[]>(data)?.SingleOrDefault();
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                byte[] data = await http.GetByteArrayAsync("torrents/info?hashes=" + hash, token);
+                return JsonSerializer.Deserialize<Transfer[]>(data)?.SingleOrDefault();
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && attempt < 2 && !process.HasExited)
+            {
+                // A busy disk can delay the local API; retry this read without interrupting the transfer.
+                await Task.Delay(250, token);
+            }
+        }
     }
 
     public async Task<Transfer> WaitForTransfer(string hash, CancellationToken token)

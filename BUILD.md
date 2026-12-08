@@ -10,6 +10,8 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
 
 Pour activer l’installation via BitTorrent, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"` et `-p:TorrentEngineBundle="C:\chemin\qbittorrent-nox.zip"`. Le paquet Windows x64 contient `qbittorrent-nox.exe` à la racine, ses bibliothèques et licences. Le compiler avec `GUI=OFF`, `WEBUI=ON` et libtorrent 1.2.20 ; publier la source correspondante et les instructions de reconstruction sur la même release que l’EXE. Le processus embarqué utilise un profil distinct par téléchargement et une API authentifiée sur `127.0.0.1`.
 
+Ajouter `-p:GameInstallTorrent="C:\chemin\source.torrent"` pour embarquer les métadonnées et éviter leur récupération auprès des pairs au premier téléchargement. Le `.torrent` doit correspondre à l’infohash du magnet et à l’inventaire du manifeste, et inclure les trackers de la source s’il y en a. S’il est omis, le lanceur récupère les métadonnées par BitTorrent comme avant.
+
 Dans le manifeste :
 
 - `Magnet` : le lien `magnet:?xt=urn:btih:…` complet du torrent v1, trackers compris s’il y en a.

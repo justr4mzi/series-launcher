@@ -150,14 +150,24 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
             torrent = cached;
         else
         {
-            progress.Report(new(0, 0, "Recherche de sources et des métadonnées du torrent…"));
-            using var metadataTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            metadataTimeout.CancelAfter(TorrentWaitLimit);
             ReadOnlyMemory<byte> data;
-            try { data = await engine.GetMetadata(Magnet, metadataTimeout.Token); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && metadataTimeout.IsCancellationRequested)
+            using Stream? bundled = Assembly.GetExecutingAssembly().GetManifestResourceStream("source.torrent");
+            if (bundled is not null)
             {
-                throw new IOException("Métadonnées BitTorrent introuvables après 5 minutes. Vérifie que le torrent est en partage et clique sur Installer pour réessayer.");
+                using var buffer = new MemoryStream();
+                await bundled.CopyToAsync(buffer, token);
+                data = buffer.ToArray();
+            }
+            else
+            {
+                progress.Report(new(0, 0, "Recherche de sources et des métadonnées du torrent…"));
+                using var metadataTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                metadataTimeout.CancelAfter(TorrentWaitLimit);
+                try { data = await engine.GetMetadata(Magnet, metadataTimeout.Token); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested && metadataTimeout.IsCancellationRequested)
+                {
+                    throw new IOException("Métadonnées BitTorrent introuvables après 5 minutes. Vérifie que le torrent est en partage et clique sur Installer pour réessayer.");
+                }
             }
             if (!Torrent.TryLoad(data.Span, out var loaded) || !MatchesMagnet(loaded, magnet))
                 throw new InvalidDataException("Les métadonnées reçues ne correspondent pas au lien magnet.");
@@ -199,11 +209,17 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
             if (transfer.Completed == torrentSize && transfer.Left == 0 && transfer.State is "uploading" or "stalledUP" or "queuedUP" or "forcedUP" or "stoppedUP")
                 break;
 
-            bool checking = transfer.State is "checkingDL" or "checkingUP" or "checkingResumeData" or "moving";
-            if (checking || transfer.Received != lastReceived) noData.Restart();
+            string? verification = transfer.State switch
+            {
+                "checkingResumeData" => "Lecture de la progression enregistrée…",
+                "checkingDL" or "checkingUP" => $"Vérification des fichiers existants : {Math.Clamp(transfer.Progress, 0, 1):P0}",
+                "moving" => "Déplacement des fichiers…",
+                _ => null
+            };
+            if (verification is not null || transfer.Received != lastReceived) noData.Restart();
             lastReceived = transfer.Received;
-            string? message = checking ? "Vérification des données déjà présentes…" :
-                transfer.Speed > 0 ? null : $"En attente de données… Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}";
+            string? message = verification ?? (transfer.Speed > 0 ? null :
+                $"En attente de données… Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}");
             if (noData.Elapsed >= TorrentWaitLimit)
                 throw new IOException($"Aucune donnée reçue depuis 5 minutes. {message}\nVérifie qu’une source partage le torrent, puis clique sur Reprendre.");
             progress.Report(new(Math.Clamp(transfer.Completed, 0, torrentSize), Math.Max(0, transfer.Speed), message));

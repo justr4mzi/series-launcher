@@ -27,6 +27,7 @@
   <ItemGroup Condition="'$(GameInstallManifest)' != ''">
     <EmbeddedResource Include="$(GameInstallManifest)" LogicalName="game-install.json" />
     <EmbeddedResource Include="$(TorrentEngineBundle)" LogicalName="qbittorrent-nox.zip" />
+    <EmbeddedResource Include="$(GameInstallTorrent)" LogicalName="source.torrent" Condition="'$(GameInstallTorrent)' != ''" />
   </ItemGroup>
   <Target Name="RequireTorrentEngine" BeforeTargets="PrepareForBuild" Condition="'$(GameInstallManifest)' != ''">
     <Error Condition="'$(TorrentEngineBundle)' == '' Or !Exists('$(TorrentEngineBundle)')"
