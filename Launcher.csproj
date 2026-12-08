@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>1.0.5</Version>
+    <Version>1.0.6</Version>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -26,7 +26,12 @@
   </ItemGroup>
   <ItemGroup Condition="'$(GameInstallManifest)' != ''">
     <EmbeddedResource Include="$(GameInstallManifest)" LogicalName="game-install.json" />
+    <EmbeddedResource Include="$(TorrentEngineBundle)" LogicalName="qbittorrent-nox.zip" />
   </ItemGroup>
+  <Target Name="RequireTorrentEngine" BeforeTargets="PrepareForBuild" Condition="'$(GameInstallManifest)' != ''">
+    <Error Condition="'$(TorrentEngineBundle)' == '' Or !Exists('$(TorrentEngineBundle)')"
+           Text="GameInstallManifest requires TorrentEngineBundle (the Windows x64 qbittorrent-nox ZIP)." />
+  </Target>
   <ItemGroup>
     <PackageReference Include="MonoTorrent" Version="3.0.2" />
   </ItemGroup>

@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private GameInstall? gameInstaller;
     private string installDestination = "";
     private CancellationTokenSource? gameDownload;
+    private bool closeAfterDownload;
 
     public MainWindow()
     {
@@ -62,7 +63,8 @@ public partial class MainWindow : Window
         {
             if (busy)
             {
-                gameDownload?.Cancel();
+                closeAfterDownload = gameDownload is not null;
+                PauseGameInstall();
                 e.Cancel = true;
             }
         };
@@ -287,9 +289,11 @@ public partial class MainWindow : Window
         InstallFolder.Text = installDestination;
         GameInstallProgress.Visibility = Visibility.Collapsed;
         StartGameInstall.IsEnabled = true;
+        StartGameInstall.Content = "Installer";
         try
         {
             long free = gameInstaller.FreeSpace(installDestination);
+            if (GameInstall.HasStagedDownload(installDestination)) StartGameInstall.Content = "Reprendre";
             GameInstallStatus.Text = $"{GameInstall.FormatSize(gameInstaller.Size)} au total · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
@@ -312,11 +316,20 @@ public partial class MainWindow : Window
     {
         if (gameDownload is not null)
         {
-            gameDownload.Cancel();
+            PauseGameInstall();
             return;
         }
         GameInstallOverlay.Visibility = Visibility.Collapsed;
         SetBusy(false);
+    }
+
+    private void PauseGameInstall()
+    {
+        if (gameDownload is not { IsCancellationRequested: false } download) return;
+        CloseGameInstall.IsEnabled = false;
+        GameInstallProgress.IsIndeterminate = true;
+        GameInstallStatus.Text = "Mise en pause… Enregistrement de la progression.";
+        download.Cancel();
     }
 
     private async void InstallGame(object sender, RoutedEventArgs e)
@@ -340,7 +353,7 @@ public partial class MainWindow : Window
             saved = preference;
             var progress = new Progress<GameInstall.Progress>(sample =>
             {
-                if (gameDownload != cancellation) return;
+                if (gameDownload != cancellation || cancellation.IsCancellationRequested) return;
                 GameInstallProgress.IsIndeterminate = sample.Message is not null && sample.Bytes == 0;
                 GameInstallProgress.Value = sample.Bytes * 100.0 / installer.Size;
                 string volume = $"{GameInstall.FormatSize(sample.Bytes)} / {GameInstall.FormatSize(installer.Size)}";
@@ -359,7 +372,9 @@ public partial class MainWindow : Window
             Status.Text = "Installation terminée. Le jeu est prêt.";
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        { GameInstallStatus.Text = "Téléchargement en pause. Clique sur Installer pour reprendre."; }
+        {
+            GameInstallStatus.Text = "Téléchargement en pause. Les pièces vérifiées sont conservées.";
+        }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException)
         { GameInstallStatus.Text = ex.Message; }
         catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or Win32Exception or
@@ -369,9 +384,12 @@ public partial class MainWindow : Window
         {
             gameDownload = null;
             GameInstallProgress.IsIndeterminate = false;
+            StartGameInstall.Content = GameInstall.HasStagedDownload(destination) ? "Reprendre" : "Installer";
             ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = true;
             CloseGameInstall.Content = "Retour";
+            CloseGameInstall.IsEnabled = true;
             SetBusy(false);
+            if (closeAfterDownload) Close();
         }
     }
 

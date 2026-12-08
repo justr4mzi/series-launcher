@@ -8,9 +8,11 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
 
-Pour activer l’installation via BitTorrent, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"`. Dans le manifeste :
+Pour activer l’installation via BitTorrent, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"` et `-p:TorrentEngineBundle="C:\chemin\qbittorrent-nox.zip"`. Le paquet Windows x64 contient `qbittorrent-nox.exe` à la racine, ses bibliothèques et licences. Le compiler avec `GUI=OFF`, `WEBUI=ON` et libtorrent 1.2.20 ; publier la source correspondante et les instructions de reconstruction sur la même release que l’EXE. Le processus embarqué utilise un profil distinct par téléchargement et une API authentifiée sur `127.0.0.1`.
 
-- `Magnet` : le lien `magnet:?xt=…` complet du torrent, trackers compris.
+Dans le manifeste :
+
+- `Magnet` : le lien `magnet:?xt=urn:btih:…` complet du torrent v1, trackers compris s’il y en a.
 - `ExecutableUrl` : le lien public du fichier exécutable sur Google Drive (`/file/d/…/view`) ou une URL HTTPS directe.
 - `ExecutableSize` et `ExecutableSha256` : la taille en octets et le SHA-256 de l’exécutable (`Get-FileHash -Algorithm SHA256`).
 - `Files` : les chemins relatifs et tailles en octets de l’installation complète, dont `game_scarlett_master.exe` à la racine. Le torrent doit contenir les autres fichiers de cette liste et ne doit pas contenir l’EXE. Le lanceur accepte un dossier englobant dans le torrent.
