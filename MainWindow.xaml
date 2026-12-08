@@ -167,8 +167,8 @@
                         <Button Content="Choisir le dossier…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
-                     <TextBlock x:Name="Status" Height="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
-                     <ProgressBar x:Name="LaunchProgress" Height="6" Margin="24,0" Visibility="Collapsed"
+                     <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
+                     <ProgressBar x:Name="LaunchProgress" Height="6" Margin="24,8,24,0" Visibility="Collapsed"
                                   IsIndeterminate="True" Foreground="#D579C4" Background="#452B46"
                                   AutomationProperties.Name="Progression du lancement du jeu" />
                 </StackPanel>
@@ -254,8 +254,10 @@
                                         </Border>
                                     </ControlTemplate>
                                 </ContextMenu.Template>
-                                <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
-                                <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
+                                 <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
+                                 <MenuItem x:Name="ExportCachePackItem" Header="Exporter le pack AMD/NVIDIA…" Click="ExportCachePack" Visibility="Collapsed" />
+                                 <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
+                                 <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>

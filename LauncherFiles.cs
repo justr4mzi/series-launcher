@@ -25,11 +25,14 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 internal static class LauncherFiles
 {
     public const string GameName = "game_scarlett_master.exe";
+    public const string CachePackName = "Pack-cache-LARP-AMD-NVIDIA.zip";
     internal const string EngineName = "Grand Theft Auto 6.exe";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grand Theft Auto VI Launcher");
     public static readonly string Data = Path.Combine(Root, "data");
     public static readonly string Cache = Path.Combine(Root, "cache");
-    public static readonly string Saves = Path.Combine(Data, "7952987A", "saves");
+    public static readonly string TitleData = Path.Combine(Data, "7952987A");
+    public static readonly string Saves = Path.Combine(TitleData, "saves");
+    public static readonly string Logs = Path.Combine(Root, "logs");
     private static readonly string Config = Path.Combine(Root, "launcher.json");
     private static readonly string Assets = Path.Combine(Root, "assets-v1");
     private static readonly string Engines = Path.Combine(Root, "engines-v1");
@@ -76,6 +79,44 @@ internal static class LauncherFiles
     }
 
     public static Task<string?> TrailerPath() => Task.Run(() => MediaPath("trailer.mp4"));
+
+    public static bool HasCachePack => Assembly.GetExecutingAssembly().GetManifestResourceInfo(CachePackName) is not null;
+
+    public static void ExportCachePack(string path)
+    {
+        using Stream source = Assembly.GetExecutingAssembly().GetManifestResourceStream(CachePackName)
+            ?? throw new InvalidOperationException("Cette version du lanceur ne contient pas le pack AMD/NVIDIA.");
+        string staged = path + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write)) source.CopyTo(output);
+            File.Move(staged, path, true);
+        }
+        finally { File.Delete(staged); }
+    }
+
+    public static bool ExportCrashLog(string gameFolder)
+    {
+        string source = Path.Combine(TitleData, "crashes.log");
+        if (!File.Exists(source)) return false;
+
+        using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        string report = reader.ReadToEnd();
+        if (string.IsNullOrWhiteSpace(report)) return false;
+
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var (path, replacement) in new[] { (gameFolder, "<jeu>"), (profile, "<profil>"), (Environment.MachineName, "<PC>") })
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            report = report.Replace(path, replacement, StringComparison.OrdinalIgnoreCase)
+                           .Replace(path.Replace('\\', '/'), replacement, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Directory.CreateDirectory(Logs);
+        File.WriteAllText(Path.Combine(Logs, "crashes.log"), report);
+        return true;
+    }
 
     public static void PreserveEmbeddedAssets()
     {
@@ -184,8 +225,10 @@ internal static class LauncherFiles
         env["LARP_FRAME_RATE"] = "30";
         env["LARP_GAMMA"] = "17";
         env["LARP_MOTION_BLUR"] = "off";
-        env["LARP_RENDER_1080P"] = "1";
-        env["LARP_UPSCALER_SCALE"] = "native";
+        bool outputIs1080p = size.Width == 1920 && size.Height == 1080;
+        // Use Ultra Quality for 1080p output and a fixed 1080p render for 1440p and 4K.
+        env["LARP_RENDER_1080P"] = outputIs1080p ? "0" : "1";
+        env["LARP_UPSCALER_SCALE"] = outputIs1080p ? "ultra quality" : "native";
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {

@@ -37,7 +37,6 @@ Au premier démarrage, le lanceur crée automatiquement le raccourci **Grand The
 - Sélection automatique d’une carte compatible, avec reprise du choix enregistré si cette carte est toujours détectée.
 - Sélection de l’écran avec son modèle lorsqu’il est fourni par Windows.
 - Sorties disponibles : 1920 × 1080, 2560 × 1440 et 3840 × 2160.
-- Rendu interne fixe en 1920 × 1080.
 - Mode plein écran sans bordure au lancement.
 - **F11** remplace Alt+Entrée pour basculer le mode d’affichage.
 - **Alt+F4** demande l’arrêt du moteur et quitte le jeu ; la pause habituelle est conservée.
@@ -47,10 +46,11 @@ Au premier démarrage, le lanceur crée automatiquement le raccourci **Grand The
 
 - Profil Series S permanent.
 - Rendu moteur plafonné à 30 FPS. La génération d’images peut augmenter le nombre d’images affichées sans accélérer la simulation.
+- Mise à l’échelle : en sortie 1080p, FSR et DLSS utilisent Ultra Qualité ; en sortie 1440p ou 4K, le rendu interne est fixé à 1080p avant reconstruction vers la sortie choisie.
 - XeFG 2× activé par défaut sur AMD et NVIDIA.
-- AMD : FSR 4.1.2, XeLL pour la génération d’images, sans Reflex ni Anti-Lag 2 lorsque XeFG est actif.
+- AMD : moteur LARP 1.2.4 avec les correctifs locaux RDNA 2 et shader, FSR 4.1.2 et XeLL. Le diagnostic DirectX DRED est actif pour enrichir les journaux en cas de crash GPU.
 - AMD sans XeFG : Anti-Lag 2 activé.
-- NVIDIA : DLSS Super Resolution 310.9.16.0, utilisable indépendamment de XeFG.
+- NVIDIA : moteur LARP 1.2.6-rc.1 avec le port XeFG et DLSS Super Resolution 310.9.16.0, utilisable indépendamment de XeFG.
 - NVIDIA avec XeFG : Reflex désactivé pour éviter un conflit de synchronisation.
 - Intro restaurée.
 - Préparation et chargement des pipelines suivis par la barre du lanceur lorsque les compteurs sont disponibles.
@@ -81,6 +81,7 @@ Au premier démarrage, le lanceur crée automatiquement le raccourci **Grand The
 - Engrenage discret placé à côté de **Commandes** pour ouvrir les options souris.
 - Adaptation AZERTY locale sur le moteur AMD.
 - Vibrations Xbox AMD limitées à 75 %.
+- Vibrations XInput suspendues pendant les attentes de pipelines sur AMD et NVIDIA, puis rétablies en jeu.
 - Comportement des gâchettes et vibrations DualSense conservé.
 
 ## Sauvegardes et données locales
@@ -90,7 +91,8 @@ Au premier démarrage, le lanceur crée automatiquement le raccourci **Grand The
 - La source importée reste intacte.
 - La sauvegarde remplacée est conservée en copie de secours.
 - Réglages, sauvegardes, caches et moteurs extraits sont séparés du dossier de l’EXE dans le profil local Windows.
-- Menu sombre permettant d’ouvrir le dossier du cache, le dossier des sauvegardes et de changer le dossier du jeu.
+- Le menu **⋯** ouvre les dossiers du cache, des sauvegardes et des logs, permet d’exporter le pack AMD/NVIDIA et de changer le dossier du jeu.
+- L’ouverture du dossier des logs copie le dernier `crashes.log` lorsqu’il existe, après masquage des chemins connus et du nom du PC.
 - Si le dossier du jeu est absent ou invalide, le lanceur affiche un message et le sélecteur correspondant.
 - Le premier lancement indique que la préparation des shaders et des caches peut durer plusieurs minutes.
 
@@ -112,7 +114,7 @@ Au premier démarrage, le lanceur crée automatiquement le raccourci **Grand The
 
 ### Passage depuis une ancienne release
 
-Le numéro public a été remis à **1.0.0** pour cette release. Si une version 1.2.x est déjà installée, il faut remplacer l’EXE une seule fois manuellement par celui de cette release. Les réglages, sauvegardes et caches situés dans le profil local sont repris automatiquement ensuite.
+Cette révision conserve le numéro **1.0.0**. Si tu as déjà le précédent EXE v1.0.0 ou une ancienne version 1.2.x, ferme le lanceur puis remplace l’EXE manuellement par celui de cette release. Les réglages, sauvegardes et caches sont repris depuis le profil local.
 
 ## Contenu de la release
 
@@ -120,6 +122,7 @@ Le numéro public a été remis à **1.0.0** pour cette release. Si une version 
 - Les moteurs AMD et NVIDIA intégrés dans l’EXE.
 - Trailer, logo, poster et icône intégrés dans l’EXE.
 - Archives moteur séparées à l’intérieur du bundle, avec les bibliothèques nécessaires, les licences et les sources de reconstruction correspondantes.
+- Pack AMD/NVIDIA intégré : shaders de remplacement et descriptions de pipelines. Chaque PC compile les pipelines pour son GPU et son pilote.
 - Aucun fichier du jeu original, aucune sauvegarde et aucune donnée personnelle inclus.
 
 ## Vérifications effectuées
@@ -131,10 +134,11 @@ Le numéro public a été remis à **1.0.0** pour cette release. Si une version 
 - Icône contrôlée dans les dix tailles Windows, jusqu’à 256 × 256 px.
 - Tests de sélection et de mémorisation des périphériques réussis.
 - Import ZIP et dossier avec validation, copie source intacte et secours vérifiés.
-- Rendu interne 1920 × 1080 et options de lancement vérifiés sur le moteur AMD.
+- Paramètres de lancement vérifiés pour FSR et DLSS aux trois résolutions. Export du pack vérifié octet par octet.
+- Essai en jeu sur RX 6700 XT en 1080p avec FSR Ultra Qualité et XeFG, sans crash signalé pendant cet essai.
 
 ## Limites à connaître
 
 - DLSS seul, DLSS avec XeFG et l’écriture réelle du shader heap n’ont pas pu être confirmés sur une carte NVIDIA physique dans l’environnement de validation.
 - Les sorties physiques 1440p et 4K n’ont pas pu être testées sur des écrans correspondants.
-- Les essais complets de déplacement, HUD, radar, pause et chargement d’une partie doivent être confirmés sur le PC utilisé pour jouer.
+- Les erreurs GPU `0x887A0005` et `0x887A0006` restent possibles ; le test RX 6700 XT ne valide pas toutes les cartes ni toutes les scènes.

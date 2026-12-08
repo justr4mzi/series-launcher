@@ -2,8 +2,13 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $base = Split-Path -Parent $PSScriptRoot
+$sourcesByEngine = @{
+    amd = 'larp124-amd-build-base'
+    nvidia = 'larp126-nvidia-quotidien-src'
+}
+$versions = @{ amd = 'v1.2.4'; nvidia = 'v1.2.6-rc.1' }
 foreach ($engine in 'amd', 'nvidia') {
-    $src = Join-Path $base "larp124-$engine-quotidien-src"
+    $src = Join-Path $base $sourcesByEngine[$engine]
     $stage = Join-Path $PSScriptRoot ("engine-stage-" + [Guid]::NewGuid().ToString('N'))
     $zip = Join-Path $PSScriptRoot "$engine.zip"
     $tempZip = "$stage.zip"
@@ -57,7 +62,7 @@ foreach ($engine in 'amd', 'nvidia') {
         }
         $commit = git -C $src rev-parse HEAD
         @"
-LarpCity v1.2.4 - $engine launcher build, base $commit
+LarpCity $($versions[$engine]) - $engine launcher build, base $commit
 Upstream: https://github.com/larpcity/larp
 Extract larp-base.zip and apply changes.patch, then any additional .patch files, with git apply.
 Build: cargo build --locked --release -p larp (Windows x64, with dxc available).

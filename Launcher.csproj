@@ -24,4 +24,7 @@
     <EmbeddedResource Include="amd.zip" LogicalName="amd.zip" />
     <EmbeddedResource Include="nvidia.zip" LogicalName="nvidia.zip" />
   </ItemGroup>
+  <ItemGroup Condition="'$(CachePackPath)' != ''">
+    <EmbeddedResource Include="$(CachePackPath)" LogicalName="Pack-cache-LARP-AMD-NVIDIA.zip" />
+  </ItemGroup>
 </Project>

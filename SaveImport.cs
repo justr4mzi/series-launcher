@@ -20,7 +20,7 @@ internal static class SaveImport
 
     public static bool Install(string path, bool isZip)
     {
-        string title = Path.Combine(LauncherFiles.Data, "7952987A");
+        string title = LauncherFiles.TitleData;
         Directory.CreateDirectory(title);
         string target = LauncherFiles.Saves;
         string staged = Path.Combine(title, ".import-" + Guid.NewGuid().ToString("N"));

@@ -8,4 +8,8 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
 
-Incrémenter `Version` dans `Launcher.csproj` à chaque nouvelle publication. Distribuer l’EXE produit sous le nom `Grand Theft Auto VI.exe` dans une release stable `vX.Y.Z`. Le tag doit correspondre à la version du fichier. Le lanceur accepte aussi les noms avec points ou tirets et vérifie l’URL, la taille et l’empreinte indiqués par GitHub, ainsi que la version du binaire téléchargé.
+Ajouter `-p:CachePackPath="C:\chemin\Pack-cache-LARP-AMD-NVIDIA.zip"` pour intégrer le pack partageable et activer son export dans le menu `⋯`.
+
+Distribuer l’EXE dans une release stable `vX.Y.Z`, avec un tag qui correspond à la version du fichier. Utiliser `Grand.Theft.Auto.VI.exe` comme nom de fichier sur GitHub pour conserver le lien existant. Le lanceur vérifie l’URL, la taille, l’empreinte et la version du fichier téléchargé.
+
+Incrémenter `Version` dans `Launcher.csproj` pour proposer la mise à jour automatique. Une révision publiée sous le même numéro, comme cette v1.0.0, se remplace manuellement.

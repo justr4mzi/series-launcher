@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        if (LauncherFiles.HasCachePack) ExportCachePackItem.Visibility = Visibility.Visible;
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -354,7 +355,44 @@ public partial class MainWindow : Window
 
     private void OpenCacheFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Cache);
 
+    private async void ExportCachePack(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        var picker = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Exporter le pack AMD/NVIDIA",
+            FileName = LauncherFiles.CachePackName,
+            Filter = "Archive ZIP (*.zip)|*.zip"
+        };
+        if (picker.ShowDialog(this) != true) return;
+
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => LauncherFiles.ExportCachePack(picker.FileName));
+            Status.Text = "Pack AMD/NVIDIA exporté.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status.Text = "Impossible d’exporter le pack AMD/NVIDIA.";
+        }
+        finally { SetBusy(false); }
+    }
+
     private void OpenSaveFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Saves);
+
+    private void OpenLogsFolder(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (!LauncherFiles.ExportCrashLog(gameFolder)) Status.Text = "Aucun journal de crash enregistré.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible de copier le journal de crash.";
+        }
+        OpenDataFolder(LauncherFiles.Logs);
+    }
 
     private void OpenDataFolder(string path)
     {
