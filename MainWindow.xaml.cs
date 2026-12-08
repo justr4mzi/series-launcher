@@ -14,12 +14,14 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace LeonidaLauncher;
 
 public partial class MainWindow : Window
 {
+    private static readonly int[] TorrentConnectionLimits = { 100, 200, 300, 500 };
     private Preferences saved = LauncherFiles.Load();
     private string gameFolder = "";
     private bool ready;
@@ -35,6 +37,8 @@ public partial class MainWindow : Window
     private string installDestination = "";
     private CancellationTokenSource? gameDownload;
     private bool closeAfterDownload;
+    private readonly DispatcherTimer inputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool checkingInput;
 
     public MainWindow()
     {
@@ -59,6 +63,8 @@ public partial class MainWindow : Window
         Top = area.Top + (area.Height - Height) / 2;
         Loaded += Initialize;
         StateChanged += (_, _) => UpdateTrailer();
+        inputTimer.Tick += (_, _) => RefreshAutomaticInput();
+        Closed += (_, _) => inputTimer.Stop();
         Closing += (_, e) =>
         {
             if (busy)
@@ -96,10 +102,12 @@ public partial class MainWindow : Window
             Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card is not null && (c.Card.Engine == saved.Gpu || c.Card.Key == saved.Gpu)) ??
                                choices.FirstOrDefault(c => c.Card == cards.FirstOrDefault() && c.Card is not null) ?? choices[0];
             var monitorNames = Hardware.MonitorNames();
-            var screens = Forms.Screen.AllScreens.Select(screen => new Display(screen, monitorNames.GetValueOrDefault(screen.DeviceName))).ToArray();
+            var screens = Forms.Screen.AllScreens
+                .OrderByDescending(screen => screen.Primary)
+                .Select(screen => new Display(screen, monitorNames.GetValueOrDefault(screen.DeviceName))).ToArray();
             Monitor.ItemsSource = screens;
             Monitor.SelectedItem = screens.FirstOrDefault(s => s.Key == saved.Screen) ??
-                                   screens.FirstOrDefault(s => s.Screen.Primary) ?? screens.FirstOrDefault();
+                                   screens.FirstOrDefault();
             PopulateResolutions(saved.Resolution);
             ready = true;
             RefreshGraphicsOptions();
@@ -277,6 +285,11 @@ public partial class MainWindow : Window
         if (busy || gameInstaller is null) return;
         if (string.IsNullOrWhiteSpace(installDestination))
             installDestination = string.IsNullOrWhiteSpace(saved.InstallDestination) ? gameInstaller.DefaultDestination() : saved.InstallDestination;
+        TorrentIncomingConnections.IsChecked = saved.TorrentIncomingConnections;
+        TorrentTcpOnly.IsChecked = saved.TorrentTcpOnly;
+        TorrentConnectionLimit.ItemsSource = TorrentConnectionLimits;
+        TorrentConnectionLimit.SelectedItem = TorrentConnectionLimits.Contains(saved.TorrentConnectionLimit)
+            ? saved.TorrentConnectionLimit : Preferences.DefaultTorrentConnectionLimit;
         RefreshInstallDestination();
         GameInstallOverlay.Visibility = Visibility.Visible;
         MainContent.IsEnabled = false;
@@ -341,6 +354,7 @@ public partial class MainWindow : Window
         gameDownload = cancellation;
         SetBusy(true);
         ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = false;
+        TorrentIncomingConnections.IsEnabled = TorrentTcpOnly.IsEnabled = TorrentConnectionLimit.IsEnabled = false;
         CloseGameInstall.Content = "Mettre en pause";
         GameInstallStatus.Text = "Vérification de l’espace disponible…";
         GameInstallProgress.Value = 0;
@@ -348,7 +362,16 @@ public partial class MainWindow : Window
         GameInstallProgress.Visibility = Visibility.Visible;
         try
         {
-            var preference = saved with { InstallDestination = destination };
+            bool allowIncomingConnections = TorrentIncomingConnections.IsChecked == true;
+            bool tcpOnly = TorrentTcpOnly.IsChecked == true;
+            int connectionLimit = (int)TorrentConnectionLimit.SelectedItem;
+            var preference = saved with
+            {
+                InstallDestination = destination,
+                TorrentIncomingConnections = allowIncomingConnections,
+                TorrentTcpOnly = tcpOnly,
+                TorrentConnectionLimit = connectionLimit
+            };
             LauncherFiles.Save(preference);
             saved = preference;
             var progress = new Progress<GameInstall.Progress>(sample =>
@@ -362,11 +385,13 @@ public partial class MainWindow : Window
                 {
                     double minutes = Math.Ceiling((installer.Size - sample.Bytes) / sample.BytesPerSecond / 60);
                     string remaining = minutes > 60 ? $"{Math.Floor(minutes / 60):N0} h {minutes % 60:00} min" : $"{minutes:N0} min";
-                    GameInstallStatus.Text = $"{volume} · {GameInstall.FormatSize(sample.BytesPerSecond)}/s\nTemps restant estimé : {remaining}";
+                    string sources = sample.TorrentSources is { } peers ? $"\n{peers}" : "";
+                    GameInstallStatus.Text = $"{volume} · {GameInstall.FormatSize(sample.BytesPerSecond)}/s\nTemps restant estimé : {remaining}{sources}";
                 }
                 else GameInstallStatus.Text = $"{volume}\nEn attente de données…";
             });
-            string installed = await Task.Run(() => installer.Download(destination, progress, cancellation.Token));
+            string installed = await Task.Run(() => installer.Download(destination, progress, cancellation.Token,
+                allowIncomingConnections, tcpOnly, connectionLimit));
             UseGameFolder(installed);
             GameInstallOverlay.Visibility = Visibility.Collapsed;
             Status.Text = "Installation terminée. Le jeu est prêt.";
@@ -386,6 +411,7 @@ public partial class MainWindow : Window
             GameInstallProgress.IsIndeterminate = false;
             StartGameInstall.Content = GameInstall.HasStagedDownload(destination) ? "Reprendre" : "Installer";
             ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = true;
+            TorrentIncomingConnections.IsEnabled = TorrentTcpOnly.IsEnabled = TorrentConnectionLimit.IsEnabled = true;
             CloseGameInstall.Content = "Retour";
             CloseGameInstall.IsEnabled = true;
             SetBusy(false);
@@ -439,6 +465,14 @@ public partial class MainWindow : Window
     private void InputChanged(object sender, SelectionChangedEventArgs e)
     {
         var choice = InputMode.SelectedItem as InputChoice;
+        bool automatic = choice?.Key == "auto";
+        AutoInputStatus.Visibility = automatic ? Visibility.Visible : Visibility.Collapsed;
+        inputTimer.IsEnabled = automatic;
+        if (automatic)
+        {
+            AutoInputStatus.Text = "Détection des commandes…";
+            RefreshAutomaticInput();
+        }
         bool supportsMouse = choice is { Mode: not "pad" };
         MouseOptionsButton.Visibility = supportsMouse ? Visibility.Visible : Visibility.Collapsed;
         if (!supportsMouse) MouseOptions.Visibility = Visibility.Collapsed;
@@ -453,6 +487,19 @@ public partial class MainWindow : Window
         {
             Status.Text = "Le mode de commandes n’a pas pu être mémorisé.";
         }
+    }
+
+    private async void RefreshAutomaticInput()
+    {
+        if (checkingInput || InputMode.SelectedItem is not InputChoice { Key: "auto" }) return;
+        checkingInput = true;
+        try
+        {
+            var detected = await Task.Run(LauncherFiles.DetectAutomaticInput);
+            if (IsLoaded && InputMode.SelectedItem is InputChoice { Key: "auto" })
+                AutoInputStatus.Text = $"Détecté : {detected.Label}";
+        }
+        finally { checkingInput = false; }
     }
 
     private void ToggleMouseOptions(object sender, RoutedEventArgs e)

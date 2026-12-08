@@ -24,7 +24,7 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(1) };
 
     public long Size => Files.Values.Sum();
-    public sealed record Progress(long Bytes, double BytesPerSecond, string? Message = null);
+    public sealed record Progress(long Bytes, double BytesPerSecond, string? Message = null, string? TorrentSources = null);
 
     public static GameInstall? Load()
     {
@@ -74,7 +74,8 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
         return drive.AvailableFreeSpace;
     }
 
-    public async Task<string> Download(string destination, IProgress<Progress> progress, CancellationToken token)
+    public async Task<string> Download(string destination, IProgress<Progress> progress, CancellationToken token,
+        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = 100)
     {
         FreeSpace(destination);
         destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
@@ -105,7 +106,8 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
                     throw new InvalidOperationException("Un autre téléchargement occupe cet emplacement. Choisis un autre dossier.");
             }
 
-            var (gameFolder, torrent) = await DownloadTorrent(destination, files, cache, progress, token);
+            var (gameFolder, torrent) = await DownloadTorrent(destination, files, cache, progress, token,
+                allowIncomingConnections, tcpOnly, connectionLimit);
             progress.Report(new(Size - ExecutableSize, 0, "Vérification des fichiers du jeu…"));
             if (torrent.Files.Any(file => !HasSize(Path.Combine(files, file.Path), file.Length)))
                 throw new InvalidDataException("Certains fichiers du torrent sont manquants ou incomplets.");
@@ -139,11 +141,12 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
     }
 
     private async Task<(string Folder, Torrent Torrent)> DownloadTorrent(string destination, string files, string cache,
-        IProgress<Progress> progress, CancellationToken token)
+        IProgress<Progress> progress, CancellationToken token, bool allowIncomingConnections, bool tcpOnly, int connectionLimit)
     {
         var magnet = MagnetLink.Parse(Magnet);
         Directory.CreateDirectory(cache);
-        await using var engine = await QBitTorrent.Start(Path.Combine(cache, "qbittorrent"), token);
+        await using var engine = await QBitTorrent.Start(Path.Combine(cache, "qbittorrent"), token,
+            allowIncomingConnections, tcpOnly, connectionLimit);
         string metadata = Path.Combine(cache, "source.torrent");
         Torrent torrent;
         if (Torrent.TryLoad(metadata, out var cached) && MatchesMagnet(cached, magnet))
@@ -218,11 +221,11 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
             };
             if (verification is not null || transfer.Received != lastReceived) noData.Restart();
             lastReceived = transfer.Received;
-            string? message = verification ?? (transfer.Speed > 0 ? null :
-                $"En attente de données… Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}");
+            string sources = $"Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}";
+            string? message = verification ?? (transfer.Speed > 0 ? null : $"En attente de données… {sources}");
             if (noData.Elapsed >= TorrentWaitLimit)
                 throw new IOException($"Aucune donnée reçue depuis 5 minutes. {message}\nVérifie qu’une source partage le torrent, puis clique sur Reprendre.");
-            progress.Report(new(Math.Clamp(transfer.Completed, 0, torrentSize), Math.Max(0, transfer.Speed), message));
+            progress.Report(new(Math.Clamp(transfer.Completed, 0, torrentSize), Math.Max(0, transfer.Speed), message, sources));
             await Task.Delay(500, token);
         }
         return (gameFolder, torrent);

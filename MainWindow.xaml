@@ -42,14 +42,15 @@
                     <ControlTemplate TargetType="MenuItem">
                         <Border x:Name="Row" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="CheckMark" Text="✓" Width="18" Opacity="0" Visibility="Collapsed" />
                                 <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                                <Path x:Name="CheckMark" Margin="9,0,0,0" VerticalAlignment="Center"
+                                      Data="M 0,4 L 3,7 L 9,0" Stroke="#F0A3D9" StrokeThickness="1.7"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#49364D" /></Trigger>
-                            <Trigger Property="IsCheckable" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible" /></Trigger>
-                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Opacity" Value="1" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -217,8 +218,10 @@
                                           <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
                                       </ComboBox.ItemTemplate>
                                   </ComboBox>
-                             </DockPanel>
-                             <Border x:Name="MouseOptions" Visibility="Collapsed" Background="#211926" BorderBrush="#614965"
+                              </DockPanel>
+                              <TextBlock x:Name="AutoInputStatus" Style="{StaticResource FieldLabel}" Margin="0,0,0,10"
+                                         Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                              <Border x:Name="MouseOptions" Visibility="Collapsed" Background="#211926" BorderBrush="#614965"
                                      BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
                                  <StackPanel>
                                      <DockPanel>
@@ -285,8 +288,19 @@
                  <StackPanel>
                       <TextBlock Text="Installer le jeu via BitTorrent" FontSize="22" FontWeight="SemiBold" />
                      <TextBlock x:Name="InstallFolder" TextWrapping="Wrap" Margin="0,10,0,4" />
-                     <TextBlock x:Name="GameInstallStatus" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,0,0,12" />
-                     <ProgressBar x:Name="GameInstallProgress" Height="6" Visibility="Collapsed"
+                      <TextBlock x:Name="GameInstallStatus" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,0,0,12" />
+                      <CheckBox x:Name="TorrentIncomingConnections" Foreground="#FFF5FC" Margin="0,0,0,7"
+                                Content="Autoriser les connexions entrantes (UPnP / NAT-PMP)"
+                                ToolTip="Demande à la box d’ouvrir le port BitTorrent pour joindre davantage de pairs, si elle le permet." />
+                      <CheckBox x:Name="TorrentTcpOnly" Foreground="#FFF5FC" Margin="0,0,0,7"
+                                Content="Utiliser TCP uniquement"
+                                ToolTip="Décoche cette option pour autoriser aussi µTP. Le changement s’applique à la prochaine reprise." />
+                      <DockPanel Margin="0,0,0,12">
+                          <ComboBox x:Name="TorrentConnectionLimit" DockPanel.Dock="Right" Width="90" Margin="8,0,0,0"
+                                    AutomationProperties.Name="Connexions maximales par torrent" />
+                          <TextBlock Text="Connexions maximales par torrent" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <ProgressBar x:Name="GameInstallProgress" Height="6" Visibility="Collapsed"
                                   Foreground="#D579C4" Background="#452B46" AutomationProperties.Name="Progression de l’installation du jeu" />
                      <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
                          <Button x:Name="ChangeInstallFolder" Content="Changer le dossier…" Click="BrowseInstallFolder" />

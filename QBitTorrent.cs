@@ -19,7 +19,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LeonidaLauncher;
 
-internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHandle job) : IAsyncDisposable
+internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHandle job, int connectionLimit) : IAsyncDisposable
 {
     private bool connected;
     private string? activeTransfer;
@@ -35,7 +35,8 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
         [property: JsonPropertyName("num_seeds")] int Seeds,
         [property: JsonPropertyName("num_leechs")] int Peers);
 
-    public static async Task<QBitTorrent> Start(string profile, CancellationToken token)
+    public static async Task<QBitTorrent> Start(string profile, CancellationToken token,
+        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = 100)
     {
         string program = Extract();
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -72,11 +73,14 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
             Port={port}
             LocalHostAuth=true
             AuthSubnetWhitelistEnabled=false
+            UseUPnP=false
             Password_PBKDF2="@ByteArray({Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)})"
             [Network]
-            PortForwardingEnabled=false
+            PortForwardingEnabled={(allowIncomingConnections ? "true" : "false")}
             [BitTorrent]
             Session\AddExtensionToIncompleteFiles=false
+            Session\BTProtocol={(tcpOnly ? "TCP" : "Both")}
+            Session\MaxConnectionsPerTorrent={connectionLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)}
             Session\TempPathEnabled=false
             Session\RefreshInterval=500
             Session\SaveResumeDataInterval=1
@@ -98,7 +102,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
         var api = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) {
             BaseAddress = new Uri($"http://127.0.0.1:{port}/api/v2/"), Timeout = TimeSpan.FromSeconds(4)
         };
-        var engine = new QBitTorrent(child, api, job);
+        var engine = new QBitTorrent(child, api, job, connectionLimit);
         try
         {
             if (!AssignProcessToJobObject(job, child.SafeHandle)) throw new Win32Exception();
@@ -223,9 +227,23 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
 
     public async Task StartTransfer(string hash, CancellationToken token)
     {
+        using var properties = JsonDocument.Parse(await http.GetByteArrayAsync("torrents/properties?hash=" + hash, token));
+        if (properties.RootElement.GetProperty("nb_connections_limit").GetInt32() != connectionLimit)
+        {
+            // Resume data retains its own limit. qBittorrent only updates it when the session limit changes.
+            await SetConnectionLimit(connectionLimit == 100 ? 200 : 100, token);
+            await SetConnectionLimit(connectionLimit, token);
+        }
         activeTransfer = hash;
         using var transfer = Form(("hashes", hash));
         using var response = await http.PostAsync("torrents/start", transfer, token);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private async Task SetConnectionLimit(int limit, CancellationToken token)
+    {
+        using var preference = Form(("json", JsonSerializer.Serialize(new { max_connec_per_torrent = limit })));
+        using var response = await http.PostAsync("app/setPreferences", preference, token);
         response.EnsureSuccessStatusCode();
     }
 

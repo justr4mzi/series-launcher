@@ -22,12 +22,14 @@ internal sealed record Display(Forms.Screen Screen, string? Model = null)
     public string Key => Screen.DeviceName;
     public int Width => Screen.Bounds.Width;
     public int Height => Screen.Bounds.Height;
+    public bool IsPrimary => Screen.Primary;
     public string Label
     {
         get
         {
             string number = Key.Replace(@"\\.\DISPLAY", "Écran ");
-            return string.IsNullOrWhiteSpace(Model) ? $"{number} ({Width} × {Height})" : $"{number} ({Model})";
+            string name = IsPrimary ? $"{number} — principal" : number;
+            return string.IsNullOrWhiteSpace(Model) ? $"{name} ({Width} × {Height})" : $"{name} ({Model})";
         }
     }
     public override string ToString() => Label;
@@ -144,6 +146,72 @@ internal static class Hardware
         IntPtr layout = GetKeyboardLayout(0);
         return MapVirtualKeyExW(0x11, 3, layout) == 'Z' && MapVirtualKeyExW(0x1e, 3, layout) == 'Q' &&
                MapVirtualKeyExW(0x1f, 3, layout) == 'S' && MapVirtualKeyExW(0x20, 3, layout) == 'D';
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = 16)]
+    private struct XInputState { }
+
+    [DllImport("xinput1_4.dll")]
+    private static extern uint XInputGetState(uint index, out XInputState state);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputDevice
+    {
+        public IntPtr Handle;
+        public uint Type;
+    }
+
+    // RID_DEVICE_INFO, with the HID variant of its native union.
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    private struct RawHidInfo
+    {
+        [FieldOffset(0)] public uint Size;
+        [FieldOffset(8)] public uint Vendor;
+        [FieldOffset(12)] public uint Product;
+        [FieldOffset(20)] public ushort UsagePage;
+        [FieldOffset(22)] public ushort Usage;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetRawInputDeviceList([Out] RawInputDevice[]? devices, ref uint count, uint entrySize);
+
+    [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW")]
+    private static extern uint GetRawInputDeviceInfo(IntPtr device, uint command, ref RawHidInfo info, ref uint size);
+
+    public static string? ConnectedController()
+    {
+        if (HasPlayStationController()) return "playstation";
+        for (uint slot = 0; slot < 4; slot++)
+            if (XInputGetState(slot, out _) == 0) return "xbox";
+        return null;
+    }
+
+    private static bool HasPlayStationController()
+    {
+        const uint hidDevice = 2;
+        const uint deviceInfo = 0x2000000B;
+        uint entrySize = (uint)Marshal.SizeOf<RawInputDevice>();
+        uint infoSize = (uint)Marshal.SizeOf<RawHidInfo>();
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            uint count = 0;
+            if (GetRawInputDeviceList(null, ref count, entrySize) == uint.MaxValue || count == 0) return false;
+            var devices = new RawInputDevice[count];
+            uint filled = GetRawInputDeviceList(devices, ref count, entrySize);
+            if (filled == uint.MaxValue) continue; // A device can arrive between calls.
+            for (int i = 0; i < filled; i++)
+            {
+                if (devices[i].Type != hidDevice) continue;
+                var info = new RawHidInfo { Size = infoSize };
+                uint size = infoSize;
+                if (GetRawInputDeviceInfo(devices[i].Handle, deviceInfo, ref info, ref size) != uint.MaxValue &&
+                    info.UsagePage == 1 && info.Usage is 4 or 5 && info.Vendor == 0x054C &&
+                    info.Product is 0x05C4 or 0x09CC or 0x0BA0 or 0x0CE6 or 0x0DF2)
+                    return true;
+            }
+            return false;
+        }
+        return false;
     }
 
     [DllImport("dxgi.dll")]

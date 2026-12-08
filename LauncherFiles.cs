@@ -16,7 +16,11 @@ internal sealed record Preferences(
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
-    string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false);
+    string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
+    bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit)
+{
+    public const int DefaultTorrentConnectionLimit = 200;
+}
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
 {
@@ -43,6 +47,14 @@ internal static class LauncherFiles
         new("xbox", "Manette Xbox", "pad", "xbox"),
         new("playstation", "Manette PlayStation", "pad", "playstation")
     };
+
+    public static InputChoice DetectAutomaticInput()
+    {
+        string key = Hardware.ConnectedController() ?? "keyboard";
+        var choice = InputChoices.First(input => input.Key == key);
+        // Keep controller hot-plug available in the engine when starting without one.
+        return key == "keyboard" ? choice with { Mode = "auto" } : choice;
+    }
 
     public static Preferences Load()
     {
@@ -188,9 +200,9 @@ internal static class LauncherFiles
         env["LARP_DATA_DIR"] = Data;
         env["LARP_CONTROLS_INI"] = controlsIni;
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
+        if (input.Key == "auto") input = DetectAutomaticInput();
         env["LARP_CONTROLS"] = input.Mode;
         env["LARP_PROMPTS"] = input.Prompts;
-        if (input.Key == "auto") env["LARP_LAUNCHER_LAST_INPUT"] = Path.Combine(Root, "last-input.txt");
         env["LARP_LAUNCHER_MOUSE_OPTIONS"] = "1";
         if (Hardware.IsAzerty()) env["LARP_LAUNCHER_AZERTY"] = "1";
         env["LARP_MOUSE_SENS"] = config.MouseSensitivity.ToString(CultureInfo.InvariantCulture);
