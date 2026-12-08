@@ -1,3 +1,9 @@
+param(
+    [ValidateSet('amd', 'nvidia')]
+    [string[]]$Engines = @('amd', 'nvidia'),
+    [string]$OutputDirectory = $PSScriptRoot
+)
+
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -7,16 +13,17 @@ $sourcesByEngine = @{
     nvidia = 'larp126-nvidia-quotidien-src'
 }
 $versions = @{ amd = 'v1.2.4'; nvidia = 'v1.2.6-rc.1' }
-foreach ($engine in 'amd', 'nvidia') {
+foreach ($engine in $Engines) {
     $src = Join-Path $base $sourcesByEngine[$engine]
-    $stage = Join-Path $PSScriptRoot ("engine-stage-" + [Guid]::NewGuid().ToString('N'))
-    $zip = Join-Path $PSScriptRoot "$engine.zip"
+    $runtimeZip = Join-Path $PSScriptRoot "$engine.zip"
+    $zip = Join-Path $OutputDirectory "$engine.zip"
+    $stage = Join-Path $OutputDirectory ("engine-stage-" + [Guid]::NewGuid().ToString('N'))
     $tempZip = "$stage.zip"
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
         $extra = if ($engine -eq 'amd') { 'xess' } else { 'dlss' }
         # Reuse the previously verified redistributables. Replace the engine, shaders and source below.
-        $runtime = [IO.Compression.ZipFile]::OpenRead($zip)
+        $runtime = [IO.Compression.ZipFile]::OpenRead($runtimeZip)
         try {
             foreach ($entry in $runtime.Entries) {
                 $name = $entry.FullName.Replace('\', '/')
@@ -72,7 +79,11 @@ See LICENSE.txt and the upstream source's build instructions for details.
 "@ | Set-Content -LiteralPath "$sources\BUILD.txt" -Encoding UTF8
 
         [IO.Compression.ZipFile]::CreateFromDirectory($stage, $tempZip, [IO.Compression.CompressionLevel]::Optimal, $false)
-        [IO.File]::Replace($tempZip, $zip, "$stage.runtime.zip")
+        if (Test-Path -LiteralPath $zip) {
+            [IO.File]::Replace($tempZip, $zip, "$stage.runtime.zip")
+        } else {
+            [IO.File]::Move($tempZip, $zip)
+        }
         Get-Item -LiteralPath $zip | Select-Object Name, Length
     }
     finally {
