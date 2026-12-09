@@ -232,6 +232,12 @@ internal static class LauncherFiles
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {
+            try
+            {
+                Directory.CreateDirectory(Logs);
+                env["LARP_LOG_FILE"] = Path.Combine(Logs, "play.log");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
