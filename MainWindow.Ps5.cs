@@ -13,7 +13,6 @@ namespace LeonidaLauncher;
 public partial class MainWindow
 {
     private CancellationTokenSource? ps5Import;
-    private string? ps5Link;
     private Ps5Import.Target? ps5Confirmed;
 
     private void OpenSaveGarage(object sender, RoutedEventArgs e)
@@ -44,7 +43,6 @@ public partial class MainWindow
         }
         Ps5Status.Text = "";
         Ps5Progress.Visibility = Visibility.Collapsed;
-        Ps5CodePanel.Visibility = Visibility.Collapsed;
         Ps5Overlay.Visibility = Visibility.Visible;
         MainContent.IsEnabled = false;
         (Ps5Start.IsEnabled ? Ps5Start : Ps5Cancel).Focus();
@@ -61,9 +59,7 @@ public partial class MainWindow
             : target.First ? $"Aucune sauvegarde sur ce PC : la sauvegarde PS5 ira dans « {target.Name} » et sera activée."
             : target.Replaces ? $"La 2e sauvegarde « {target.Name} » sera remplacée. Une copie de secours sera conservée. Ta première sauvegarde ne change pas."
             : $"La sauvegarde PS5 ira dans la 2e sauvegarde « {target.Name} », qui sera activée. Ta première sauvegarde ne change pas.";
-        string account = Ps5Import.GarlicAccount() is { } a
-            ? $"Compte GarlicSaves connecté{(a.Username.Length > 0 ? " : " + a.Username : "")}."
-            : "Au premier import, connecte ton compte GarlicSaves avec le code affiché (il déchiffre la sauvegarde PS5).";
+        string account = $"Compte GarlicSaves intégré : {Ps5Import.GarlicUsername}.";
         Ps5Guide.Text = (paired ? $"Association faite avec « {console!.Name} »." : Ps5PairingSteps) + "\n\n" + Ps5ImportSteps + "\n\n" + account;
         Ps5Start.Content = target.Replaces ? "Remplacer et importer" : "Importer";
         Ps5Start.IsEnabled = !gameRunning;
@@ -100,13 +96,6 @@ public partial class MainWindow
         e.Handled = true;
     }
 
-    private void OpenPs5Link(object sender, RoutedEventArgs e)
-    {
-        if (ps5Link is null) return;
-        try { Process.Start(new ProcessStartInfo(ps5Link) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-    }
-
     private void RepairPs5(object sender, RoutedEventArgs e) => _ = RunPs5(pairOnly: true);
 
     private void StartPs5Import(object sender, RoutedEventArgs e) => _ = RunPs5(pairOnly: false);
@@ -137,18 +126,6 @@ public partial class MainWindow
         Ps5Console? console = null;
         try
         {
-            if (Ps5Import.GarlicAccount() is null)
-            {
-                Ps5Report("Connexion à GarlicSaves : connecte-toi sur la page qui s’ouvre et saisis le code ci-dessous.");
-                await Ps5Import.SignIn((code, link) => ui.Post(_ =>
-                {
-                    ps5Link = link;
-                    Ps5Code.Text = code;
-                    Ps5CodePanel.Visibility = Visibility.Visible;
-                    if (!LauncherFiles.IsolatedProfile) OpenPs5Link(this, new RoutedEventArgs());
-                }, null), cancel.Token);
-                Ps5CodePanel.Visibility = Visibility.Collapsed;
-            }
             console = await Ps5Import.FindConsole(Say, cancel.Token);
             if (pairOnly || !Ps5Import.Paired(console))
             {
@@ -187,7 +164,6 @@ public partial class MainWindow
         {
             ps5Import = null;
             Ps5Progress.Visibility = Visibility.Collapsed;
-            Ps5CodePanel.Visibility = Visibility.Collapsed;
             Ps5Cancel.IsEnabled = true;
             SetBusy(false);
             MainContent.IsEnabled = false;

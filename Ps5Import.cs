@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace LeonidaLauncher;
 
-// "Importer une sauvegarde PS5…": GarlicSaves sign-in, one-time pairing with the PS5, then for each import the
+// "Importer une sauvegarde PS5…": one-time pairing with the PS5, then for each import the
 // download from the PS5, GarlicSaves decryption, PS5 -> Xbox/LARP conversion and installation through SaveImport.
 // Nothing is installed before every slot is decrypted, converted and checked, and never while the game runs.
 internal static class Ps5Import
@@ -23,13 +23,8 @@ internal static class Ps5Import
     private static readonly Regex Story = new(@"^SARC[0-9]{4}~[0-9a-f]{16}$", RegexOptions.IgnoreCase);
     private static string Folder => Path.Combine(LauncherFiles.Root, "ps5");
     private static string ConsoleFile => Path.Combine(Folder, "console.json");
-    private static string GarlicFile => Path.Combine(Folder, "garlicsaves.bin");
     private static string KeysCache => Path.Combine(Folder, "gta6_save_tool.py");
     private static string PairingFile(Ps5Console c) => Path.Combine(Folder, $"pairing-{c.HostId}-{c.Firmware}.bin");
-
-    // Test builds only: a profile set with LEONIDA_LAUNCHER_PROFILE may point GarlicSaves elsewhere.
-    private static string Server => LauncherFiles.IsolatedProfile && Environment.GetEnvironmentVariable("LEONIDA_GARLIC_SERVER") is { Length: > 0 } s
-        ? s : GarlicSaves.DefaultServer;
 
     // ------------------------------------------------------------ private files (DPAPI, current Windows user)
     private static void WritePrivate(string path, byte[] data)
@@ -47,14 +42,9 @@ internal static class Ps5Import
     }
 
     internal sealed record Account(string WorkerKey, string Username);
+    private static readonly Account BuiltInAccount = new("d7bbb428b12eb8ab9a0d0d85c6b59a7368863a1fcfca8b03da01742f7b986d1e", "justr4mzi");
 
-    public static Account? GarlicAccount()
-    {
-        try { return ReadPrivate(GarlicFile) is { } b ? JsonSerializer.Deserialize<Account>(b) is { } a && GarlicSaves.ValidKey(a.WorkerKey) ? a : null : null; }
-        catch (JsonException) { return null; }
-    }
-
-    public static void SignOut() => File.Delete(GarlicFile);
+    public static string GarlicUsername => BuiltInAccount.Username;
 
     public static Ps5Console? SavedConsole()
     {
@@ -93,15 +83,7 @@ internal static class Ps5Import
     }
 
     // ------------------------------------------------------------ steps
-    public static async Task<Account> SignIn(Action<string, string> showCode, CancellationToken cancel)
-    {
-        var result = await new GarlicSaves(Server, null).SignInAsync(showCode, cancel);
-        var account = new Account(result.WorkerKey, result.Username);
-        WritePrivate(GarlicFile, JsonSerializer.SerializeToUtf8Bytes(account));
-        return account;
-    }
-
-    private static GarlicSaves Garlic() => new(Server, GarlicAccount()?.WorkerKey ?? throw new GarlicException("Connecte d’abord le lanceur à ton compte GarlicSaves."));
+    private static GarlicSaves Garlic() => new(GarlicSaves.DefaultServer, BuiltInAccount.WorkerKey);
 
     private static KeyOracle Oracle(GarlicSaves garlic) => (client, server, cancel) => garlic.Derive(client, server, cancel);
 

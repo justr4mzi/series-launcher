@@ -12,40 +12,31 @@ using System.Threading.Tasks;
 
 namespace LeonidaLauncher;
 
-internal sealed class GarlicException(string message) : Exception(message);
+internal sealed class GarlicException(string message, bool connectionRejected = false) : Exception(message)
+{
+    public bool ConnectionRejected { get; } = connectionRejected;
+}
 
-// GarlicSaves client: device sign-in, PS5 Data Transfer key derivation and PS5 save decryption.
+// GarlicSaves client: PS5 Data Transfer key derivation and PS5 save decryption.
 // Adapted from Save Garage v1.55.0 engine/garlic.py, copyright (C) 2026 CoreyLyu76 and NotHGM
 // (GPL-3.0 with additional terms for NotHGM's contributions; see licenses/), itself after GarlicTransfer 0.4.0. Requests go
 // through Windows' own curl.exe, as Save Garage does (GarlicSaves' Cloudflare refuses some HTTP clients); the worker
 // key and request bodies go to curl on its standard input, never on its command line.
-internal sealed class GarlicSaves(string server, string? key)
+internal sealed class GarlicSaves(string server, string key)
 {
     public const string DefaultServer = "https://garlicsaves.com";
-    private const string DeviceName = "GTA VI Launcher";
     private static readonly Regex TokenRe = new(@"^[!#-\[\]-~]{16,512}$");
-    private static readonly Regex DeviceCodeRe = new(@"^[!#-\[\]-~]{1,512}$");
-    private static readonly Regex UserCodeRe = new(@"^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,30}[A-Za-z0-9])?$");
     private static readonly Regex HeadRe = new(@"^HTTP/[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n");
 
     public string Server { get; } = server.TrimEnd('/');
-    public string? Key { get; set; } = key;
-
-    public static bool ValidKey(string? value) => value is not null && TokenRe.IsMatch(value);
 
     private sealed record Answer(int Status, Dictionary<string, string> Headers, byte[] Body);
 
     private static string CurlPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe");
 
-    private async Task<Answer> Curl(IEnumerable<string> args, CancellationToken cancel, int timeout = 60, bool withKey = true, string? data = null, string? output = null)
+    private async Task<Answer> Curl(IEnumerable<string> args, CancellationToken cancel, int timeout = 60, string? output = null)
     {
-        var config = new StringBuilder();
-        if (withKey)
-        {
-            if (!ValidKey(Key)) throw new GarlicException("Connecte d’abord le lanceur à ton compte GarlicSaves.");
-            config.Append($"header = \"X-Worker-Key: {Key}\"\n");
-        }
-        if (data is not null) config.Append($"data-raw = \"{data.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"\n");
+        if (!TokenRe.IsMatch(key)) throw new GarlicException("Le compte GarlicSaves intégré est mal configuré.");
         var start = new ProcessStartInfo(CurlPath)
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -55,7 +46,7 @@ internal sealed class GarlicSaves(string server, string? key)
         if (output is not null) { start.ArgumentList.Add("-o"); start.ArgumentList.Add(output); }
         foreach (string a in args) start.ArgumentList.Add(a);
         using var process = Process.Start(start) ?? throw new GarlicException("Impossible de joindre GarlicSaves.");
-        await process.StandardInput.WriteAsync(config.ToString());
+        await process.StandardInput.WriteLineAsync($"header = \"X-Worker-Key: {key}\"");
         process.StandardInput.Close();
         using var stdout = new MemoryStream();
         var copy = process.StandardOutput.BaseStream.CopyToAsync(stdout, cancel);
@@ -100,62 +91,19 @@ internal sealed class GarlicSaves(string server, string? key)
     private static string? Text(JsonElement? e, string name) =>
         e is { } o && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+    private static void CheckConnection(Answer answer)
+    {
+        if (answer.Status is 401 or 403)
+            throw new GarlicException("GarlicSaves a refusé la connexion du compte intégré.", connectionRejected: true);
+    }
+
     private async Task<JsonElement> Json(IEnumerable<string> args, CancellationToken cancel, int timeout = 60)
     {
         var a = await Curl(args, cancel, timeout);
+        CheckConnection(a);
         if (a.Status == 429) throw new GarlicException("GarlicSaves limite les demandes pour le moment. Réessaie dans quelques minutes.");
-        if (a.Status is 401 or 403) throw new GarlicException("GarlicSaves a refusé la connexion du lanceur. Reconnecte ton compte GarlicSaves.");
         if (a.Status is < 200 or >= 300) throw new GarlicException($"GarlicSaves ne répond pas correctement (HTTP {a.Status}).");
         return Object(a.Body) ?? throw new GarlicException("Réponse de GarlicSaves invalide.");
-    }
-
-    // ------------------------------------------------------------ sign-in (device authorisation)
-    public sealed record SignIn(string WorkerKey, string Username);
-
-    public async Task<SignIn> SignInAsync(Action<string, string> showCode, CancellationToken cancel)
-    {
-        var code = await Curl(["-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json", Server + "/api/v1/device/code"],
-            cancel, 40, withKey: false, data: JsonSerializer.Serialize(new { name = DeviceName }));
-        var a = Object(code.Body);
-        string? deviceCode = Text(a, "device_code"), userCode = Text(a, "user_code"), link = Text(a, "verification_uri");
-        if (code.Status is < 200 or >= 300 || deviceCode is null || !DeviceCodeRe.IsMatch(deviceCode) || userCode is null ||
-            !UserCodeRe.IsMatch(userCode) || !Uri.TryCreate(link, UriKind.Absolute, out var uri) ||
-            uri.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(uri.UserInfo))
-            throw new GarlicException("GarlicSaves n’a pas pu démarrer la connexion.");
-        double Seconds(string name, double fallback) =>
-            a is { } o && o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
-        var deadline = DateTime.UtcNow.AddSeconds(Math.Clamp(Seconds("expires_in", 600), 1, 600));
-        double interval = Math.Max(3, Seconds("interval", 3));
-        showCode(userCode, uri.AbsoluteUri);
-        int misses = 0;
-        while (true)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(interval), cancel);
-            if (DateTime.UtcNow >= deadline) throw new GarlicException("Le code de connexion GarlicSaves a expiré. Recommence.");
-            Answer token;
-            try
-            {
-                token = await Curl(["-X", "POST", "-H", "Content-Type: application/json", "-H", "Accept: application/json", Server + "/api/v1/device/token"],
-                    cancel, 40, withKey: false, data: JsonSerializer.Serialize(new { device_code = deviceCode }));
-            }
-            catch (GarlicException) when (++misses < 3) { continue; }
-            var t = Object(token.Body);
-            string word = (Text(t, "error") ?? Text(t, "status") ?? "").Trim().ToLowerInvariant();
-            if (token.Status == 429 || word == "slow_down") { interval += 5; continue; }
-            if (token.Status >= 500) { if (++misses >= 3) throw new GarlicException("GarlicSaves est indisponible."); continue; }
-            misses = 0;
-            if (word is "authorization_pending" or "pending") continue;
-            if (token.Status is >= 200 and < 300 && word == "authorized")
-            {
-                string? workerKey = Text(t, "worker_key");
-                if (!ValidKey(workerKey)) throw new GarlicException("Réponse de GarlicSaves invalide.");
-                string user = new((Text(t, "username") ?? "").Where(c => c == ' ' || !char.IsControl(c)).Take(64).ToArray());
-                return new SignIn(workerKey!, user.Trim());
-            }
-            if (word.Contains("expired") || token.Status == 410) throw new GarlicException("Le code de connexion GarlicSaves a expiré. Recommence.");
-            if (word.Contains("denied") || word is "rejected" or "declined") throw new GarlicException("La connexion à GarlicSaves a été refusée.");
-            throw new GarlicException("Réponse de GarlicSaves invalide.");
-        }
     }
 
     // ------------------------------------------------------------ jobs
@@ -171,7 +119,7 @@ internal sealed class GarlicSaves(string server, string? key)
                 if (Text(j, "job_id") is { Length: > 0 and < 200 } id && Regex.IsMatch(id, "^[A-Za-z0-9._-]+$")) return id;
                 throw new GarlicException(Text(j, "error") is { } e ? "GarlicSaves : " + e[..Math.Min(e.Length, 120)] : "Réponse de GarlicSaves invalide.");
             }
-            catch (GarlicException) when (attempt < 3) { await Task.Delay(TimeSpan.FromSeconds(3 * attempt), cancel); }
+            catch (GarlicException ex) when (!ex.ConnectionRejected && attempt < 3) { await Task.Delay(TimeSpan.FromSeconds(3 * attempt), cancel); }
         }
     }
 
@@ -183,7 +131,7 @@ internal sealed class GarlicSaves(string server, string? key)
         {
             JsonElement j;
             try { j = await Json([Server + "/api/v1/jobs/" + job], cancel, 15); down = 0; }
-            catch (GarlicException) when (++down < 4) { await Task.Delay(TimeSpan.FromSeconds(3 * down), cancel); continue; }
+            catch (GarlicException ex) when (!ex.ConnectionRejected && ++down < 4) { await Task.Delay(TimeSpan.FromSeconds(3 * down), cancel); continue; }
             string? status = Text(j, "status");
             if (status == "done") return j;
             if (status == "failed") throw new GarlicException("GarlicSaves n’a pas pu traiter la sauvegarde" + (Text(j, "error") is { } e ? " : " + e[..Math.Min(e.Length, 120)] : "."));
@@ -232,7 +180,7 @@ internal sealed class GarlicSaves(string server, string? key)
                     catch (GarlicException ex)
                     {
                         last = ex;
-                        if (ex.Message.Contains("Reconnecte") || ex.Message.Contains("limite")) throw;
+                        if (ex.ConnectionRejected || ex.Message.Contains("limite")) throw;
                     }
                     catch (FormatException) { last = new GarlicException("Clés de transfert invalides."); }
                     catch (OperationCanceledException) { }
@@ -262,6 +210,7 @@ internal sealed class GarlicSaves(string server, string? key)
             var a = await Curl([Server + "/api/v1/jobs/" + job + "/result"], cancel, 320, output: zip);
             if (a.Status is >= 200 and < 300) break;
             File.Delete(zip);
+            CheckConnection(a);
             if (attempt >= 3 || a.Status is >= 400 and < 500) throw new GarlicException($"Impossible de récupérer la sauvegarde déchiffrée (HTTP {a.Status}).");
             await Task.Delay(TimeSpan.FromSeconds(3 * attempt), cancel);
         }
