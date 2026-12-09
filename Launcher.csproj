@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>1.0.10</Version>
+    <Version>1.1.13</Version>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -34,6 +34,12 @@
            Text="GameInstallManifest requires TorrentEngineBundle (the Windows x64 qbittorrent-nox ZIP)." />
   </Target>
   <ItemGroup>
+    <Compile Remove="observer\**\*.cs" />
+    <Compile Include="observer\CrashProtocol.cs" Link="CrashProtocol.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="MonoTorrent" Version="3.0.2" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(CrashObserverBundle)' != ''">
+    <EmbeddedResource Include="$(CrashObserverBundle)" LogicalName="CrashObserver.exe" />
   </ItemGroup>
 </Project>

@@ -8,6 +8,16 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
 
+Pour inclure le superviseur de crash, compiler d’abord `observer/CrashObserver.csproj` et passer son EXE au projet principal :
+
+```powershell
+dotnet publish observer/CrashObserver.csproj -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -o observer/publish
+```
+
+Ajouter `-p:CrashObserverBundle="C:\chemin\SeriesLauncher.CrashObserver.exe"` à la commande du lanceur. La compilation sans `PrivateAssets`, sans moteur et sans manifeste utilise l’habillage neutre et n’embarque pas l’installation BitTorrent. Pour embarquer les moteurs avec l’habillage neutre, utiliser `-p:BundleEngines=true` et placer `amd.zip` et `nvidia.zip` à la racine du projet.
+
 Pour activer l’installation via BitTorrent, ajouter `-p:GameInstallManifest="C:\chemin\game-install.json"` et `-p:TorrentEngineBundle="C:\chemin\qbittorrent-nox.zip"`. Le paquet Windows x64 contient `qbittorrent-nox.exe` à la racine, ses bibliothèques et licences. Le compiler avec `GUI=OFF`, `WEBUI=ON` et libtorrent 1.2.20 ; publier la source correspondante et les instructions de reconstruction sur la même release que l’EXE. Le processus embarqué utilise un profil distinct par téléchargement et une API authentifiée sur `127.0.0.1`.
 
 Ajouter `-p:GameInstallTorrent="C:\chemin\source.torrent"` pour embarquer les métadonnées et éviter leur récupération auprès des pairs au premier téléchargement. Le `.torrent` doit correspondre à l’infohash du magnet et à l’inventaire du manifeste, et inclure les trackers de la source s’il y en a. S’il est omis, le lanceur récupère les métadonnées par BitTorrent comme avant.

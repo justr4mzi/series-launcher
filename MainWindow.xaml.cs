@@ -181,7 +181,7 @@ public partial class MainWindow : Window
     private void OpenUpdateOffer()
     {
         if (busy || checkingNvidia || GameInstallOverlay.Visibility == Visibility.Visible ||
-            ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible ||
+            ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible || Ps5Overlay.Visibility == Visibility.Visible ||
             availableUpdate is not { } update) return;
         updateOfferPending = false;
         UpdateDescription.Text = $"La version {update.Version.ToString(3)} est disponible sur GitHub. Installe-la pour mettre à jour le lanceur et le rouvrir automatiquement.";
@@ -275,19 +275,27 @@ public partial class MainWindow : Window
     private void ShowMissingGame()
     {
         MissingGame.Visibility = Visibility.Visible;
+        LoadInstaller();
+        ShowGameInstall.Visibility = gameInstaller is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void LoadInstaller()
+    {
         try { gameInstaller ??= GameInstall.Load(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
         {
             GameFolderError.Text = "La source d’installation est indisponible sur ce lanceur.";
         }
-        ShowGameInstall.Visibility = gameInstaller is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void ShowInstaller(object sender, RoutedEventArgs e)
+    private void ShowInstaller(object sender, RoutedEventArgs e) => OpenInstaller();
+
+    private void OpenInstaller()
     {
         if (busy || gameInstaller is null) return;
         if (string.IsNullOrWhiteSpace(installDestination))
-            installDestination = string.IsNullOrWhiteSpace(saved.InstallDestination) ? gameInstaller.DefaultDestination() : saved.InstallDestination;
+            installDestination = !string.IsNullOrWhiteSpace(saved.InstallDestination) && Path.IsPathFullyQualified(saved.InstallDestination)
+                ? GameInstall.RestoreDestination(saved.InstallDestination) : gameInstaller.DefaultDestination();
         TorrentIncomingConnections.IsChecked = saved.TorrentIncomingConnections;
         TorrentTcpOnly.IsChecked = saved.TorrentTcpOnly;
         TorrentConnectionLimit.ItemsSource = TorrentConnectionLimits;
@@ -309,8 +317,10 @@ public partial class MainWindow : Window
         try
         {
             long free = gameInstaller.FreeSpace(installDestination);
-            if (GameInstall.HasStagedDownload(installDestination)) StartGameInstall.Content = "Reprendre";
-            GameInstallStatus.Text = $"{GameInstall.FormatSize(gameInstaller.Size)} au total · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
+            bool resume = GameInstall.HasStagedDownload(installDestination);
+            if (resume) StartGameInstall.Content = "Reprendre";
+            string volume = $"{GameInstall.FormatSize(gameInstaller.Size)} au total · {GameInstall.FormatSize(free)} libres sur {Path.GetPathRoot(installDestination)}";
+            GameInstallStatus.Text = resume ? $"Téléchargement retrouvé. Les fichiers existants seront réutilisés.\n{volume}" : volume;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
@@ -322,9 +332,9 @@ public partial class MainWindow : Window
     private void BrowseInstallFolder(object sender, RoutedEventArgs e)
     {
         if (busy) return;
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choisis le dossier où installer le jeu" };
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choisis un dossier d’installation ou un dossier .download à reprendre" };
         if (picker.ShowDialog(this) != true) return;
-        installDestination = GameInstall.Destination(picker.FolderName);
+        installDestination = GameInstall.DestinationFromSelection(picker.FolderName);
         RefreshInstallDestination();
     }
 
@@ -352,7 +362,7 @@ public partial class MainWindow : Window
     {
         if (busy || gameInstaller is null) return;
         GameInstall installer = gameInstaller;
-        string destination = installDestination;
+        string destination = GameInstall.NormalizeDestination(installDestination);
         using var cancellation = new CancellationTokenSource();
         gameDownload = cancellation;
         SetBusy(true);
@@ -407,7 +417,7 @@ public partial class MainWindow : Window
         { GameInstallStatus.Text = ex.Message; }
         catch (Exception ex) when (ex is HttpRequestException or UnauthorizedAccessException or Win32Exception or
             JsonException or OperationCanceledException or MonoTorrent.TorrentException)
-        { GameInstallStatus.Text = "Installation interrompue. Vérifie le disque et la connexion, puis réessaie."; }
+        { GameInstallStatus.Text = "Installation interrompue. Vérifie le disque et la connexion, puis clique sur Reprendre. Les fichiers déjà écrits sont conservés."; }
         finally
         {
             gameDownload = null;
@@ -523,15 +533,33 @@ public partial class MainWindow : Window
 
     private void BrowseGame(object sender, RoutedEventArgs e)
     {
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = $"Choisis le dossier contenant {LauncherFiles.GameName}" };
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Choisis le dossier du jeu ou un dossier .download à reprendre" };
         if (picker.ShowDialog(this) != true) return;
-        if (!File.Exists(Path.Combine(picker.FolderName, LauncherFiles.GameName)))
+        SelectGameFolder(picker.FolderName);
+    }
+
+    private void SelectGameFolder(string folder)
+    {
+        string selected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        string destination = GameInstall.NormalizeDestination(selected);
+        if (selected == destination && File.Exists(Path.Combine(selected, LauncherFiles.GameName)))
         {
-            GameFolderError.Text = $"Le fichier {LauncherFiles.GameName} est absent de ce dossier.";
-            ShowMissingGame();
+            UseGameFolder(selected);
             return;
         }
-        UseGameFolder(picker.FolderName);
+        if (selected != destination || GameInstall.HasStagedDownload(destination) ||
+            GameInstall.HasStagedDownload(GameInstall.Destination(destination)))
+        {
+            LoadInstaller();
+            if (gameInstaller is not null)
+            {
+                installDestination = GameInstall.DestinationFromSelection(selected);
+                OpenInstaller();
+                return;
+            }
+        }
+        GameFolderError.Text = $"Le fichier {LauncherFiles.GameName} est absent de ce dossier.";
+        ShowMissingGame();
     }
 
     private void UseGameFolder(string folder)
@@ -721,7 +749,8 @@ public partial class MainWindow : Window
     {
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
-            GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible;
+            GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible &&
+            Ps5Overlay.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();
@@ -761,7 +790,13 @@ public partial class MainWindow : Window
             using (File.Create(progressPath)) { }
             info.Environment["LARP_LAUNCHER_SHADER_PROGRESS"] = progressPath;
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
-            using var process = Process.Start(info) ?? throw new InvalidOperationException("Le moteur n’a pas démarré.");
+            var launch = await CrashMonitor.StartGameAsync(info, gpu, config);
+            using var process = launch.Process;
+            if (process is null)
+            {
+                Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{launch.ExitCode:X8}).";
+                return;
+            }
             while (!process.HasExited)
             {
                 process.Refresh();
@@ -777,7 +812,7 @@ public partial class MainWindow : Window
             Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{process.ExitCode:X8}).";
         }
         catch (InvalidOperationException ex) { Status.Text = ex.Message; }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or OperationCanceledException)
         {
             Status.Text = "Impossible de préparer ou de lancer le moteur sur ce PC.";
         }

@@ -23,6 +23,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
 {
     private bool connected;
     private string? activeTransfer;
+    public bool StoppedCleanly { get; private set; }
 
     internal sealed record Transfer(
         [property: JsonPropertyName("state")] string State,
@@ -62,7 +63,8 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
                 break;
             }
         }
-        await File.WriteAllTextAsync(settings, $"""
+        string stagedSettings = settings + ".new";
+        await File.WriteAllTextAsync(stagedSettings, $"""
             [Meta]
             MigrationVersion=12
             [LegalNotice]
@@ -86,6 +88,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
             Session\SaveResumeDataInterval=1
             {peerPort}
             """, token);
+        File.Move(stagedSettings, settings, overwrite: true);
 
         var start = new ProcessStartInfo(program) {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(program)!
@@ -240,6 +243,14 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
         response.EnsureSuccessStatusCode();
     }
 
+    public async Task Recheck(string hash, CancellationToken token)
+    {
+        activeTransfer = hash;
+        using var transfer = Form(("hashes", hash));
+        using var response = await http.PostAsync("torrents/recheck", transfer, token);
+        response.EnsureSuccessStatusCode();
+    }
+
     private async Task SetConnectionLimit(int limit, CancellationToken token)
     {
         using var preference = Form(("json", JsonSerializer.Serialize(new { max_connec_per_torrent = limit })));
@@ -263,10 +274,12 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
                     {
                         using var transfer = Form(("hashes", hash));
                         using var stopped = await http.PostAsync("torrents/stop", transfer, timeout.Token);
+                        stopped.EnsureSuccessStatusCode();
                     }
                     using var shutdown = await http.PostAsync("app/shutdown", null, timeout.Token);
                     shutdown.EnsureSuccessStatusCode();
                     await process.WaitForExitAsync(timeout.Token);
+                    StoppedCleanly = process.ExitCode == 0;
                     return;
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException) { }

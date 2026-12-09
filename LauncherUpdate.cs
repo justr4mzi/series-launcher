@@ -251,7 +251,7 @@ internal static class LauncherUpdate
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void Start(string executable, params string[] arguments)
+    internal static void Start(string executable, params string[] arguments)
     {
         var info = new ProcessStartInfo(executable) { WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false };
         foreach (string argument in arguments) info.ArgumentList.Add(argument);
@@ -296,7 +296,7 @@ internal static class LauncherUpdate
         return null;
     }
 
-    private static bool IsLauncher(string path)
+    internal static bool IsLauncher(string path)
     {
         if (!File.Exists(path)) return false;
         var attributes = File.GetAttributes(path);

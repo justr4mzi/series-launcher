@@ -10,12 +10,24 @@ namespace LeonidaLauncher;
 
 public partial class App : Application
 {
-    private const string MutexName = @"Local\LeonidaLauncher.UI";
+    private static string MutexName => LauncherFiles.IsolatedProfile ? @"Local\LeonidaLauncher.UI.Test" : @"Local\LeonidaLauncher.UI";
     private Mutex? instance;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         string? executable = Environment.ProcessPath;
+        (string Source, string Digest)? desktopMove = null;
+        if (executable is not null && e.Args is ["--finish-desktop-shortcut", var original, var digest, var parentText] &&
+            !LauncherFiles.IsolatedProfile && int.TryParse(parentText, out int launcherPid) && launcherPid > 0 &&
+            DesktopShortcut.IsFinishRequest(executable, original, digest))
+        {
+            try
+            {
+                await DesktopShortcut.WaitForParent(launcherPid);
+                desktopMove = (original, digest);
+            }
+            catch (Exception ex) when (ex is Win32Exception or OperationCanceledException) { Shutdown(); return; }
+        }
         if (executable is not null && e.Args is ["--apply-update", var processId, var target] && int.TryParse(processId, out int parentId))
         {
             try
@@ -67,12 +79,27 @@ public partial class App : Application
             return;
         }
 
-        if (executable is not null)
+        if (executable is not null && !LauncherFiles.IsolatedProfile)
         {
+            if (desktopMove is null && await DesktopShortcut.Offer(executable))
+            {
+                Shutdown();
+                return;
+            }
             LauncherUpdate.Remember(executable);
             LauncherUpdate.RegisterStartMenu(executable);
+            CrashMonitor.ResumePending();
         }
         var window = new MainWindow();
+        if (executable is not null && desktopMove is { } moved)
+        {
+            async void FinishMove(object? sender, EventArgs args)
+            {
+                window.ContentRendered -= FinishMove;
+                await DesktopShortcut.Finish(executable, moved.Source, moved.Digest);
+            }
+            window.ContentRendered += FinishMove;
+        }
         if (executable is not null && e.Args is ["--finish-update", var cleanup])
         {
             LauncherUpdate.RefreshInstalledIcon(executable);

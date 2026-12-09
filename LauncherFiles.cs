@@ -31,7 +31,10 @@ internal static class LauncherFiles
 {
     public const string GameName = "game_scarlett_master.exe";
     internal const string EngineName = "Grand Theft Auto 6.exe";
-    public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grand Theft Auto VI Launcher");
+    // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.
+    private static readonly string? ProfileOverride = Environment.GetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE") is { Length: > 0 } p && Path.IsPathFullyQualified(p) ? p : null;
+    public static bool IsolatedProfile => ProfileOverride is not null;
+    public static readonly string Root = ProfileOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Grand Theft Auto VI Launcher");
     public static readonly string Data = Path.Combine(Root, "data");
     public static readonly string Cache = Path.Combine(Root, "cache");
     public static readonly string TitleData = Path.Combine(Data, "7952987A");

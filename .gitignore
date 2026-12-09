@@ -17,6 +17,7 @@ trailer-first-frames.png
 *.tmp
 /game-install.json
 /game-source.txt
+/source.torrent
 
 # Local test and user data
 .vs/

@@ -172,7 +172,7 @@
                          <TextBlock Text="Configure ton jeu" Foreground="#FFD7E7" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
                          <Button x:Name="ShowGameInstall" Content="Installer le jeu…" Click="ShowInstaller" Visibility="Collapsed"
                                  HorizontalAlignment="Center" Margin="0,8,0,0" Background="#623354" BorderBrush="#F0A3D9" />
-                         <Button Content="J’ai déjà le jeu…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
+                         <Button Content="J’ai déjà le jeu / Reprendre…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                      <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
@@ -270,17 +270,23 @@
                                 </ContextMenu.Template>
                                  <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
                                  <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
-                                 <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
+                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
+                                            ToolTip="En cas de crash, le lanceur envoie automatiquement des codes techniques. Les journaux détaillés restent sur ce PC." />
                                    <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
+                                   <MenuItem Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
                                    <MenuItem Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
                                   <MenuItem Header="Menyoo DX12 (F7)" IsCheckable="True" Click="ToggleMenyoo" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
+                                <MenuItem Header="Crédits et licences…" Click="ShowCredits" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
-                 <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
-                         HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
+                  <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
+                         DockPanel.Dock="Right" HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
+                  <TextBlock FontSize="10" VerticalAlignment="Center" Margin="8,0,8,0" TextWrapping="Wrap">
+                      <Hyperlink Foreground="#D8C6DA" Click="OpenSaveGarage">Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)</Hyperlink>
+                  </TextBlock>
              </DockPanel>
          </Grid>
          <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle">
@@ -374,6 +380,33 @@
                     <DockPanel Margin="0,16,0,0">
                         <Button x:Name="ConfirmImport" DockPanel.Dock="Right" Content="Importer" Click="InstallSave" Background="#482D46" BorderBrush="#A6789D" Visibility="Collapsed" />
                         <Button x:Name="CancelImport" DockPanel.Dock="Left" Content="Annuler" Click="CancelSaveImport" />
+                        <Grid />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Grid x:Name="Ps5Overlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="Ps5KeyDown"
+              KeyboardNavigation.TabNavigation="Cycle">
+            <Border Width="470" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
+                    Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
+                <StackPanel>
+                    <TextBlock Text="Importer une sauvegarde PS5" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="Ps5Target" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,10,0,0" />
+                    <TextBlock x:Name="Ps5Guide" Foreground="#DDCDDE" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="19" />
+                    <Border x:Name="Ps5CodePanel" Visibility="Collapsed" Margin="0,12,0,0" Padding="12" CornerRadius="8" Background="#2D2233">
+                        <StackPanel>
+                            <TextBlock Text="Code de connexion GarlicSaves" Style="{StaticResource FieldLabel}" />
+                            <TextBox x:Name="Ps5Code" IsReadOnly="True" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,8"
+                                     Background="Transparent" BorderThickness="0" Foreground="White" AutomationProperties.Name="Code de connexion GarlicSaves" />
+                            <Button x:Name="Ps5OpenLink" Content="Ouvrir la page de connexion" Click="OpenPs5Link" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="Ps5Status" Foreground="White" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite" />
+                    <ProgressBar x:Name="Ps5Progress" Height="6" Margin="0,8,0,0" Visibility="Collapsed" />
+                    <DockPanel Margin="0,16,0,0">
+                        <Button x:Name="Ps5Start" DockPanel.Dock="Right" Content="Importer" Click="StartPs5Import" Background="#482D46" BorderBrush="#A6789D" />
+                        <Button x:Name="Ps5Cancel" DockPanel.Dock="Left" Content="Fermer" Click="CancelPs5Import" />
+                        <Button x:Name="Ps5Repair" DockPanel.Dock="Left" Content="Refaire l’association" Click="RepairPs5" Margin="8,0,0,0" Visibility="Collapsed" />
                         <Grid />
                     </DockPanel>
                 </StackPanel>

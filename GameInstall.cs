@@ -20,6 +20,8 @@ namespace LeonidaLauncher;
 internal sealed record GameInstall(string Magnet, string ExecutableUrl, long ExecutableSize, string ExecutableSha256, Dictionary<string, long> Files)
 {
     private const string FolderName = "Grand Theft Auto VI";
+    private const string StagingSuffix = ".download";
+    private const long DiskReserve = 512 * 1024 * 1024;
     private static readonly TimeSpan TorrentWaitLimit = TimeSpan.FromMinutes(5);
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(1) };
 
@@ -52,7 +54,12 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
 
     public string DefaultDestination()
     {
-        string? drive = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+        var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).ToArray();
+        foreach (var candidate in drives.Select(d => Destination(Path.Combine(d.Name, "Jeux"))))
+        {
+            if (HasStagedDownload(candidate)) return candidate;
+        }
+        string? drive = drives
             .OrderByDescending(d => d.AvailableFreeSpace >= Size).ThenByDescending(d => d.AvailableFreeSpace)
             .FirstOrDefault()?.Name;
         return Destination(Path.Combine(drive ?? Path.GetPathRoot(LauncherFiles.Root)!, "Jeux"));
@@ -60,8 +67,43 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
 
     public static string Destination(string parent) => Path.Combine(parent, FolderName);
 
-    public static bool HasStagedDownload(string destination) => !Directory.Exists(destination) &&
-        File.Exists(Path.Combine(destination + ".download", "source.sha256"));
+    public static string Staging(string destination) => NormalizeDestination(destination) + StagingSuffix;
+
+    public static string NormalizeDestination(string path)
+    {
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string name = Path.GetFileName(full);
+        return name.Length > StagingSuffix.Length && name.EndsWith(StagingSuffix, StringComparison.OrdinalIgnoreCase)
+            ? full[..^StagingSuffix.Length] : full;
+    }
+
+    public static string DestinationFromSelection(string path)
+    {
+        string selected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string normalized = NormalizeDestination(selected);
+        return !string.Equals(selected, normalized, StringComparison.OrdinalIgnoreCase) || HasStagedDownload(normalized) ||
+            Path.GetFileName(normalized).Equals(FolderName, StringComparison.OrdinalIgnoreCase)
+            ? normalized : Destination(normalized);
+    }
+
+    public static string RestoreDestination(string path)
+    {
+        // Earlier installers could save a destination nested inside the selected .download.
+        for (var dir = new DirectoryInfo(path); dir is not null; dir = dir.Parent)
+        {
+            string normalized = NormalizeDestination(dir.FullName);
+            if (normalized != dir.FullName && HasStagedDownload(normalized)) return normalized;
+        }
+        return NormalizeDestination(path);
+    }
+
+    public static bool HasStagedDownload(string destination)
+    {
+        if (!Path.IsPathFullyQualified(destination)) return false;
+        string staging = Staging(destination);
+        return Directory.Exists(staging) && (File.Exists(Path.Combine(staging, "source.sha256")) ||
+            File.Exists(Path.Combine(staging, "cache", "source.torrent")) || Directory.Exists(Path.Combine(staging, "files")));
+    }
 
     public long FreeSpace(string destination)
     {
@@ -78,23 +120,51 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
         bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = 100)
     {
         FreeSpace(destination);
-        destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        destination = NormalizeDestination(destination);
+        using var wakeLock = DownloadWakeLock.Acquire();
+        if (wakeLock is null) progress.Report(new(0, 0, "Windows n’a pas activé l’anti-veille. L’installation peut continuer."));
+        try { return await DownloadCore(destination, progress, token, allowIncomingConnections, tcpOnly, connectionLimit); }
+        catch (IOException ex) when ((ex.HResult & 0xffff) is 39 or 112)
+        {
+            throw new IOException("Le disque est plein. Libère de l’espace, puis clique sur Reprendre. Les fichiers déjà écrits sont conservés.", ex);
+        }
+    }
+
+    private async Task<string> DownloadCore(string destination, IProgress<Progress> progress, CancellationToken token,
+        bool allowIncomingConnections, bool tcpOnly, int connectionLimit)
+    {
+        string staging = Staging(destination);
         if (Directory.Exists(destination) || File.Exists(destination))
+        {
+            if (HasStagedDownload(destination) && Directory.Exists(destination) &&
+                Files.All(file => HasSize(Path.Combine(destination, file.Key), file.Value)) &&
+                await ValidExecutable(Path.Combine(destination, LauncherFiles.GameName), token))
+                return destination; // Interrupted after the final rename, before the launcher's settings were saved.
             throw new InvalidOperationException("Ce dossier existe déjà. Choisis-le avec « J’ai déjà le jeu » ou change l’emplacement.");
-        string staging = destination + ".download";
+        }
         string files = Path.Combine(staging, "files");
         string cache = Path.Combine(staging, "cache");
         string marker = Path.Combine(staging, "source.sha256");
         CheckDirectoryChain(staging);
         Directory.CreateDirectory(staging);
         byte[] identity = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this));
+        if (!File.Exists(marker))
+        {
+            var existing = EnumerateTree(staging).ToArray();
+            if (existing.Length != 0 && !CanRecoverOwnership(staging, files, cache, existing))
+                throw new InvalidOperationException("Ce dossier .download ne correspond pas au téléchargement du jeu. Aucun fichier n’a été remplacé.");
+        }
         using (var ownership = new FileStream(marker, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
-            _ = EnumerateTree(staging).Count();
+            var entries = EnumerateTree(staging).ToArray();
             if (Directory.Exists(destination) || File.Exists(destination))
                 throw new InvalidOperationException("Ce dossier existe déjà. Choisis-le avec « J’ai déjà le jeu » ou change l’emplacement.");
-            if (ownership.Length == 0 && !Directory.EnumerateFileSystemEntries(staging).Any(path => path != marker))
+            bool newStage = entries.Length == 1;
+            bool recognizable = !newStage && ownership.Length != identity.Length &&
+                CanRecoverOwnership(staging, files, cache, entries);
+            if (ownership.Length == 0 && newStage || recognizable)
             {
+                ownership.SetLength(0);
                 ownership.Write(identity);
                 ownership.Flush(true);
             }
@@ -140,95 +210,181 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
         return destination;
     }
 
+    private bool CanRecoverOwnership(string staging, string files, string cache, FileSystemInfo[] entries)
+    {
+        string metadata = Path.Combine(cache, "source.torrent");
+        if (!Torrent.TryLoad(metadata, out var torrent) || !MatchesMagnet(torrent, MagnetLink.Parse(Magnet)))
+            return false;
+        string prefix = GetTorrentPrefix(torrent);
+        var known = torrent.Files.Select(file => Path.GetFullPath(Path.Combine(files, file.Path)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        known.Add(Path.Combine(files, prefix, LauncherFiles.GameName));
+        return entries.Where(entry => entry is FileInfo).All(file =>
+            file.FullName.StartsWith(cache + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            file.FullName.Equals(Path.Combine(staging, "source.sha256"), StringComparison.OrdinalIgnoreCase) ||
+            known.Contains(file.FullName));
+    }
+
     private async Task<(string Folder, Torrent Torrent)> DownloadTorrent(string destination, string files, string cache,
         IProgress<Progress> progress, CancellationToken token, bool allowIncomingConnections, bool tcpOnly, int connectionLimit)
     {
         var magnet = MagnetLink.Parse(Magnet);
         Directory.CreateDirectory(cache);
-        await using var engine = await QBitTorrent.Start(Path.Combine(cache, "qbittorrent"), token,
-            allowIncomingConnections, tcpOnly, connectionLimit);
-        string metadata = Path.Combine(cache, "source.torrent");
-        Torrent torrent;
-        if (Torrent.TryLoad(metadata, out var cached) && MatchesMagnet(cached, magnet))
-            torrent = cached;
-        else
+        string hash = magnet.InfoHashes.V1!.ToHex().ToLowerInvariant();
+        string engineProfile = Path.Combine(cache, "qbittorrent-v2");
+        string resume = Path.Combine(engineProfile, "qBittorrent", "data", "BT_backup", hash + ".fastresume");
+        string checkpoint = Path.Combine(cache, "verified-resume.txt");
+        bool trusted = MatchesCheckpoint(checkpoint, files, resume);
+        File.Delete(checkpoint); // Once a run begins, only a clean shutdown may mark this snapshot verified.
+        if (!trusted && Directory.Exists(engineProfile))
+            Directory.Move(engineProfile, engineProfile + $"-secours-{Guid.NewGuid():N}");
+
+        var engine = await QBitTorrent.Start(engineProfile, token, allowIncomingConnections, tcpOnly, connectionLimit);
+        bool verified = false;
+        try
         {
-            ReadOnlyMemory<byte> data;
-            using Stream? bundled = Assembly.GetExecutingAssembly().GetManifestResourceStream("source.torrent");
-            if (bundled is not null)
+            string metadata = Path.Combine(cache, "source.torrent");
+            Torrent torrent = await ReadTorrent(engine, magnet, metadata, progress, token);
+            string gameFolder = Path.Combine(files, GetTorrentPrefix(torrent));
+            bool hasPayload = Directory.Exists(files) && Directory.EnumerateFiles(files, "*", SearchOption.AllDirectories).Any();
+            long remaining = ExecutableSize - Math.Min(ExecutableSize, Math.Max(AllocatedBytes(Path.Combine(gameFolder, LauncherFiles.GameName)),
+                AllocatedBytes(Path.Combine(cache, "game-executable.part")))) +
+                torrent.Files.Sum(file => Math.Max(0, file.Length - AllocatedBytes(Path.Combine(files, file.Path))));
+            long free = FreeSpace(destination);
+            if (remaining > 0 && free < remaining + DiskReserve)
+                throw new InvalidOperationException($"Espace insuffisant : libère environ {FormatSize(remaining + DiskReserve - free)} de plus sur {Path.GetPathRoot(destination)}, puis clique sur Reprendre.");
+
+            Directory.CreateDirectory(files);
+            QBitTorrent.Transfer? transfer = await engine.GetTransfer(hash, token);
+            bool added = transfer is null;
+            if (transfer is null)
             {
-                using var buffer = new MemoryStream();
-                await bundled.CopyToAsync(buffer, token);
-                data = buffer.ToArray();
+                await engine.Add(hash, metadata, files, token);
+                transfer = await engine.WaitForTransfer(hash, token);
             }
-            else
+            var target = torrent.Files.Select(file => (Path: file.Path.Replace('\\', '/'), file.Length)).ToHashSet();
+            var actual = await engine.GetFiles(hash, token);
+            if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(transfer.SavePath)), files, StringComparison.OrdinalIgnoreCase) ||
+                actual.Count != target.Count || !target.SetEquals(actual))
+                throw new InvalidDataException("Le dossier ou les chemins du téléchargement ne correspondent pas au manifeste du jeu.");
+
+            if (hasPayload && (!trusted || added || transfer.State is "error" or "missingFiles"))
             {
-                progress.Report(new(0, 0, "Recherche de sources et des métadonnées du torrent…"));
-                using var metadataTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                metadataTimeout.CancelAfter(TorrentWaitLimit);
-                try { data = await engine.GetMetadata(Magnet, metadataTimeout.Token); }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested && metadataTimeout.IsCancellationRequested)
+                progress.Report(new(0, 0, "Vérification des fichiers déjà téléchargés…"));
+                await engine.Recheck(hash, token);
+                while (true)
                 {
-                    throw new IOException("Métadonnées BitTorrent introuvables après 5 minutes. Vérifie que le torrent est en partage et clique sur Installer pour réessayer.");
+                    transfer = await engine.GetTransfer(hash, token) ?? throw new IOException("Le téléchargement torrent est introuvable.");
+                    if (transfer.State is "error" or "missingFiles") throw TransferFailure(destination);
+                    if (transfer.State is not ("checkingResumeData" or "checkingDL" or "checkingUP")) break;
+                    progress.Report(new(0, 0, $"Vérification des fichiers existants : {Math.Clamp(transfer.Progress, 0, 1):P0}"));
+                    await Task.Delay(500, token);
                 }
             }
-            if (!Torrent.TryLoad(data.Span, out var loaded) || !MatchesMagnet(loaded, magnet))
-                throw new InvalidDataException("Les métadonnées reçues ne correspondent pas au lien magnet.");
-            await File.WriteAllBytesAsync(metadata, data.ToArray(), token);
-            torrent = loaded;
-        }
-        string prefix = GetTorrentPrefix(torrent);
-        string gameFolder = Path.Combine(files, prefix);
-        const long reserve = 512 * 1024 * 1024;
-        long remaining = ExecutableSize - Math.Min(ExecutableSize, Math.Max(AllocatedBytes(Path.Combine(gameFolder, LauncherFiles.GameName)),
-            AllocatedBytes(Path.Combine(cache, "game-executable.part")))) +
-            torrent.Files.Sum(file => Math.Max(0, file.Length - AllocatedBytes(Path.Combine(files, file.Path))));
-        if (remaining > 0 && FreeSpace(destination) < remaining + reserve)
-            throw new InvalidOperationException($"Espace insuffisant : prévois encore {FormatSize(remaining + reserve)} libres sur {Path.GetPathRoot(destination)}.");
-
-        Directory.CreateDirectory(files);
-        string hash = magnet.InfoHashes.V1!.ToHex().ToLowerInvariant();
-        QBitTorrent.Transfer? transfer = await engine.GetTransfer(hash, token);
-        if (transfer is null)
-        {
-            await engine.Add(hash, metadata, files, token);
-            transfer = await engine.WaitForTransfer(hash, token);
-        }
-        var target = torrent.Files.Select(file => (Path: file.Path.Replace('\\', '/'), file.Length)).ToHashSet();
-        var actual = await engine.GetFiles(hash, token);
-        if (!string.Equals(Path.GetFullPath(transfer.SavePath), files, StringComparison.OrdinalIgnoreCase) ||
-            actual.Count != target.Count || !target.SetEquals(actual))
-            throw new InvalidDataException("Le dossier ou les chemins du téléchargement ne correspondent pas au manifeste du jeu.");
-
-        await engine.StartTransfer(hash, token);
-        long torrentSize = Size - ExecutableSize;
-        long lastReceived = -1;
-        var noData = Stopwatch.StartNew();
-        while (true)
-        {
-            transfer = await engine.GetTransfer(hash, token) ?? throw new IOException("Le téléchargement torrent est introuvable.");
-            if (transfer.State is "error" or "missingFiles")
-                throw new IOException("Le téléchargement torrent a échoué. Vérifie que le dossier d’installation est accessible.");
-            if (transfer.Completed == torrentSize && transfer.Left == 0 && transfer.State is "uploading" or "stalledUP" or "queuedUP" or "forcedUP" or "stoppedUP")
-                break;
-
-            string? verification = transfer.State switch
+            verified = true;
+            await engine.StartTransfer(hash, token);
+            long torrentSize = Size - ExecutableSize;
+            long lastReceived = -1;
+            var noData = Stopwatch.StartNew();
+            while (true)
             {
-                "checkingResumeData" => "Lecture de la progression enregistrée…",
-                "checkingDL" or "checkingUP" => $"Vérification des fichiers existants : {Math.Clamp(transfer.Progress, 0, 1):P0}",
-                "moving" => "Déplacement des fichiers…",
-                _ => null
-            };
-            if (verification is not null || transfer.Received != lastReceived) noData.Restart();
-            lastReceived = transfer.Received;
-            string sources = $"Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}";
-            string? message = verification ?? (transfer.Speed > 0 ? null : $"En attente de données… {sources}");
-            if (noData.Elapsed >= TorrentWaitLimit)
-                throw new IOException($"Aucune donnée reçue depuis 5 minutes. {message}\nVérifie qu’une source partage le torrent, puis clique sur Reprendre.");
-            progress.Report(new(Math.Clamp(transfer.Completed, 0, torrentSize), Math.Max(0, transfer.Speed), message, sources));
-            await Task.Delay(500, token);
+                transfer = await engine.GetTransfer(hash, token) ?? throw new IOException("Le téléchargement torrent est introuvable.");
+                if (transfer.State is "error" or "missingFiles")
+                {
+                    verified = false;
+                    throw TransferFailure(destination);
+                }
+                if (transfer.Completed == torrentSize && transfer.Left == 0 && transfer.State is "uploading" or "stalledUP" or "queuedUP" or "forcedUP" or "stoppedUP")
+                    break;
+
+                string? verification = transfer.State switch
+                {
+                    "checkingResumeData" => "Lecture de la progression enregistrée…",
+                    "checkingDL" or "checkingUP" => $"Vérification des fichiers existants : {Math.Clamp(transfer.Progress, 0, 1):P0}",
+                    "moving" => "Déplacement des fichiers…",
+                    _ => null
+                };
+                if (verification is not null || transfer.Received != lastReceived) noData.Restart();
+                lastReceived = transfer.Received;
+                string sources = $"Sources connectées : {transfer.Seeds} · Autres pairs : {transfer.Peers}";
+                string? message = verification ?? (transfer.Speed > 0 ? null : $"En attente de données… {sources}");
+                if (noData.Elapsed >= TorrentWaitLimit)
+                    throw new IOException($"Aucune donnée reçue depuis 5 minutes. {message}\nVérifie qu’une source partage le torrent, puis clique sur Reprendre.");
+                progress.Report(new(Math.Clamp(transfer.Completed, 0, torrentSize), Math.Max(0, transfer.Speed), message, sources));
+                await Task.Delay(500, token);
+            }
+            return (gameFolder, torrent);
         }
-        return (gameFolder, torrent);
+        finally
+        {
+            await engine.DisposeAsync();
+            if (verified && engine.StoppedCleanly) SaveCheckpoint(checkpoint, files, resume);
+        }
+    }
+
+    private async Task<Torrent> ReadTorrent(QBitTorrent engine, MagnetLink magnet, string metadata,
+        IProgress<Progress> progress, CancellationToken token)
+    {
+        if (Torrent.TryLoad(metadata, out var cached) && MatchesMagnet(cached, magnet)) return cached;
+
+        ReadOnlyMemory<byte> data;
+        using Stream? bundled = Assembly.GetExecutingAssembly().GetManifestResourceStream("source.torrent");
+        if (bundled is not null)
+        {
+            using var buffer = new MemoryStream();
+            await bundled.CopyToAsync(buffer, token);
+            data = buffer.ToArray();
+        }
+        else
+        {
+            progress.Report(new(0, 0, "Recherche de sources et des métadonnées du torrent…"));
+            using var metadataTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            metadataTimeout.CancelAfter(TorrentWaitLimit);
+            try { data = await engine.GetMetadata(Magnet, metadataTimeout.Token); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && metadataTimeout.IsCancellationRequested)
+            {
+                throw new IOException("Métadonnées BitTorrent introuvables après 5 minutes. Vérifie que le torrent est en partage, puis réessaie.");
+            }
+        }
+        if (!Torrent.TryLoad(data.Span, out var loaded) || !MatchesMagnet(loaded, magnet))
+            throw new InvalidDataException("Les métadonnées reçues ne correspondent pas au lien magnet.");
+        string stagedMetadata = metadata + ".new";
+        await File.WriteAllBytesAsync(stagedMetadata, data.ToArray(), token);
+        File.Move(stagedMetadata, metadata, overwrite: true);
+        return loaded;
+    }
+
+    private IOException TransferFailure(string destination) => new(FreeSpace(destination) < DiskReserve
+        ? "Le disque est presque plein. Libère de l’espace, puis clique sur Reprendre."
+        : "Le torrent a été interrompu. Vérifie l’accès au dossier et clique sur Reprendre pour vérifier les fichiers existants.");
+
+    private static bool MatchesCheckpoint(string checkpoint, string files, string resume)
+    {
+        try { return File.Exists(checkpoint) && CheckpointValue(files, resume) is { } value && File.ReadAllText(checkpoint) == value; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string? CheckpointValue(string files, string resume)
+    {
+        if (!File.Exists(resume)) return null;
+        using var stream = File.OpenRead(resume);
+        return $"{files}\n{Convert.ToHexString(SHA256.HashData(stream))}";
+    }
+
+    private static void SaveCheckpoint(string checkpoint, string files, string resume)
+    {
+        try
+        {
+            if (CheckpointValue(files, resume) is not { } value) return;
+            string pending = checkpoint + ".new";
+            using (var stream = new FileStream(pending, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(value));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(pending, checkpoint, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static bool MatchesMagnet(Torrent torrent, MagnetLink magnet) =>
