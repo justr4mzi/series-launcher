@@ -198,6 +198,7 @@ internal static class LauncherFiles
         var env = info.Environment;
         env["LARP_CACHE_DIR"] = cache;
         env["LARP_DATA_DIR"] = Data;
+        if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
         env["LARP_CONTROLS_INI"] = controlsIni;
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
         if (input.Key == "auto") input = DetectAutomaticInput();

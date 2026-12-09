@@ -18,11 +18,10 @@ internal static class SaveImport
     private static readonly Regex Version = new(@"^v[1-9][0-9]*$", RegexOptions.IgnoreCase);
     private static readonly Regex Blob = new(@"^(manifest|0|[1-9][0-9]*)$", RegexOptions.IgnoreCase);
 
-    public static bool Install(string path, bool isZip)
+    public static bool Install(string path, bool isZip, string target)
     {
         string title = LauncherFiles.TitleData;
         Directory.CreateDirectory(title);
-        string target = LauncherFiles.Saves;
         string staged = Path.Combine(title, ".import-" + Guid.NewGuid().ToString("N"));
         string backup = Path.Combine(title, $"saves-secours-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}");
         string output = Path.Combine(staged, User, Service);

@@ -30,6 +30,8 @@ public partial class MainWindow : Window
     private bool launchInProgress;
     private string? importPath;
     private bool importIsZip;
+    private SaveSlots? creatingSecondSave;
+    private string? importTarget;
     private LauncherUpdate.Release? availableUpdate;
     private bool updateOfferPending;
     private bool checkingNvidia;
@@ -179,7 +181,8 @@ public partial class MainWindow : Window
     private void OpenUpdateOffer()
     {
         if (busy || checkingNvidia || GameInstallOverlay.Visibility == Visibility.Visible ||
-            ImportOverlay.Visibility == Visibility.Visible || availableUpdate is not { } update) return;
+            ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible ||
+            availableUpdate is not { } update) return;
         updateOfferPending = false;
         UpdateDescription.Text = $"La version {update.Version.ToString(3)} est disponible sur GitHub. Installe-la pour mettre à jour le lanceur et le rouvrir automatiquement.";
         UpdateProgress.Visibility = Visibility.Collapsed;
@@ -580,7 +583,14 @@ public partial class MainWindow : Window
 
     private void OpenCacheFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Cache);
 
-    private void OpenSaveFolder(object sender, RoutedEventArgs e) => OpenDataFolder(LauncherFiles.Saves);
+    private void OpenSaveFolder(object sender, RoutedEventArgs e)
+    {
+        try { OpenDataFolder(SaveSlots.Load().ActivePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible d’ouvrir le dossier de la sauvegarde active.";
+        }
+    }
 
     private void OpenLogsFolder(object sender, RoutedEventArgs e)
     {
@@ -711,7 +721,7 @@ public partial class MainWindow : Window
     {
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
-            GameInstallOverlay.Visibility != Visibility.Visible;
+            GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();
@@ -802,12 +812,111 @@ public partial class MainWindow : Window
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    private void ShowSaveSlots(object sender, RoutedEventArgs e)
+    {
+        if (busy) return;
+        try
+        {
+            RefreshSaveSlots(SaveSlots.Load());
+            SaveSlotsOverlay.Visibility = Visibility.Visible;
+            MainContent.IsEnabled = false;
+            FirstSaveName.Focus();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible de lire la sélection de sauvegarde.";
+        }
+    }
+
+    private void RefreshSaveSlots(SaveSlots slots)
+    {
+        bool configured = slots.SecondName is not null;
+        FirstSaveName.Text = slots.FirstName;
+        SecondSaveName.Text = slots.SecondName ?? "";
+        UseFirstSave.Content = slots.UseSecond ? "Utiliser" : "Active";
+        UseSecondSave.Content = slots.UseSecond ? "Active" : "Utiliser";
+        UseFirstSave.IsEnabled = slots.UseSecond;
+        UseSecondSave.IsEnabled = !slots.UseSecond;
+        UseSecondSave.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        CreateSaveChoices.Visibility = configured ? Visibility.Collapsed : Visibility.Visible;
+        CreateEmptySave.Content = Directory.Exists(SaveSlots.SecondPath) ? "Conserver la 2e sauvegarde" : "Créer une nouvelle partie";
+        SaveSlotsDescription.Text = configured
+            ? $"Sauvegarde active : {slots.ActiveName}. Tu peux changer de sauvegarde quand le jeu est fermé."
+            : "Ta première sauvegarde reste en place. Donne un nom à la deuxième pour démarrer une partie ou en importer une.";
+        SaveSlotsError.Text = "";
+    }
+
+    private void CloseSaveSlots()
+    {
+        SaveSlotsOverlay.Visibility = Visibility.Collapsed;
+        MainContent.IsEnabled = !busy;
+        if (!busy) MoreButton.Focus();
+        if (updateOfferPending) OpenUpdateOffer();
+    }
+
+    private void DismissSaveSlots(object sender, RoutedEventArgs e) => CloseSaveSlots();
+
+    private void SaveSlotsKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        CloseSaveSlots();
+        e.Handled = true;
+    }
+
+    private void RenameSaves(object sender, RoutedEventArgs e) => ChangeSaveSlots(null);
+    private void SelectFirstSave(object sender, RoutedEventArgs e) => ChangeSaveSlots(false);
+    private void SelectSecondSave(object sender, RoutedEventArgs e) => ChangeSaveSlots(true);
+    private void CreateSecondSave(object sender, RoutedEventArgs e) => ChangeSaveSlots(true, create: true);
+    private void ImportSecondSave(object sender, RoutedEventArgs e) => ChangeSaveSlots(true, create: true, import: true);
+
+    private void ChangeSaveSlots(bool? useSecond, bool create = false, bool import = false)
+    {
+        if (busy) return;
+        try
+        {
+            if (useSecond.HasValue && LauncherFiles.GameRunning())
+                throw new InvalidOperationException("Ferme le jeu avant de changer de sauvegarde.");
+            var current = SaveSlots.Load();
+            if (useSecond == true && !create && current.SecondName is null)
+                throw new InvalidOperationException("Crée ou importe d’abord la deuxième sauvegarde.");
+            var slots = current.WithNames(FirstSaveName.Text, create || current.SecondName is not null ? SecondSaveName.Text : null)
+                with { UseSecond = useSecond ?? current.UseSecond };
+            if (import)
+            {
+                SaveSlotsOverlay.Visibility = Visibility.Collapsed;
+                OpenImport(SaveSlots.SecondPath, slots);
+                return;
+            }
+            slots.Save();
+            RefreshSaveSlots(slots);
+            Status.Text = $"Sauvegarde active : {slots.ActiveName}.";
+        }
+        catch (InvalidOperationException ex) { SaveSlotsError.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SaveSlotsError.Text = "Impossible d’enregistrer les sauvegardes.";
+        }
+    }
+
     private void ShowImport(object sender, RoutedEventArgs e)
     {
         if (busy) return;
+        try { OpenImport(SaveSlots.Load().ActivePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible de lire la sélection de sauvegarde.";
+        }
+    }
+
+    private void OpenImport(string target, SaveSlots? newSlot = null)
+    {
         bool gameRunning = LauncherFiles.GameRunning();
+        importTarget = target;
+        creatingSecondSave = newSlot;
         importPath = null;
-        ImportDescription.Text = gameRunning ? "Ferme le jeu avant d’importer une sauvegarde." : "Choisis un ZIP ou un dossier de sauvegarde Xbox LARP.";
+        ImportDescription.Text = gameRunning ? "Ferme le jeu avant d’importer une sauvegarde."
+            : newSlot is null ? "Choisis un ZIP ou un dossier de sauvegarde Xbox LARP."
+            : $"Choisis un ZIP ou un dossier à importer dans « {newSlot.SecondName} ».";
         ImportChoices.Visibility = gameRunning ? Visibility.Collapsed : Visibility.Visible;
         ImportSource.Visibility = Visibility.Collapsed;
         ConfirmImport.Visibility = Visibility.Collapsed;
@@ -850,6 +959,13 @@ public partial class MainWindow : Window
     private void CloseImport()
     {
         ImportOverlay.Visibility = Visibility.Collapsed;
+        if (!busy && creatingSecondSave is not null)
+        {
+            creatingSecondSave = null;
+            SaveSlotsOverlay.Visibility = Visibility.Visible;
+            SecondSaveName.Focus();
+            return;
+        }
         MainContent.IsEnabled = !busy;
         if (!busy) MoreButton.Focus();
         if (updateOfferPending) OpenUpdateOffer();
@@ -868,15 +984,23 @@ public partial class MainWindow : Window
 
     private async void InstallSave(object sender, RoutedEventArgs e)
     {
-        if (busy || importPath is not string path) return;
+        if (busy || importPath is not string path || importTarget is not string target) return;
         bool isZip = importIsZip;
+        var newSlot = creatingSecondSave;
+        creatingSecondSave = null;
         SetBusy(true);
         CloseImport();
         Status.Text = "Vérification de la sauvegarde…";
         try
         {
-            bool backup = await Task.Run(() => SaveImport.Install(path, isZip));
-            Status.Text = backup ? "Sauvegarde importée. Copie de secours conservée." : "Sauvegarde importée.";
+            bool backup = await Task.Run(() =>
+            {
+                bool replaced = SaveImport.Install(path, isZip, target);
+                newSlot?.Save();
+                return replaced;
+            });
+            Status.Text = newSlot is not null ? $"Sauvegarde importée et activée : {newSlot.ActiveName}."
+                : backup ? "Sauvegarde importée. Copie de secours conservée." : "Sauvegarde importée.";
         }
         catch (InvalidDataException ex) { Status.Text = ex.Message; }
         catch (InvalidOperationException ex) { Status.Text = ex.Message; }

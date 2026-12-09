@@ -271,7 +271,8 @@
                                  <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
                                  <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder" />
-                                  <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
+                                   <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
+                                   <MenuItem Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
                                   <MenuItem Header="Menyoo DX12 (F7)" IsCheckable="True" Click="ToggleMenyoo" />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
@@ -328,7 +329,37 @@
                  </StackPanel>
              </Border>
          </Grid>
-        <Grid x:Name="ImportOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="ImportKeyDown"
+         <Grid x:Name="SaveSlotsOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="SaveSlotsKeyDown"
+               KeyboardNavigation.TabNavigation="Cycle">
+             <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
+                     Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
+                 <StackPanel>
+                     <TextBlock Text="Gérer les sauvegardes" FontSize="20" FontWeight="SemiBold" />
+                     <TextBlock x:Name="SaveSlotsDescription" Foreground="#DDCDDE" TextWrapping="Wrap" Margin="0,10,0,12" />
+                     <DockPanel Margin="0,0,0,8">
+                         <Button x:Name="UseFirstSave" DockPanel.Dock="Right" Content="Utiliser" Click="SelectFirstSave" Margin="8,0,0,0" />
+                         <TextBlock DockPanel.Dock="Left" Text="1" Margin="0,0,8,0" VerticalAlignment="Center" />
+                         <TextBox x:Name="FirstSaveName" MaxLength="40" AutomationProperties.Name="Nom de la première sauvegarde" VerticalContentAlignment="Center" />
+                     </DockPanel>
+                     <DockPanel>
+                         <Button x:Name="UseSecondSave" DockPanel.Dock="Right" Content="Utiliser" Click="SelectSecondSave" Margin="8,0,0,0" />
+                         <TextBlock DockPanel.Dock="Left" Text="2" Margin="0,0,8,0" VerticalAlignment="Center" />
+                         <TextBox x:Name="SecondSaveName" MaxLength="40" AutomationProperties.Name="Nom de la deuxième sauvegarde" VerticalContentAlignment="Center" />
+                     </DockPanel>
+                     <WrapPanel x:Name="CreateSaveChoices" Margin="0,8,0,0">
+                         <Button x:Name="CreateEmptySave" Content="Créer une nouvelle partie" Click="CreateSecondSave" />
+                         <Button Content="Importer dans la 2e…" Click="ImportSecondSave" Margin="8,0,0,0" />
+                     </WrapPanel>
+                     <TextBlock x:Name="SaveSlotsError" Foreground="#F4BCD4" TextWrapping="Wrap" Margin="0,6,0,0" />
+                     <DockPanel Margin="0,12,0,0">
+                         <Button x:Name="CloseSaveSlotsButton" DockPanel.Dock="Left" Content="Fermer" Click="DismissSaveSlots" />
+                         <Button DockPanel.Dock="Right" Content="Enregistrer les noms" Click="RenameSaves" />
+                         <Grid />
+                     </DockPanel>
+                 </StackPanel>
+             </Border>
+         </Grid>
+         <Grid x:Name="ImportOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="ImportKeyDown"
               KeyboardNavigation.TabNavigation="Cycle">
             <Border Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
                     Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
