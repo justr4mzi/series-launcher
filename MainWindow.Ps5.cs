@@ -16,13 +16,6 @@ public partial class MainWindow
     private string? ps5Link;
     private Ps5Import.Target? ps5Confirmed;
 
-    private void ShowCredits(object sender, RoutedEventArgs e) => MessageBox.Show(this,
-        "Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)\n\n" +
-        "Le module PS5 est un port C# modifié de Save Garage v1.55.0, indépendant du projet officiel. " +
-        "Il utilise aussi GarlicTransfer (earthonion, GPL-3.0) et la conversion ASAV de gta6-ps5-to-victory (Noamb15, MIT). " +
-        "Les notices complètes sont dans les sources de la release GitHub.",
-        "Crédits et licences", MessageBoxButton.OK, MessageBoxImage.Information);
-
     private void OpenSaveGarage(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo("https://github.com/NotHGM/save-garage") { UseShellExecute = true })?.Dispose(); }
