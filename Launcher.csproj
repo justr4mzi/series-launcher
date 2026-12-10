@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>1.1.15</Version>
+    <Version>1.1.16</Version>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>

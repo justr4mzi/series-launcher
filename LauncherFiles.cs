@@ -17,7 +17,8 @@ internal sealed record Preferences(
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
-    bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit)
+    bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
+    bool SeriesX = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -269,7 +270,8 @@ internal static class LauncherFiles
             if (config.NvidiaXeFg) env["LARP_REFLEX"] = "off";
         }
 
-        foreach (string arg in new[] { "run", Path.Combine(config.GameFolder, GameName), "--execute", "--console", "series-s", "--" })
+        string console = config.SeriesX ? "series-x" : "series-s";
+        foreach (string arg in new[] { "run", Path.Combine(config.GameFolder, GameName), "--execute", "--console", console, "--" })
             info.ArgumentList.Add(arg);
         return info;
     }
