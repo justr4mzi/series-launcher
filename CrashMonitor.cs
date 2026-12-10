@@ -97,7 +97,7 @@ internal static class CrashMonitor
                 gameBuild = Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant();
             }
             string engineCommit = gpu.Engine == "amd" ? "5abf5e339654a07935ed4b27d3a696c1d3f61f0c"
-                : "f2d29fea48a920b608c2e750d25ebfe06e0288c2";
+                : "9ce1d887eb00ee79cb7f100540f69634b7e74a04";
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch
             {
                 "fsr" => "fsr",
@@ -110,7 +110,7 @@ internal static class CrashMonitor
             {
                 ("dlss", "3x") => "dlss-3x",
                 ("dlss", "2x") => "dlss-2x",
-                ("xefg", "2x") => "xefg-2x",
+                ("xefg" or "xess", "2x") => "xefg-2x",
                 _ => "off"
             };
             var metadata = new CrashBuild(assembly.GetName().Version!.ToString(3), gpu.Engine, engineCommit, packageHash,

@@ -247,14 +247,14 @@ public partial class MainWindow : Window
     private async Task CheckNvidia()
     {
         if (busy || checkingNvidia || Gpu.SelectedItem is not GraphicsChoice { Card: { } gpu } ||
-            NvidiaProfile.RecommendedMiB(gpu) == 0 || LauncherFiles.GameRunning()) return;
+            gpu.Vendor != 0x10de || LauncherFiles.IsolatedProfile || LauncherFiles.GameRunning()) return;
         checkingNvidia = true;
         Play.IsEnabled = false;
         try
         {
             string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
-            string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName), gpu);
+            string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
             if (IsLoaded && result is not null) SettingsError.Text = result;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)

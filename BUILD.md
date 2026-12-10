@@ -1,6 +1,8 @@
 # Construire et publier une version
 
-Utiliser le SDK .NET 8 sur Windows. Préparer les moteurs AMD et NVIDIA avec leurs sources correspondantes et `Package-Engines.ps1` pour produire `amd.zip` et `nvidia.zip`. Les paquets incluent les licences et les instructions de reconstruction. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
+Depuis la v1.2.0, conserver `amd.zip` de la v1.1.16 (LarpCity 1.3.0). Le `nvidia.zip` est produit par `Package-Vodka.ps1` : passer le clone de VODKA v0.5.2 avec `vodka-v0.5.2.patch` appliqué puis compilé (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Le script prépare aussi `vodka-nvidia-sources.zip`, à joindre à l’EXE avec les sources AMD et qBittorrent. Les étapes de reconstruction du moteur NVIDIA sont dans le `BUILD.txt` de cette archive.
+
+Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 
 ```powershell
 dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `

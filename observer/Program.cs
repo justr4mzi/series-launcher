@@ -30,7 +30,8 @@ catch (Exception ex) when (LocalFailure(ex)) { return 1; }
 return 2;
 
 bool IsEngine(string path) => Path.IsPathFullyQualified(path) &&
-    Path.GetFileName(path).Equals(CrashProtocol.EngineName, StringComparison.OrdinalIgnoreCase) &&
+    (Path.GetFileName(path).Equals(CrashProtocol.EngineName, StringComparison.OrdinalIgnoreCase) ||
+     Path.GetFileName(path).Equals(CrashProtocol.VodkaEngineName, StringComparison.OrdinalIgnoreCase)) &&
     Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(
         Path.GetFullPath(Path.Combine(profile, "engines-v1"))) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 

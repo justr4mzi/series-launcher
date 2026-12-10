@@ -31,7 +31,6 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 internal static class LauncherFiles
 {
     public const string GameName = "game_scarlett_master.exe";
-    internal const string EngineName = "Grand Theft Auto 6.exe";
     // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.
     private static readonly string? ProfileOverride = Environment.GetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE") is { Length: > 0 } p && Path.IsPathFullyQualified(p) ? p : null;
     public static bool IsolatedProfile => ProfileOverride is not null;
@@ -130,7 +129,9 @@ internal static class LauncherFiles
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
-        string profile = menyooEnabled ? $"{engine}-menyoo-{Menyoo.Version}" : engine;
+        string executable = EngineName(engine);
+        string profile = engine == "nvidia" ? "nvidia-vodka-052" : engine;
+        if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
@@ -141,24 +142,24 @@ internal static class LauncherFiles
                 if (folder.StartsWith(profile + "-", StringComparison.Ordinal) && folder == Path.GetFileName(folder))
                 {
                     string installed = Path.Combine(Engines, folder);
-                    if (File.Exists(Path.Combine(installed, EngineName))) return installed;
+                    if (File.Exists(Path.Combine(installed, executable))) return installed;
                 }
             }
             string label = menyooEnabled ? $"{engine.ToUpperInvariant()} avec Menyoo DX12" : engine.ToUpperInvariant();
             throw new InvalidOperationException($"Moteur {label} absent de cette version du lanceur.");
         }
         string bin = Path.Combine(Engines, $"{profile}-{zip.Length}");
-        if (!File.Exists(Path.Combine(bin, EngineName)))
+        if (!File.Exists(Path.Combine(bin, executable)))
         {
             string staged = Path.Combine(Engines, Guid.NewGuid().ToString("N"));
             try
             {
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(staged);
-                if (!File.Exists(Path.Combine(staged, EngineName)))
+                if (!File.Exists(Path.Combine(staged, executable)))
                     throw new InvalidDataException("Le paquet moteur est incomplet.");
                 try { Directory.Move(staged, bin); }
-                catch (IOException) when (File.Exists(Path.Combine(bin, EngineName))) { }
+                catch (IOException) when (File.Exists(Path.Combine(bin, executable))) { }
             }
             finally { if (Directory.Exists(staged)) Directory.Delete(staged, true); }
         }
@@ -172,9 +173,13 @@ internal static class LauncherFiles
         return bin;
     }
 
+    public static string EngineName(string engine) => engine == "nvidia"
+        ? Diagnostics.CrashProtocol.VodkaEngineName : Diagnostics.CrashProtocol.EngineName;
+
     public static bool GameRunning()
     {
-        foreach (var name in new[] { Path.GetFileNameWithoutExtension(EngineName), "larp", "larp-diag", "jaxe", "game_scarlett_master" })
+        foreach (var name in new[] { Path.GetFileNameWithoutExtension(EngineName("amd")),
+            Path.GetFileNameWithoutExtension(EngineName("nvidia")), "vodka", "larp", "larp-diag", "jaxe", "game_scarlett_master" })
         {
             var processes = Process.GetProcessesByName(name);
             foreach (var process in processes) process.Dispose();
@@ -185,10 +190,11 @@ internal static class LauncherFiles
 
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
-        string cache = Path.Combine(Cache, gpu.Engine);
+        bool nvidia = gpu.Engine == "nvidia";
+        string cache = Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
-        var info = new ProcessStartInfo(Path.Combine(bin, EngineName))
+        var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
         {
             WorkingDirectory = bin, UseShellExecute = false, CreateNoWindow = true
         };
@@ -255,19 +261,35 @@ internal static class LauncherFiles
             env["LARP_BORDERLESS_COMPOSED"] = "1";
             env["LARP_OPT_SKIP_EMPTY_LISTS"] = "0";
         }
-        else if (gpu.IsRtx50)
-        {
-            env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
-            env["LARP_UPSCALER"] = "dlss";
-            env["LARP_FRAME_GENERATOR"] = "dlss";
-            env["LARP_FRAME_GENERATION"] = config.DlssTriple ? "3x" : "2x";
-            env["LARP_REFLEX"] = "on";
-        }
         else
         {
-            env["LARP_UPSCALER"] = "fsr";
-            SetFrameGeneration(env, config.NvidiaXeFg);
-            if (config.NvidiaXeFg) env["LARP_REFLEX"] = "off";
+            env["LARP_GAME_DIR"] = config.GameFolder;
+            env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace");
+            env["LARP_MNK_BINDINGS"] = Path.Combine(Root, "bindings-vodka.ini");
+            if (config.Input != "auto" && input.Mode == "pad") env["LARP_MNK"] = "0";
+            env["LARP_PROMPTS"] = config.Input == "auto" ? "auto" : input.Prompts;
+            env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
+            env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
+            env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
+            env["NO_COLOR"] = "1";
+            if (gpu.IsRtx50)
+            {
+                env["LARP_UPSCALER"] = "dlss";
+                env["LARP_FRAME_GENERATOR"] = "dlss";
+                env["LARP_FRAME_GENERATION"] = config.DlssTriple ? "3x" : "2x";
+                env["LARP_REFLEX"] = "on";
+            }
+            else
+            {
+                env["LARP_UPSCALER"] = "fsr";
+                env["LARP_FRAME_GENERATION"] = config.NvidiaXeFg ? "2x" : "off";
+                if (config.NvidiaXeFg)
+                {
+                    env["LARP_FRAME_GENERATOR"] = "xess";
+                    env["LARP_XESS_FG"] = "2";
+                    env["LARP_REFLEX"] = "off";
+                }
+            }
         }
 
         string console = config.SeriesX ? "series-x" : "series-s";
