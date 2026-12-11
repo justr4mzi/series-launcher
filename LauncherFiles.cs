@@ -181,6 +181,21 @@ internal static class LauncherFiles
 
     public static bool GameRunning()
     {
+        bool running = false;
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    if (process.ProcessName.StartsWith("vodka", StringComparison.OrdinalIgnoreCase) ||
+                        process.ProcessName.Equals("Grand Theft Auto 6", StringComparison.OrdinalIgnoreCase))
+                        running = true;
+                }
+                catch (InvalidOperationException) { }
+            }
+        }
+        if (running) return true;
         foreach (var name in new[] { Path.GetFileNameWithoutExtension(EngineName("amd")),
             Path.GetFileNameWithoutExtension(EngineName("nvidia")), "vodka", "larp", "larp-diag", "jaxe", "game_scarlett_master" })
         {
@@ -214,7 +229,7 @@ internal static class LauncherFiles
         if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
         env["LARP_CONTROLS_INI"] = controlsIni;
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
-        if (input.Key == "auto") input = DetectAutomaticInput();
+        if (input.Key == "auto" && nvidia) input = DetectAutomaticInput();
         env["LARP_CONTROLS"] = input.Mode;
         env["LARP_PROMPTS"] = input.Prompts;
         env["LARP_LAUNCHER_MOUSE_OPTIONS"] = "1";
@@ -259,7 +274,8 @@ internal static class LauncherFiles
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
             env["LARP_XEFG_UI_COMPOSITION"] = config.SmoothXeFgUi ? "0" : "1";
-            if (config.Input == "auto") env["LARP_PROMPTS"] = "auto";
+            env["LARP_MENU_MOUSE"] = "1";
+            env["LARP_MOUSE_RAW_THREAD"] = "1";
             env.Remove("LARP_NO_SETTINGS_MENU");
             env["LARP_ASYNC_PIPELINES"] = "1";
             env["LARP_KEEP_WORLD_LOAD"] = "1";
