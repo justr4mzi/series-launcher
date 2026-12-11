@@ -15,6 +15,12 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (!LauncherFiles.IsolatedProfile || e.Args.Length != 0)
+        {
+            MessageBox.Show("Utilise le script de test avec le profil de test.", "AMD 1.3.1");
+            Shutdown();
+            return;
+        }
         string? executable = Environment.ProcessPath;
         (string Source, string Digest)? desktopMove = null;
         if (executable is not null && e.Args is ["--finish-desktop-shortcut", var original, var digest, var parentText] &&

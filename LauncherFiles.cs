@@ -14,6 +14,7 @@ namespace LeonidaLauncher;
 internal sealed record Preferences(
     string GameFolder = "", string Gpu = "", string Screen = "", string Resolution = "",
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
+    bool SmoothXeFgUi = false,
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
@@ -128,6 +129,7 @@ internal static class LauncherFiles
     public static string EnginePath(string engine, bool menyooEnabled = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
+        if (engine == "amd" && IsolatedProfile) return Path.Combine(Root, "engine");
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-052" : engine;
@@ -173,7 +175,8 @@ internal static class LauncherFiles
         return bin;
     }
 
-    public static string EngineName(string engine) => engine == "nvidia"
+    public static string EngineName(string engine) => engine == "amd" && IsolatedProfile
+        ? "larp-kbm.exe" : engine == "nvidia"
         ? Diagnostics.CrashProtocol.VodkaEngineName : Diagnostics.CrashProtocol.EngineName;
 
     public static bool GameRunning()
@@ -191,7 +194,7 @@ internal static class LauncherFiles
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
-        string cache = Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
+        string cache = !nvidia && IsolatedProfile ? Cache : Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
         var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
@@ -255,6 +258,9 @@ internal static class LauncherFiles
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
+            env["LARP_XEFG_UI_COMPOSITION"] = config.SmoothXeFgUi ? "0" : "1";
+            if (config.Input == "auto") env["LARP_PROMPTS"] = "auto";
+            env.Remove("LARP_NO_SETTINGS_MENU");
             env["LARP_ASYNC_PIPELINES"] = "1";
             env["LARP_KEEP_WORLD_LOAD"] = "1";
             env["LARP_D3D12_DRED"] = "1";

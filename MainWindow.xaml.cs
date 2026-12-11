@@ -45,6 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SmoothXeFgUi.IsChecked = saved.SmoothXeFgUi;
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -455,6 +456,7 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
+        SmoothXeFgUi.Visibility = choice?.Card?.Engine == "amd" ? Visibility.Visible : Visibility.Collapsed;
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -668,6 +670,7 @@ public partial class MainWindow : Window
                 SeriesX = SeriesX.IsChecked == true,
                 Native1080p = Native1080p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
+                SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,

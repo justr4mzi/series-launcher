@@ -201,6 +201,7 @@
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
+                              <CheckBox x:Name="SmoothXeFgUi" Foreground="#FFF5FC" Content="Interface fluide avec XeFG" IsEnabled="{Binding IsChecked, ElementName=XeFg}" Margin="0,0,0,8" ToolTip="Test : désactive la composition de l’interface par Intel. Des traînées peuvent apparaître." />
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
                                   <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
                                   <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />
