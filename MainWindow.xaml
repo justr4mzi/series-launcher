@@ -198,6 +198,8 @@
                              <ComboBox x:Name="Resolution" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
                              <CheckBox x:Name="Native1080p" Foreground="#FFF5FC" Content="1080p natif (1920 × 1080)" Margin="0,2,0,10" Visibility="Collapsed" />
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
+                              <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes maximaux" Margin="0,2,0,10"
+                                        ToolTip="Série S ou X · Textures pleine résolution, objets plus détaillés au loin et reflets d’eau améliorés. Demande plus de mémoire vidéo. Au prochain lancement." />
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />

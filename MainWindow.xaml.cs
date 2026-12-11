@@ -87,6 +87,7 @@ public partial class MainWindow : Window
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
             SeriesX.IsChecked = saved.SeriesX;
+            MaxGraphics.IsChecked = saved.MaxGraphics;
             MouseSensitivity.Value = saved.MouseSensitivity;
             AimSensitivity.Value = saved.AimSensitivity;
             InvertMouseY.IsChecked = saved.InvertMouseY;
@@ -668,6 +669,7 @@ public partial class MainWindow : Window
                 GameFolder = gameFolder, Gpu = gpu.Engine, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
                 SeriesX = SeriesX.IsChecked == true,
+                MaxGraphics = MaxGraphics.IsChecked == true,
                 Native1080p = Native1080p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
                 SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,

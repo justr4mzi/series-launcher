@@ -19,7 +19,7 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false)
+    bool SeriesX = false, bool MaxGraphics = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -129,7 +129,7 @@ internal static class LauncherFiles
     public static string EnginePath(string engine, bool menyooEnabled = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
-        if (engine == "amd" && IsolatedProfile) return Path.Combine(Root, "engine");
+        if (IsolatedProfile) return Path.Combine(Root, engine == "amd" ? "engine" : "nvidia-055");
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-052" : engine;
@@ -176,7 +176,7 @@ internal static class LauncherFiles
     }
 
     public static string EngineName(string engine) => engine == "amd" && IsolatedProfile
-        ? "larp-kbm.exe" : engine == "nvidia"
+        ? "larp-max.exe" : engine == "nvidia"
         ? Diagnostics.CrashProtocol.VodkaEngineName : Diagnostics.CrashProtocol.EngineName;
 
     public static bool GameRunning()
@@ -197,7 +197,7 @@ internal static class LauncherFiles
         }
         if (running) return true;
         foreach (var name in new[] { Path.GetFileNameWithoutExtension(EngineName("amd")),
-            Path.GetFileNameWithoutExtension(EngineName("nvidia")), "vodka", "larp", "larp-diag", "jaxe", "game_scarlett_master" })
+            Path.GetFileNameWithoutExtension(EngineName("nvidia")), "vodka", "larp", "larp-kbm", "larp-perf", "larp-diag", "jaxe", "game_scarlett_master" })
         {
             var processes = Process.GetProcessesByName(name);
             foreach (var process in processes) process.Dispose();
@@ -244,6 +244,8 @@ internal static class LauncherFiles
         env["LARP_LAUNCHER_ADAPTER"] = gpu.Index.ToString(CultureInfo.InvariantCulture);
         env["LARP_RESOLUTION"] = size.Key;
         env["LARP_DISPLAY_MODE"] = config.Fullscreen ? "borderless" : "windowed";
+        env["LARP_MAX_GRAPHICS"] = config.MaxGraphics ? "1" : "0";
+        if (config.MaxGraphics) env["LARP_TEXTURE_DETAIL"] = "full";
         env["LARP_BORDERLESS_EXACT"] = "1";
         env["LARP_WINDOW_CENTER"] = FormattableString.Invariant($"{display.Screen.Bounds.Left + display.Width / 2},{display.Screen.Bounds.Top + display.Height / 2}");
         if (icon is not null) env["LARP_WINDOW_ICON"] = icon;
