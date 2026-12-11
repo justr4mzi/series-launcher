@@ -1,6 +1,9 @@
 # Construire et publier une version
 
-Depuis la v1.2.0, conserver `amd.zip` de la v1.1.16 (LarpCity 1.3.0). Le `nvidia.zip` est produit par `Package-Vodka.ps1` : passer le clone de VODKA v0.5.2 avec `vodka-v0.5.2.patch` appliqué puis compilé (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Le script prépare aussi `vodka-nvidia-sources.zip`, à joindre à l’EXE avec les sources AMD et qBittorrent. Les étapes de reconstruction du moteur NVIDIA sont dans le `BUILD.txt` de cette archive.
+Pour la v1.3.0, suivre les `BUILD.txt` des archives de sources de la release. Utiliser des chemins absolus pour les scripts d’empaquetage.
+
+- AMD : partir du commit `87f901788e88df0760a3dc486fed022a2755e2e5` de LarpCity, appliquer `changes.patch` de `larp-amd-sources.zip`, enregistrer les changements dans un commit puis compiler. Lancer `Package-Amd131.ps1 -Source <clone> -RuntimeZip <ancien-amd.zip>` avec les redistribuables de la v1.2.0. Le script remplace le moteur et les shaders, et produit aussi l’archive des sources.
+- NVIDIA : compiler VODKA v0.5.5 avec `vodka-v0.5.5.patch` appliqué (inclure les nouveaux fichiers dans l’index Git). Appeler `Package-Vodka.ps1` avec le clone (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Joindre `vodka-nvidia-sources.zip` avec les sources AMD et qBittorrent.
 
 Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 

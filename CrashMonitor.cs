@@ -96,8 +96,8 @@ internal static class CrashMonitor
                 using var executable = File.OpenRead(gamePath);
                 gameBuild = Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant();
             }
-            string engineCommit = gpu.Engine == "amd" ? "5abf5e339654a07935ed4b27d3a696c1d3f61f0c"
-                : "9ce1d887eb00ee79cb7f100540f69634b7e74a04";
+            string engineCommit = gpu.Engine == "amd" ? "87f901788e88df0760a3dc486fed022a2755e2e5"
+                : "8c65543e1b02bdb7c3c84e28a6f285f5685c7121";
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch
             {
                 "fsr" => "fsr",

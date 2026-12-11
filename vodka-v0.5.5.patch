@@ -1,0 +1,509 @@
+diff --git a/crates/larp-game/src/settings.rs b/crates/larp-game/src/settings.rs
+index fa16736..bf13677 100644
+--- a/crates/larp-game/src/settings.rs
++++ b/crates/larp-game/src/settings.rs
+@@ -647,7 +647,7 @@ pub const SETTINGS: &[Setting] = &[
+         target: field(0x56C, Kind::Bool),
+         choices: SWITCH,
+         when: When::Reset,
+-        env: None,
++        env: Some("LARP_MOTION_BLUR"),
+     },
+     Setting {
+         key: "motion_blur_limit",
+@@ -688,7 +688,7 @@ pub const SETTINGS: &[Setting] = &[
+             c("29", 29.0), c("30", 30.0),
+         ],
+         when: When::Now,
+-        env: None,
++        env: Some("LARP_GAMMA"),
+     },
+     Setting {
+         key: "sync_interval",
+diff --git a/crates/larp-gpu/src/dlss.rs b/crates/larp-gpu/src/dlss.rs
+index 709e3ed..2668f07 100644
+--- a/crates/larp-gpu/src/dlss.rs
++++ b/crates/larp-gpu/src/dlss.rs
+@@ -318,6 +318,11 @@ pub fn answers() -> bool {
+ /// `height`: each side the scale taken of the output's, to the nearest
+ /// line of the title's grid ([`GRID`]) that is not past the output's.
+ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
++    static NATIVE_1080P: OnceLock<bool> = OnceLock::new();
++    if (width, height) == (1920, 1080) && *NATIVE_1080P.get_or_init(|| std::env::var("LARP_RENDER_1080P").is_ok_and(|v| v == "1")) {
++        RENDER_RATIO.store(1.0_f32.to_bits(), Relaxed);
++        return (width, height);
++    }
+     let scale = f64::from(f32::from_bits(taken() as u32));
+     let side = |output: i32| {
+         let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index b1bedef..90d6f47 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -1693,7 +1693,16 @@ fn create() -> windows::core::Result<Host> {
+             }
+         }
+         let mut device: Option<ID3D12Device> = None;
+-        D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++        if let Some(index) = std::env::var("LARP_LAUNCHER_ADAPTER").ok().and_then(|v| v.parse::<u32>().ok()) {
++            let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
++            let adapter = factory.EnumAdapters1(index)?;
++            if adapter.GetDesc1()?.VendorId != 0x10de {
++                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(0x8007_0057u32 as i32)));
++            }
++            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++        } else {
++            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
++        }
+         let device = device.ok_or_else(windows::core::Error::empty)?;
+         // Before any swap chain is made (skip Streamline if Intel XeSS FG is requested).
+         if !crate::xefg::on() {
+@@ -14310,6 +14319,10 @@ impl Meter {
+                 }
+             }
+         }
++        static QUIET: OnceLock<bool> = OnceLock::new();
++        if *QUIET.get_or_init(|| std::env::var("LARP_QUIET_WINDOW").is_ok_and(|v| v == "1")) {
++            return;
++        }
+         if self.caption.is_none() {
+             // The window's own text, read without a message.
+             let mut buffer = vec![0u16; 512];
+@@ -15617,6 +15630,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
+     const ALT: isize = 1 << 29;
+     // The key was already down: a repeat.
+     const REPEAT: isize = 1 << 30;
++    const VK_F11: usize = 0x7A;
++    if hwnd as usize == shown && wparam == VK_F11 && matches!(message, WM_KEYDOWN | WM_KEYUP) {
++        if message == WM_KEYDOWN && lparam & REPEAT == 0 {
++            switch_borderless(HWND(hwnd));
++        }
++        return true;
++    }
+     const VK_RETURN: usize = 0x0D;
+     let enter = match message {
+         WM_SYSKEYDOWN => wparam == VK_RETURN,
+@@ -16021,12 +16041,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+     // SAFETY: registers our class once and creates a window of it.
+     unsafe {
+         let instance = GetModuleHandleW(None)?;
++        let icon = std::env::var_os("LARP_WINDOW_ICON")
++            .and_then(|path| {
++                use std::os::windows::ffi::OsStrExt;
++                let path: Vec<u16> = path.encode_wide().chain([0]).collect();
++                LoadImageW(None, PCWSTR(path.as_ptr()), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
++                    .ok().map(|handle| HICON(handle.0))
++            }).unwrap_or_default();
+         let class = WNDCLASSEXW {
+             cbSize: size_of::<WNDCLASSEXW>() as u32,
+             lpfnWndProc: Some(window_proc),
+             hInstance: instance.into(),
+             lpszClassName: CLASS,
+             hCursor: LoadCursorW(None, IDC_ARROW)?,
++            hIcon: icon,
+             ..Default::default()
+         };
+         RegisterClassExW(&class);
+@@ -16037,13 +16065,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+             bottom: height as i32,
+         };
+         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
++        let (x, y) = std::env::var("LARP_WINDOW_CENTER").ok().and_then(|s| {
++            let (x, y) = s.split_once(',')?;
++            Some((x.parse::<i32>().ok()? - (rect.right - rect.left) / 2,
++                  y.parse::<i32>().ok()? - (rect.bottom - rect.top) / 2))
++        }).unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
+         CreateWindowExW(
+             WINDOW_EX_STYLE(0),
+             CLASS,
+-            w!("larp"),
++            if std::env::var("LARP_QUIET_WINDOW").is_ok_and(|v| v == "1") { w!("Grand Theft Auto VI") } else { w!("larp") },
+             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+-            CW_USEDEFAULT,
+-            CW_USEDEFAULT,
++            x,
++            y,
+             rect.right - rect.left,
+             rect.bottom - rect.top,
+             None,
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index 219902b..6000fff 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1191,6 +1191,8 @@ fn progress() {
+     const SHOWN_FROM: u64 = 10;
+     let hide_banner = hide_pipeline_banner();
+     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
++        let launcher = std::env::var_os("LARP_LAUNCHER_SHADER_PROGRESS");
++        let loading_only = std::env::var("LARP_PIPELINE_PROGRESS_LOADING_ONLY").is_ok_and(|v| v == "1");
+         // What was finished when the batch began, and since when the queue is empty.
+         let mut batch_from = FINISHED.load(Ordering::Relaxed);
+         let mut empty_since: Option<Instant> = None;
+@@ -1224,9 +1226,19 @@ fn progress() {
+             } else {
+                 empty_since = None;
+             }
+-            if !hide_banner && (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
++            if (hold || (!loading_only && of >= SHOWN_FROM)) && shown != Some((made, of)) {
+                 shown = Some((made, of));
+-                crate::overlay::show_at_top(progress_panel(made, of));
++                if let Some(path) = &launcher {
++                    use std::io::Write;
++                    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).truncate(true).open(path) {
++                        let _ = write!(file, "{made} {of} compile");
++                    }
++                }
++                if !hide_banner {
++                    crate::overlay::show_at_top(progress_panel(made, of));
++                }
++            } else if loading_only && !hold && shown.take().is_some() && !hide_banner {
++                crate::overlay::hide_top();
+             }
+         }
+     });
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 04827d1..a08eb57 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -423,6 +423,10 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+ /// held on the host's pads (joined) and keyboard. While the menu takes the
+ /// input the title gets a pad at rest and no keys.
+ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
++    static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *DISABLED.get_or_init(|| larp_core::switch::on("LARP_NO_SETTINGS_MENU")) {
++        return (pad, keys);
++    }
+     use crate::settings as menu;
+     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+     const KEYS: [(u8, u32); 11] = [
+diff --git a/crates/larp-hle/src/modules/gameinput/mnk.rs b/crates/larp-hle/src/modules/gameinput/mnk.rs
+index cd470d3..db329cf 100644
+--- a/crates/larp-hle/src/modules/gameinput/mnk.rs
++++ b/crates/larp-hle/src/modules/gameinput/mnk.rs
+@@ -186,6 +186,8 @@ fn wheel() -> MutexGuard<'static, Wheel> {
+ /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
+ /// and keyboard is on, the window has the focus and F10 is closed.
+ pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
++    static INVERT: OnceLock<bool> = OnceLock::new();
++    let delta = if *INVERT.get_or_init(|| larp_core::switch::on("LARP_WHEEL_SCROLL_INVERT")) { -delta } else { delta };
+     if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
+         wheel().scroll(delta);
+         crate::native_actions::note_wheel(delta);
+@@ -786,6 +788,14 @@ fn parse(file: &str) -> Result<Bindings, String> {
+             b.axes[index].extend(keys);
+         }
+     }
++    if larp_core::switch::on("LARP_LAUNCHER_MOUSE_OPTIONS") {
++        if let Some(scale) = std::env::var("LARP_MOUSE_SENS").ok().and_then(|v| v.parse::<f32>().ok())
++            .filter(|v| v.is_finite() && *v > 0.0) {
++            b.sensitivity = 0.135 * scale / 0.4;
++            b.aim.sensitivity = Some(0.0015 * scale / 0.4);
++        }
++        b.aim.invert_y = larp_core::switch::on("LARP_MOUSE_INVERT_Y");
++    }
+     Ok(b)
+ }
+ 
+@@ -843,6 +853,43 @@ fn resolve_bindings_path(
+     (PathBuf::from("bindings.ini"), false)
+ }
+ 
++fn launcher_bindings(mut defaults: String) -> String {
++    let Some(legacy) = std::env::var_os("LARP_CONTROLS_INI").and_then(|path| std::fs::read_to_string(path).ok()) else {
++        return defaults;
++    };
++    // The old engine uses action names for several of the same controller inputs.
++    // Keep the original file for LarpCity and preserve VODKA-only defaults.
++    let groups: &[(&str, &[&str])] = &[
++        ("MoveUp", &["moveup", "move_up"]), ("MoveDown", &["movedown", "move_down"]),
++        ("MoveLeft", &["moveleft", "move_left"]), ("MoveRight", &["moveright", "move_right"]),
++        ("A", &["a", "sprint", "confirm"]), ("B", &["b", "reload", "cancel"]),
++        ("X", &["x", "jump", "melee"]), ("Y", &["y", "enter_vehicle"]),
++        ("LB", &["lb", "weapon_wheel"]), ("RB", &["rb", "cover"]),
++        ("LS", &["ls", "crouch"]), ("RS", &["rs", "look_behind"]),
++        ("Menu", &["menu", "start", "pause"]), ("View", &["view", "back", "select"]),
++        ("DpadUp", &["dpadup", "dpad_up"]), ("DpadDown", &["dpaddown", "dpad_down"]),
++        ("DpadLeft", &["dpadleft", "dpad_left"]), ("DpadRight", &["dpadright", "dpad_right", "interact"]),
++        ("Focus", &["focus"]), ("Handbrake", &["handbrake"]), ("Headlights", &["headlights"]),
++        ("RightStickMouse", &["rightstickmouse", "right_stick_mouse"]),
++    ];
++    let entries: std::collections::HashMap<_, _> = legacy.lines().filter_map(|line| {
++        let line = line.split(['#', ';']).next()?;
++        let (name, value) = line.split_once('=')?;
++        Some((name.trim().to_ascii_lowercase(), value.trim()))
++    }).collect();
++    for (name, aliases) in groups {
++        let values = aliases.iter().filter_map(|key| entries.get(*key).copied()).collect::<Vec<_>>();
++        let keys = values.iter().flat_map(|value| value.split(',')).map(str::trim)
++            .filter(|value| key(value).is_some()).collect::<Vec<_>>();
++        if !keys.is_empty() {
++            defaults = upsert_ini_key(&defaults, name, &[], &keys.join(", "));
++        } else if !values.is_empty() && values.iter().all(|value| is_unbound(value)) {
++            defaults = upsert_ini_key(&defaults, name, &[], "none");
++        }
++    }
++    defaults
++}
++
+ fn store() -> Option<&'static Mutex<LiveStore>> {
+     static STORE: OnceLock<Option<Mutex<LiveStore>>> = OnceLock::new();
+     STORE
+@@ -876,10 +923,19 @@ fn store() -> Option<&'static Mutex<LiveStore>> {
+             } else {
+                 // Auto-create default bindings.ini so MnK works out of the box even
+                 // without a pre-copied bindings.ini.
+-                if let Err(e) = save_atomic(&path, DEFAULT_BINDINGS_INI) {
++                let defaults = if larp_core::switch::on("LARP_LAUNCHER_AZERTY") {
++                    DEFAULT_BINDINGS_INI.replace("MoveUp = W", "MoveUp = Z")
++                        .replace("MoveLeft = A", "MoveLeft = Q")
++                        .replace("AircraftYawLeft = Q", "AircraftYawLeft = A")
++                        .replace("RB = Q,", "RB = A,")
++                } else {
++                    DEFAULT_BINDINGS_INI.to_owned()
++                };
++                let defaults = launcher_bindings(defaults);
++                if let Err(e) = save_atomic(&path, &defaults) {
+                     if let Some(base) = fallback_base.as_deref() {
+                         let fallback = base.join("larp").join("bindings.ini");
+-                        if save_atomic(&fallback, DEFAULT_BINDINGS_INI).is_ok() {
++                        if save_atomic(&fallback, &defaults).is_ok() {
+                             path = fallback;
+                             tracing::info!(file = %path.display(), "mouse and keyboard: created default bindings.ini");
+                         } else {
+@@ -891,7 +947,7 @@ fn store() -> Option<&'static Mutex<LiveStore>> {
+                 } else {
+                     tracing::info!(file = %path.display(), "mouse and keyboard: created default bindings.ini");
+                 }
+-                DEFAULT_BINDINGS_INI.to_owned()
++                defaults
+             };
+             match parse(&raw_text) {
+                 Ok(b) if !b.enabled => {
+diff --git a/crates/larp-hle/src/modules/lifecycle.rs b/crates/larp-hle/src/modules/lifecycle.rs
+index d8647e8..59ca8a4 100644
+--- a/crates/larp-hle/src/modules/lifecycle.rs
++++ b/crates/larp-hle/src/modules/lifecycle.rs
+@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Mutex, MutexGuard};
+ use std::time::Duration;
+ 
+-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
++use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
++use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+ use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+ use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
+ use windows_sys::core::{PCSTR, PCWSTR, w};
+@@ -116,6 +117,21 @@ pub extern "system" fn CreateWindowExA(
+ /// its proportions, and centred; what it shows is scaled to it (the swap
+ /// chain stretches).
+ fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
++    if parent.is_null() && width > 0 && height > 0
++        && let Ok(center) = std::env::var("LARP_WINDOW_CENTER")
++        && let Some((cx, cy)) = center.split_once(',')
++        && let (Ok(cx), Ok(cy)) = (cx.parse::<i32>(), cy.parse::<i32>())
++    {
++        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
++        // SAFETY: the point is passed by value and `info` has the prescribed size.
++        let found = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x: cx, y: cy }, MONITOR_DEFAULTTONEAREST), &mut info) };
++        if found != 0 {
++            let area = info.rcWork;
++            let (w, h) = fit_into(&area, width, height);
++            return (area.left + (area.right - area.left - w) / 2,
++                    area.top + (area.bottom - area.top - h) / 2, w, h);
++        }
++    }
+     let mut area = RECT::default();
+     // SAFETY: `area` receives the primary monitor's work area.
+     let known =
+diff --git a/crates/larp-hle/src/modules/xgamesave.rs b/crates/larp-hle/src/modules/xgamesave.rs
+index 8d22a92..2cab382 100644
+--- a/crates/larp-hle/src/modules/xgamesave.rs
++++ b/crates/larp-hle/src/modules/xgamesave.rs
+@@ -307,6 +307,7 @@ fn containers(root: &Path) -> Vec<(String, PathBuf)> {
+         }
+     }
+     out.sort();
++    out.dedup();
+     out
+ }
+ 
+@@ -316,15 +317,33 @@ fn migrate(root: &Path, name: &str, old: &Path) -> Option<PathBuf> {
+     let dir = container_dir(root, name);
+     let done = current_named(&dir, name).ok()?.is_some(); // a crash after the commit
+     if !done {
+-        let display = std::fs::read_to_string(old.join(".display")).unwrap_or_default();
+-        let mut blobs: Vec<(String, Vec<u8>)> = std::fs::read_dir(old)
+-            .ok()?
+-            .flatten()
+-            .filter_map(|e| {
+-                let blob = decode(e.file_name().to_str()?)?;
+-                Some((blob, std::fs::read(e.path()).ok()?))
+-            })
+-            .collect();
++        // A locked blob must leave the entire legacy container in place.
++        let refused = |file: &Path, error: std::io::Error| -> Option<PathBuf> {
++            tracing::warn!(container = name, file = %file.display(), %error, "game save: legacy migration deferred");
++            None
++        };
++        let display_path = old.join(".display");
++        let display = match std::fs::read_to_string(&display_path) {
++            Ok(display) => display,
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
++            Err(error) => return refused(&display_path, error),
++        };
++        let mut blobs = Vec::new();
++        for entry in std::fs::read_dir(old).ok()? {
++            let entry = match entry {
++                Ok(entry) => entry,
++                Err(error) => return refused(old, error),
++            };
++            let Some(blob) = entry.file_name().to_str().and_then(decode) else { continue };
++            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
++                continue;
++            }
++            let path = entry.path();
++            match std::fs::read(&path) {
++                Ok(data) => blobs.push((blob, data)),
++                Err(error) => return refused(&path, error),
++            }
++        }
+         blobs.sort();
+         let sources: Vec<_> = blobs
+             .iter()
+@@ -521,6 +540,30 @@ fn a_bad_newer_version_does_not_displace_the_last_complete_save() {
+     std::fs::remove_dir_all(root).unwrap();
+ }
+ 
++#[cfg(all(test, windows))]
++#[test]
++fn legacy_migration_keeps_all_blobs_when_a_file_is_locked() {
++    use std::os::windows::fs::OpenOptionsExt as _;
++    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
++    let root = std::env::temp_dir().join(format!("larp-migrate-{}-{unique}", std::process::id()));
++    let old = root.join(file_name("slot"));
++    std::fs::create_dir_all(&old).unwrap();
++    std::fs::write(old.join(file_name("a")), b"first").unwrap();
++    let locked_path = old.join(file_name("b"));
++    std::fs::write(&locked_path, b"second").unwrap();
++    {
++        let _held = std::fs::OpenOptions::new().read(true).share_mode(0).open(locked_path).unwrap();
++        assert!(migrate(&root, "slot", &old).is_none());
++        assert!(old.is_dir());
++    }
++    let found = containers(&root);
++    let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
++    let blobs = read(&c, None).unwrap();
++    assert_eq!(found, [("slot".into(), c.dir)]);
++    assert_eq!(blobs, [("a".into(), b"first".to_vec()), ("b".into(), b"second".to_vec())]);
++    std::fs::remove_dir_all(root).unwrap();
++}
++
+ /// Deletes a container: renamed away (one step), then removed.
+ fn delete(root: &Path, name: &str) -> HRESULT {
+     let _saves = saves_lock();
+diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
+index e4b6bcb..c81d1eb 100644
+--- a/crates/larp-hle/src/mouselook.rs
++++ b/crates/larp-hle/src/mouselook.rs
+@@ -258,7 +258,13 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
+         return;
+     }
+     let _ = std::panic::catch_unwind(|| {
+-        let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
++        static ADS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
++        let ads = *ADS.get_or_init(|| std::env::var("LARP_ADS_SENS").ok()
++            .and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite())
++            .unwrap_or(1.0).clamp(0.1, 2.0));
++        let aiming = ads != 1.0 && crate::vehicle::seat() == crate::vehicle::Seat::None
++            && crate::modules::gameinput::mnk::mouse_button_held(2);
++        let sens = sensitivity() * if aiming { ads } else { 1.0 };
+         // SAFETY: `block` is the live `LookInputBlock` the look just filled;
+         // the engine clock lies in the image's data.
+         unsafe {
+diff --git a/crates/larp-hle/src/runtime.rs b/crates/larp-hle/src/runtime.rs
+index f72ff75..40a3068 100644
+--- a/crates/larp-hle/src/runtime.rs
++++ b/crates/larp-hle/src/runtime.rs
+@@ -118,7 +118,8 @@ impl Title {
+     /// Where game saves live: next to persistent local storage, under the
+     /// data directory, never the cache.
+     pub fn saves(&self) -> PathBuf {
+-        self.storage.with_file_name("saves")
++        let second = std::env::var_os("LARP_LAUNCHER_SECOND_SAVE").is_some_and(|value| value == "1");
++        self.storage.with_file_name(if self.id == 0x7952_987a && second { "saves-slot2" } else { "saves" })
+     }
+ 
+     /// The layer's settings file for the title (`crate::settings`): beside
+diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
+index 170a4a8..e03a134 100644
+--- a/crates/larp-hle/src/settings.rs
++++ b/crates/larp-hle/src/settings.rs
+@@ -23,6 +23,7 @@
+ //! the menu (`larp_game::settings::Setting::at_launch`).
+ 
+ mod file;
++mod maximum;
+ mod menu;
+ 
+ use std::path::{Path, PathBuf};
+@@ -345,6 +346,7 @@ pub fn load(path: PathBuf) {
+         }
+     };
+     let file = file::File::parse(&text);
++    let max = larp_core::switch::on("LARP_MAX_GRAPHICS");
+     let mut opts: Vec<Opt> = SETTINGS
+         .iter()
+         .map(|def| Opt {
+@@ -353,7 +355,7 @@ pub fn load(path: PathBuf) {
+             running: None,
+             queued: None,
+             title: None,
+-            env: env(def),
++            env: env(def).or_else(|| if max { maximum::preset(def) } else { None }),
+         })
+         .collect();
+     for line in file.strays() {
+@@ -411,7 +413,7 @@ pub fn load(path: PathBuf) {
+         .filter_map(|o| {
+             o.env
+                 .as_ref()
+-                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
++                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or("LARP_MAX_GRAPHICS")))
+         })
+         .collect();
+     println!(
+diff --git a/crates/larp-hle/src/settings/maximum.rs b/crates/larp-hle/src/settings/maximum.rs
+new file mode 100644
+index 0000000..0549e26
+--- /dev/null
++++ b/crates/larp-hle/src/settings/maximum.rs
+@@ -0,0 +1,29 @@
++use super::Setting;
++
++// Run-only overrides: leave the console, RT, upscaler and saved picks alone.
++fn choice(key: &str) -> Option<&'static str> {
++    Some(match key {
++        "texture_detail" => "full",
++        "lod_scale" => "1.5",
++        "grass_lod" => "1",
++        "decoration_resolution_shift" => "0",
++        "texture_streaming_quality" | "ped_max_texture_quality" | "ped_prop_max_texture_quality"
++        | "vehicle_max_texture_quality" | "tree_quality" | "imposter_quality" | "decal_quality" => "ultra",
++        "water_reflection_res_x" => "1024",
++        "water_reflection_res_y" => "512",
++        _ => return None,
++    })
++}
++
++pub(super) fn preset(s: &Setting) -> Option<(String, f64)> {
++    let text = choice(s.key)?;
++    let value = s.choices.iter().find(|c| c.text == text)?.value;
++    Some((text.to_owned(), value))
++}
++
++#[test]
++fn maximum_is_supported_and_leaves_ray_tracing_and_scaling_alone() {
++    let keys: Vec<_> = super::SETTINGS.iter().filter(|s| preset(s).is_some()).map(|s| s.key).collect();
++    assert_eq!(keys.len(), 13, "{keys:?}");
++    assert!(!keys.iter().any(|k| k.starts_with("rt_") || k.starts_with("upscaler")));
++}

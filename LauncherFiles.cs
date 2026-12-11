@@ -129,10 +129,9 @@ internal static class LauncherFiles
     public static string EnginePath(string engine, bool menyooEnabled = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
-        if (IsolatedProfile) return Path.Combine(Root, engine == "amd" ? "engine" : "nvidia-055");
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine == "nvidia" ? "nvidia-vodka-052" : engine;
+        string profile = engine == "nvidia" ? "nvidia-vodka-055" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
@@ -175,8 +174,7 @@ internal static class LauncherFiles
         return bin;
     }
 
-    public static string EngineName(string engine) => engine == "amd" && IsolatedProfile
-        ? "larp-max.exe" : engine == "nvidia"
+    public static string EngineName(string engine) => engine == "nvidia"
         ? Diagnostics.CrashProtocol.VodkaEngineName : Diagnostics.CrashProtocol.EngineName;
 
     public static bool GameRunning()
@@ -209,7 +207,7 @@ internal static class LauncherFiles
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
-        string cache = !nvidia && IsolatedProfile ? Cache : Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
+        string cache = Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
         var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
