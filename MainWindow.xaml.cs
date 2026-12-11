@@ -793,9 +793,8 @@ public partial class MainWindow : Window
             }
             Status.Text = "Préparation du lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
             ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, config);
-            progressPath = Path.Combine(LauncherFiles.Root, $"shader-progress-{Guid.NewGuid():N}.txt");
+            progressPath = LauncherFiles.ShaderProgress;
             using (File.Create(progressPath)) { }
-            info.Environment["LARP_LAUNCHER_SHADER_PROGRESS"] = progressPath;
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
             var launch = await CrashMonitor.StartGameAsync(info, gpu, config);
             using var process = launch.Process;

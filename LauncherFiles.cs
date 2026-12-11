@@ -41,6 +41,7 @@ internal static class LauncherFiles
     public static readonly string TitleData = Path.Combine(Data, "7952987A");
     public static readonly string Saves = Path.Combine(TitleData, "saves");
     public static readonly string Logs = Path.Combine(Root, "logs");
+    public static readonly string ShaderProgress = Path.Combine(Root, "shader-progress.txt");
     private static readonly string Config = Path.Combine(Root, "launcher.json");
     private static readonly string Assets = Path.Combine(Root, "assets-v1");
     private static readonly string Engines = Path.Combine(Root, "engines-v1");
@@ -250,6 +251,7 @@ internal static class LauncherFiles
         env["LARP_QUIET_WINDOW"] = "1";
         env["LARP_PERF_OVERLAY"] = "off";
         env["LARP_PIPELINE_PROGRESS_LOADING_ONLY"] = "1";
+        env["LARP_LAUNCHER_SHADER_PROGRESS"] = ShaderProgress;
         env["LARP_NO_SETTINGS_MENU"] = "1";
         env["LARP_FRAME_RATE"] = "30";
         env["LARP_GAMMA"] = "17";
