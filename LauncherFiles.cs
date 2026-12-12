@@ -132,7 +132,7 @@ internal static class LauncherFiles
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine == "nvidia" ? "nvidia-vodka-055" : "amd-131";
+        string profile = engine == "nvidia" ? "nvidia-vodka-063" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
@@ -260,8 +260,14 @@ internal static class LauncherFiles
         bool useNative1440p = size.Is1440p && config.Native1440p && config.SeriesX;
         // The fixed mode renders at exactly 1920x1080, without rounding to the engine's grid.
         env["LARP_RENDER_1080P"] = useUltraQuality || useNative1440p ? "0" : "1";
-        // VODKA's environment override requires a number for the upscaler scale.
-        env["LARP_UPSCALER_SCALE"] = useNative1440p ? "1" : useUltraQuality ? "ultra quality" : "native";
+        // VODKA only accepts numeric scales and aligns scaled targets to 16-pixel tiles.
+        env["LARP_UPSCALER_SCALE"] = (nvidia, size.Height) switch
+        {
+            (true, 1080) => useUltraQuality ? "0.77" : "1",
+            (true, 1440) => useNative1440p ? "1" : "0.75",
+            (true, 2160) => "0.5",
+            _ => useNative1440p ? "1" : useUltraQuality ? "ultra quality" : "native"
+        };
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {
