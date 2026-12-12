@@ -205,7 +205,17 @@
                                         ToolTip="Série S ou X · Textures pleine résolution, objets plus détaillés au loin et reflets d’eau améliorés. Demande plus de mémoire vidéo. Au prochain lancement." />
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
-                              <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
+                              <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,8"
+                                        Checked="FrameModeChanged" Unchecked="FrameModeChanged" />
+                              <StackPanel x:Name="AmdFrameOptions" Visibility="Collapsed">
+                                  <ComboBox x:Name="AmdFrameMode" AutomationProperties.Name="Multiplicateur XeFG AMD"
+                                            SelectionChanged="FrameModeChanged" SelectedIndex="0">
+                                      <ComboBoxItem Content="2× fixe — LarpCity" />
+                                      <ComboBoxItem Content="2× → 3× → 4× avec F6" />
+                                  </ComboBox>
+                                  <TextBlock x:Name="OptiHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#F4D6EF" Margin="0,0,0,10"
+                                             Text="Expérimental · Démarrage en 2×. F6 change le multiplicateur selon le GPU. Maj+F6 libère la souris. Premier lancement : 5,4 Mo à télécharger." />
+                              </StackPanel>
                               <CheckBox x:Name="SmoothXeFgUi" Foreground="#FFF5FC" Content="Interface fluide avec XeFG" IsEnabled="{Binding IsChecked, ElementName=XeFg}" Margin="0,0,0,8" ToolTip="Test : désactive la composition de l’interface par Intel. Des traînées peuvent apparaître." />
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
                                   <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />

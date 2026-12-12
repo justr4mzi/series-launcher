@@ -1,0 +1,152 @@
+diff --git a/OptiScaler/framegen/xefg/SeriesCycle.h b/OptiScaler/framegen/xefg/SeriesCycle.h
+new file mode 100644
+index 0000000..0f9e718
+--- /dev/null
++++ b/OptiScaler/framegen/xefg/SeriesCycle.h
+@@ -0,0 +1,22 @@
++#pragma once
++#include <atomic>
++
++// Series Launcher: count is the number of interpolated frames, not the multiplier.
++struct SeriesCycle
++{
++    inline static std::atomic<unsigned> presses { 0 };
++    static void press(bool repeat, bool focused)
++    {
++        if (!repeat && focused)
++            presses.fetch_add(1, std::memory_order_relaxed);
++    }
++
++    static int update(int count, int limit)
++    {
++        const unsigned steps = presses.load(std::memory_order_relaxed) ? presses.exchange(0, std::memory_order_relaxed) : 0;
++        const int cap = limit < 1 ? 1 : (limit > 3 ? 3 : limit);
++        if (count < 1 || count > cap)
++            count = 1;
++        return 1 + (count - 1 + steps % cap) % cap;
++    }
++};
+diff --git a/OptiScaler/framegen/xefg/XeFG_Dx12.cpp b/OptiScaler/framegen/xefg/XeFG_Dx12.cpp
+index 4edaa68..0015265 100644
+--- a/OptiScaler/framegen/xefg/XeFG_Dx12.cpp
++++ b/OptiScaler/framegen/xefg/XeFG_Dx12.cpp
+@@ -333,7 +333,7 @@ bool XeFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQueu
+ 
+     xefg_swapchain_d3d12_init_params_t params {};
+ 
+-    int intTarget = _maxInterpolationCount;
++    int intTarget = std::min<int>(_maxInterpolationCount, 3);
+ 
+     // For old libxess_fg versions we use max to control interpolation count
+     if (XeFGProxy::SetNumInterpolatedFrames() == nullptr)
+@@ -464,7 +464,7 @@ bool XeFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQue
+ 
+     xefg_swapchain_d3d12_init_params_t params {};
+ 
+-    int intTarget = _maxInterpolationCount;
++    int intTarget = std::min<int>(_maxInterpolationCount, 3);
+ 
+     // For old libxess_fg versions we use max to control interpolation count
+     if (XeFGProxy::SetNumInterpolatedFrames() == nullptr)
+@@ -751,14 +751,15 @@ bool XeFG_Dx12::Dispatch()
+         if (dynamic.generationOff != _generationOff)
+             SetGenerationOff(dynamic.generationOff);
+ 
+-        targetCount = dynamic.count;
++        // Series Launcher: use the normal XeFG setter on the presentation thread.
++        targetCount = SeriesCycle::update(dynamic.count, _maxInterpolationCount);
+ 
+         if (_framesToInterpolate != targetCount)
+         {
+             LOG_INFO("Interpolation count changed {} -> {}", _framesToInterpolate, targetCount);
+ 
+             // XeFG 3.x changes the count at the next frame, Dynamic MFG's own changes skip the FG toggle
+-            if (!dynamicChange)
++            if (!dynamicChange && targetCount == dynamic.count)
+                 state.WAR_xefgRequestFGToggle = true;
+ 
+ #ifndef DONT_USE_XMX
+@@ -767,10 +768,19 @@ bool XeFG_Dx12::Dispatch()
+ 
+             auto intResult = XeFGProxy::SetNumInterpolatedFrames()(_swapChainContext, targetCount);
+ 
+-            _framesToInterpolate = targetCount;
+-
+-            if (intResult != XEFG_SWAPCHAIN_RESULT_SUCCESS)
++            if (intResult == XEFG_SWAPCHAIN_RESULT_SUCCESS)
++            {
++                _framesToInterpolate = targetCount;
++                Config::Instance()->FGXeFGInterpolationCount.set_volatile_value(targetCount);
++                LOG_INFO("Series XeFG: accepted {}x", targetCount + 1);
++            }
++            else
+             {
++                // Keep the last working multiplier instead of retrying a failed change every frame.
++                const int previous = _framesToInterpolate > 0 ? _framesToInterpolate : 1;
++                Config::Instance()->FGXeFGInterpolationCount.set_volatile_value(previous);
++                if (targetCount == 1 && _framesToInterpolate < 0)
++                    _framesToInterpolate = 1;
+                 LOG_ERROR("SetNumInterpolatedFrames error: {} ({})", magic_enum::enum_name(intResult),
+                           (UINT) intResult);
+             }
+diff --git a/OptiScaler/framegen/xefg/XeFG_Dx12.h b/OptiScaler/framegen/xefg/XeFG_Dx12.h
+index 93f004a..687b713 100644
+--- a/OptiScaler/framegen/xefg/XeFG_Dx12.h
++++ b/OptiScaler/framegen/xefg/XeFG_Dx12.h
+@@ -7,6 +7,7 @@
+ 
+ #include "shaders/depth_invert/DI_Dx12.h"
+ #include "XeFG_DynamicMFG.h"
++#include "SeriesCycle.h"
+ 
+ #include <xell.h>
+ #include <xell_d3d12.h>
+diff --git a/OptiScaler/menu/input/input_system_messages.cpp b/OptiScaler/menu/input/input_system_messages.cpp
+index 780498d..faf624a 100644
+--- a/OptiScaler/menu/input/input_system_messages.cpp
++++ b/OptiScaler/menu/input/input_system_messages.cpp
+@@ -1,5 +1,6 @@
+ #include "pch.h"
+ #include "input_system_internal.h"
++#include <framegen/xefg/SeriesCycle.h>
+ 
+ #include <include/imgui/imgui.h>
+ #include <windowsx.h>
+@@ -459,6 +460,13 @@ bool HandleWindowMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, Inpu
+         return false;
+     }
+ 
++    // Reserve plain F6 only in this window. Shift+F6 still reaches LarpCity's mouse capture.
++    if (msg == WM_KEYDOWN && wParam == VK_F6 && !(GetKeyState(VK_SHIFT) & 0x8000))
++    {
++        SeriesCycle::press((lParam & (1LL << 30)) != 0, GetForegroundWindow() == hwnd);
++        return true;
++    }
++
+     const bool isInputMessage = IsInputMessage(msg);
+ 
+     const bool blockMouse = ShouldBlockMouseInputLocked();
+diff --git a/OptiScaler/menu/menu_common.cpp b/OptiScaler/menu/menu_common.cpp
+index 6890688..944831d 100644
+--- a/OptiScaler/menu/menu_common.cpp
++++ b/OptiScaler/menu/menu_common.cpp
+@@ -11585,6 +11585,11 @@ void KeyUp(UINT vKey)
+ 
+ bool MenuCommon::RenderMenu()
+ {
++    // Series Launcher uses the XeFG presentation path without an interactive overlay.
++    if (_isInited)
++        OptiInput::EndFrame(false);
++    return false;
++#if 0
+     if (!_isInited)
+         return false;
+ 
+@@ -11673,6 +11678,7 @@ bool MenuCommon::RenderMenu()
+         ImGui::EndFrame();
+ 
+     return ctx.newFrame;
++#endif
+ }
+ 
+ void MenuCommon::Init(HWND InHwnd, bool isUWP)

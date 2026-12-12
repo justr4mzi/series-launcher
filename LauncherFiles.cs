@@ -19,9 +19,10 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool AmdNativeOnly = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
+    public bool UsesOptiScaler(string engine) => engine == "amd" && XeFg && !AmdNativeOnly && OptiScaler.Bundled;
 }
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
@@ -128,11 +129,18 @@ internal static class LauncherFiles
     }
 
     public static string EnginePath(string engine, bool menyooEnabled = false)
+        => ExtractEngine(engine, menyooEnabled, false);
+
+    public static string LaunchFolder(string engine, Preferences config)
+        => ExtractEngine(engine, config.MenyooEnabled, config.UsesOptiScaler(engine));
+
+    private static string ExtractEngine(string engine, bool menyooEnabled, bool optiScaler)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-063" : "amd-131";
+        if (optiScaler) profile += "-" + OptiScaler.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
@@ -281,9 +289,13 @@ internal static class LauncherFiles
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
             env["LARP_UPSCALER"] = "fsr";
-            env["LARP_FSR_VERSION"] = "4.1.2";
-            SetFrameGeneration(env, config.XeFg);
-            env["LARP_XEFG_UI_COMPOSITION"] = config.SmoothXeFgUi ? "0" : "1";
+            bool external = config.UsesOptiScaler(gpu.Engine);
+            SetFrameGeneration(env, config.XeFg && !external);
+            if (!external)
+            {
+                env["LARP_FSR_VERSION"] = "4.1.2";
+                env["LARP_XEFG_UI_COMPOSITION"] = config.SmoothXeFgUi ? "0" : "1";
+            }
             env["LARP_MENU_MOUSE"] = "1";
             env["LARP_MOUSE_RAW_THREAD"] = "1";
             env.Remove("LARP_NO_SETTINGS_MENU");

@@ -95,6 +95,8 @@ public partial class MainWindow : Window
             DlssTriple.IsChecked = saved.DlssTriple;
             Native1080p.IsChecked = saved.Native1080p;
             Native1440p.IsChecked = saved.Native1440p;
+            AmdFrameMode.SelectedIndex = OptiScaler.Bundled && !saved.AmdNativeOnly ? 1 : 0;
+            AmdFrameMode.IsEnabled = OptiScaler.Bundled;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
@@ -461,8 +463,23 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
-        SmoothXeFgUi.Visibility = choice?.Card?.Engine == "amd" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFrameMode();
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
+    }
+
+    private void FrameModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (ready) UpdateFrameMode();
+    }
+
+    private void UpdateFrameMode()
+    {
+        bool amd = (Gpu.SelectedItem as GraphicsChoice)?.Name == "AMD";
+        bool enabled = amd && XeFg.IsChecked == true;
+        XeFg.Content = amd ? "Génération d’images XeFG" : "Génération d’images XeFG 2×";
+        AmdFrameOptions.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        OptiHint.Visibility = enabled && AmdFrameMode.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SmoothXeFgUi.Visibility = enabled && AmdFrameMode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void MonitorChanged(object sender, SelectionChangedEventArgs e)
@@ -677,6 +694,7 @@ public partial class MainWindow : Window
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
+                AmdNativeOnly = AmdFrameMode.SelectedIndex == 0,
                 SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
@@ -785,7 +803,18 @@ public partial class MainWindow : Window
         try
         {
             var config = saved;
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled));
+            string bin = await Task.Run(() => LauncherFiles.LaunchFolder(gpu.Engine, config));
+            if (config.UsesOptiScaler(gpu.Engine))
+            {
+                Status.Text = "Préparation de XeFG 2×…";
+                try { await Task.Run(() => OptiScaler.PrepareAsync(bin, config.MenyooEnabled)); }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+                {
+                    Status.Text = $"F6 indisponible : {ex.Message}\nDémarrage en 2× fixe.";
+                    config = config with { AmdNativeOnly = true };
+                    bin = await Task.Run(() => LauncherFiles.LaunchFolder(gpu.Engine, config));
+                }
+            }
             if (config.MenyooEnabled)
             {
                 Status.Text = "Préparation de Menyoo DX12 (F7)…";
