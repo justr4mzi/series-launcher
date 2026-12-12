@@ -39,6 +39,7 @@ internal sealed record SizeChoice(int Width, int Height)
 {
     public string Key => $"{Width}x{Height}";
     public bool Is1080p => Width == 1920 && Height == 1080;
+    public bool Is1440p => Width == 2560 && Height == 1440;
     public override string ToString() => $"{Width} × {Height}";
 }
 

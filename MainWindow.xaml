@@ -197,6 +197,9 @@
                             <TextBlock Text="Définition de sortie" Style="{StaticResource FieldLabel}" />
                              <ComboBox x:Name="Resolution" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
                              <CheckBox x:Name="Native1080p" Foreground="#FFF5FC" Content="1080p natif (1920 × 1080)" Margin="0,2,0,10" Visibility="Collapsed" />
+                             <CheckBox x:Name="Native1440p" Foreground="#FFF5FC" Content="1440p natif (2560 × 1440)" Margin="0,2,0,10" Visibility="Collapsed"
+                                       IsEnabled="{Binding IsChecked, ElementName=SeriesX}" ToolTipService.ShowOnDisabled="True"
+                                       ToolTip="Rendu interne à 2560 × 1440. Nécessite le mode Xbox Series X ci-dessous. S’applique au prochain lancement." />
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
                               <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes maximaux" Margin="0,2,0,10"
                                         ToolTip="Série S ou X · Textures pleine résolution, objets plus détaillés au loin et reflets d’eau améliorés. Demande plus de mémoire vidéo. Au prochain lancement." />

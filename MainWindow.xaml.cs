@@ -94,6 +94,7 @@ public partial class MainWindow : Window
             InvertWheel.IsChecked = saved.InvertWheel;
             DlssTriple.IsChecked = saved.DlssTriple;
             Native1080p.IsChecked = saved.Native1080p;
+            Native1440p.IsChecked = saved.Native1440p;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
@@ -449,6 +450,9 @@ public partial class MainWindow : Window
         Native1080p.Visibility = Resolution.SelectedItem is SizeChoice { Is1080p: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
+        Native1440p.Visibility = Resolution.SelectedItem is SizeChoice { Is1440p: true }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void RefreshGraphicsOptions()
@@ -671,6 +675,7 @@ public partial class MainWindow : Window
                 SeriesX = SeriesX.IsChecked == true,
                 MaxGraphics = MaxGraphics.IsChecked == true,
                 Native1080p = Native1080p.IsChecked == true,
+                Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
                 SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,

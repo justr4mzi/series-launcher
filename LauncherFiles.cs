@@ -19,7 +19,7 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -257,9 +257,11 @@ internal static class LauncherFiles
         env["LARP_GAMMA"] = "17";
         env["LARP_MOTION_BLUR"] = "off";
         bool useUltraQuality = size.Is1080p && !config.Native1080p;
+        bool useNative1440p = size.Is1440p && config.Native1440p && config.SeriesX;
         // The fixed mode renders at exactly 1920x1080, without rounding to the engine's grid.
-        env["LARP_RENDER_1080P"] = useUltraQuality ? "0" : "1";
-        env["LARP_UPSCALER_SCALE"] = useUltraQuality ? "ultra quality" : "native";
+        env["LARP_RENDER_1080P"] = useUltraQuality || useNative1440p ? "0" : "1";
+        // VODKA's environment override requires a number for the upscaler scale.
+        env["LARP_UPSCALER_SCALE"] = useNative1440p ? "1" : useUltraQuality ? "ultra quality" : "native";
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {
