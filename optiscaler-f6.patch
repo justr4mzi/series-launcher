@@ -135,7 +135,7 @@ index 3c563d6..069ba81 100644
      {
          LOG_DEBUG("Result: {:X}", result);
 diff --git a/OptiScaler/menu/input/input_system_messages.cpp b/OptiScaler/menu/input/input_system_messages.cpp
-index 780498d..faf624a 100644
+index 780498d..b684ad2 100644
 --- a/OptiScaler/menu/input/input_system_messages.cpp
 +++ b/OptiScaler/menu/input/input_system_messages.cpp
 @@ -1,5 +1,6 @@
@@ -149,8 +149,8 @@ index 780498d..faf624a 100644
          return false;
      }
  
-+    // Reserve plain F6 only in this window. Shift+F6 still reaches LarpCity's mouse capture.
-+    if (msg == WM_KEYDOWN && wParam == VK_F6 && !(GetKeyState(VK_SHIFT) & 0x8000))
++    // Reserve F6 exclusively for frame generation in this window.
++    if (msg == WM_KEYDOWN && wParam == VK_F6)
 +    {
 +        SeriesCycle::press((lParam & (1LL << 30)) != 0, GetForegroundWindow() == hwnd);
 +        return true;
