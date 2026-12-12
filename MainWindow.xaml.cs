@@ -45,7 +45,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        SmoothXeFgUi.IsChecked = saved.SmoothXeFgUi;
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -461,7 +460,6 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
-        SmoothXeFgUi.Visibility = choice?.Card?.Engine == "amd" ? Visibility.Visible : Visibility.Collapsed;
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -496,7 +494,7 @@ public partial class MainWindow : Window
         }
         bool supportsMouse = choice is { Mode: not "pad" };
         MouseOptionsButton.Visibility = supportsMouse ? Visibility.Visible : Visibility.Collapsed;
-        if (!supportsMouse) MouseOptions.Visibility = Visibility.Collapsed;
+        if (!supportsMouse) ShowMouseOptions(false);
         if (!ready || choice is null || saved.Input == choice.Key) return;
         try
         {
@@ -526,8 +524,15 @@ public partial class MainWindow : Window
     private void ToggleMouseOptions(object sender, RoutedEventArgs e)
     {
         bool show = MouseOptions.Visibility != Visibility.Visible;
+        ShowMouseOptions(show);
+        if (show) MouseSensitivity.Focus();
+        else MouseOptionsButton.Focus();
+    }
+
+    private void ShowMouseOptions(bool show)
+    {
+        GeneralOptions.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         MouseOptions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show) MouseOptions.BringIntoView();
     }
 
     private void ResetMouseOptions(object sender, RoutedEventArgs e)
@@ -677,7 +682,6 @@ public partial class MainWindow : Window
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
-                SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
@@ -705,6 +709,7 @@ public partial class MainWindow : Window
     private void SaveSettings(object sender, RoutedEventArgs e)
     {
         if (!StoreSettings()) return;
+        ShowMouseOptions(false);
         Status.Text = "Réglages enregistrés.";
     }
 

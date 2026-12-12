@@ -14,7 +14,6 @@ namespace LeonidaLauncher;
 internal sealed record Preferences(
     string GameFolder = "", string Gpu = "", string Screen = "", string Resolution = "",
     bool XeFg = true, bool Muted = false, bool Fullscreen = true, bool NvidiaXeFg = true,
-    bool SmoothXeFgUi = false,
     string Input = "auto", double MouseSensitivity = 0.4, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
@@ -56,9 +55,7 @@ internal static class LauncherFiles
     public static InputChoice DetectAutomaticInput()
     {
         string key = Hardware.ConnectedController() ?? "keyboard";
-        var choice = InputChoices.First(input => input.Key == key);
-        // Keep controller hot-plug available in the engine when starting without one.
-        return key == "keyboard" ? choice with { Mode = "auto" } : choice;
+        return InputChoices.First(input => input.Key == key);
     }
 
     public static Preferences Load()
@@ -228,7 +225,6 @@ internal static class LauncherFiles
         if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
         env["LARP_CONTROLS_INI"] = controlsIni;
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
-        if (input.Key == "auto" && nvidia) input = DetectAutomaticInput();
         env["LARP_CONTROLS"] = input.Mode;
         env["LARP_PROMPTS"] = input.Prompts;
         env["LARP_LAUNCHER_MOUSE_OPTIONS"] = "1";
@@ -283,7 +279,8 @@ internal static class LauncherFiles
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
-            env["LARP_XEFG_UI_COMPOSITION"] = config.SmoothXeFgUi ? "0" : "1";
+            // The former “Interface fluide” option interpolates the HUD with the scene.
+            env["LARP_XEFG_UI_COMPOSITION"] = config.XeFg ? "0" : "1";
             env["LARP_MENU_MOUSE"] = "1";
             env["LARP_MOUSE_RAW_THREAD"] = "1";
             env.Remove("LARP_NO_SETTINGS_MENU");
@@ -298,8 +295,7 @@ internal static class LauncherFiles
             env["LARP_GAME_DIR"] = config.GameFolder;
             env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace");
             env["LARP_MNK_BINDINGS"] = Path.Combine(Root, "bindings-vodka.ini");
-            if (config.Input != "auto" && input.Mode == "pad") env["LARP_MNK"] = "0";
-            env["LARP_PROMPTS"] = config.Input == "auto" ? "auto" : input.Prompts;
+            if (input.Mode == "pad") env["LARP_MNK"] = "0";
             env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
             env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");

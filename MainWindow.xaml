@@ -180,22 +180,23 @@
                                   IsIndeterminate="True" Foreground="#D579C4" Background="#452B46"
                                   AutomationProperties.Name="Progression du lancement du jeu" />
                 </StackPanel>
-                <Border Grid.Column="2" VerticalAlignment="Center" MaxHeight="552"
+                <Viewbox Grid.Column="2" VerticalAlignment="Center" StretchDirection="DownOnly">
+                <Border x:Name="SettingsCard" Width="344" Padding="20,16"
                         Background="#F019131F" BorderBrush="#784F74" BorderThickness="1" CornerRadius="14">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,16">
                         <StackPanel>
-                            <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,10" />
+                            <StackPanel x:Name="GeneralOptions">
+                            <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,8" />
                             <TextBlock Text="Carte graphique" Style="{StaticResource FieldLabel}" />
-                            <ComboBox x:Name="Gpu" SelectionChanged="GpuChanged" AutomationProperties.Name="Carte graphique" />
+                            <ComboBox x:Name="Gpu" Margin="0,3,0,8" SelectionChanged="GpuChanged" AutomationProperties.Name="Carte graphique" />
                             <TextBlock Text="Écran" Style="{StaticResource FieldLabel}" />
-                            <ComboBox x:Name="Monitor" SelectionChanged="MonitorChanged" AutomationProperties.Name="Écran"
+                            <ComboBox x:Name="Monitor" Margin="0,3,0,8" SelectionChanged="MonitorChanged" AutomationProperties.Name="Écran"
                                       ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
                             <TextBlock Text="Définition de sortie" Style="{StaticResource FieldLabel}" />
-                             <ComboBox x:Name="Resolution" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
+                              <ComboBox x:Name="Resolution" Margin="0,3,0,8" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
                              <CheckBox x:Name="Native1080p" Foreground="#FFF5FC" Content="1080p natif (1920 × 1080)" Margin="0,2,0,10" Visibility="Collapsed" />
                              <CheckBox x:Name="Native1440p" Foreground="#FFF5FC" Content="1440p natif (2560 × 1440)" Margin="0,2,0,10" Visibility="Collapsed"
                                        IsEnabled="{Binding IsChecked, ElementName=SeriesX}" ToolTipService.ShowOnDisabled="True"
@@ -206,12 +207,15 @@
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
-                              <CheckBox x:Name="SmoothXeFgUi" Foreground="#FFF5FC" Content="Interface fluide avec XeFG" IsEnabled="{Binding IsChecked, ElementName=XeFg}" Margin="0,0,0,8" ToolTip="Test : désactive la composition de l’interface par Intel. Des traînées peuvent apparaître." />
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
                                   <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
                                   <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />
                               </StackPanel>
-                             <TextBlock Text="Commandes" Style="{StaticResource FieldLabel}" />
+                             <DockPanel>
+                                 <TextBlock x:Name="AutoInputStatus" DockPanel.Dock="Right" Style="{StaticResource FieldLabel}"
+                                            Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                                 <TextBlock Text="Commandes" Style="{StaticResource FieldLabel}" />
+                             </DockPanel>
                               <DockPanel Margin="0,4,0,10">
                                   <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
                                           Width="34" Height="34" Margin="7,0,0,0" Padding="0" Background="Transparent" BorderBrush="#503A52"
@@ -221,17 +225,16 @@
                                                 Data="M 9.7,3 H 14.3 L 15,5.7 L 16.7,6.7 L 19.4,6 L 21.7,10 L 19.7,12 L 19.7,14 L 21.7,16 L 19.4,20 L 16.7,19.3 L 15,20.3 L 14.3,23 H 9.7 L 9,20.3 L 7.3,19.3 L 4.6,20 L 2.3,16 L 4.3,14 L 4.3,12 L 2.3,10 L 4.6,6 L 7.3,6.7 L 9,5.7 Z M 15.1,13 A 3.1,3.1 0 1 1 8.9,13 A 3.1,3.1 0 1 1 15.1,13 Z" />
                                       </Viewbox>
                                   </Button>
-                                  <ComboBox x:Name="InputMode" Margin="0" SelectionChanged="InputChanged" AutomationProperties.Name="Commandes">
+                                   <ComboBox x:Name="InputMode" Margin="0" SelectionChanged="InputChanged" AutomationProperties.Name="Commandes"
+                                             ToolTip="Automatique : en jeu, les icônes suivent le clavier, la souris ou la manette utilisée, sans redémarrer.">
                                       <ComboBox.ItemTemplate>
                                           <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
                                       </ComboBox.ItemTemplate>
                                   </ComboBox>
                               </DockPanel>
-                              <TextBlock x:Name="AutoInputStatus" Style="{StaticResource FieldLabel}" Margin="0,0,0,10"
-                                         Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                              <Border x:Name="MouseOptions" Visibility="Collapsed" Background="#211926" BorderBrush="#614965"
-                                     BorderThickness="1" CornerRadius="8" Padding="11" Margin="0,0,0,10">
-                                 <StackPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="MouseOptions" Visibility="Collapsed" Margin="0,0,0,12">
+                                     <TextBlock Text="Souris" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,16" />
                                      <DockPanel>
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MouseSensitivity, StringFormat=F2}" />
                                          <TextBlock Text="Sensibilité de la souris" Style="{StaticResource FieldLabel}" />
@@ -247,13 +250,25 @@
                                      <CheckBox x:Name="InvertMouseY" Content="Inverser l’axe vertical" Foreground="#FFF5FC" Margin="0,0,0,7" />
                                      <CheckBox x:Name="InvertWheel" Content="Inverser la molette" Foreground="#FFF5FC" />
                                      <Button Content="Valeurs par défaut" Click="ResetMouseOptions" Margin="0,8,0,0" Padding="8,4" HorizontalAlignment="Left" />
-                                 </StackPanel>
-                             </Border>
-                             <TextBlock x:Name="SettingsError" Foreground="#F4BCD4" TextWrapping="Wrap" Margin="0,0,0,8" />
-                            <Button Content="Enregistrer" Click="SaveSettings" HorizontalAlignment="Right" />
+                            </StackPanel>
+                            <TextBlock x:Name="SettingsError" Foreground="#F4BCD4" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Margin" Value="0,0,0,8" />
+                                        <Style.Triggers>
+                                            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Grid>
+                                <Button x:Name="MouseBack" Content="Retour" Click="ToggleMouseOptions" HorizontalAlignment="Left"
+                                        Visibility="{Binding Visibility, ElementName=MouseOptions}" />
+                                <Button x:Name="SaveButton" Content="Enregistrer" Click="SaveSettings" HorizontalAlignment="Right" />
+                            </Grid>
                         </StackPanel>
-                    </ScrollViewer>
                 </Border>
+                </Viewbox>
             </Grid>
             <DockPanel Grid.Row="2" VerticalAlignment="Center" Margin="0,0,-15,0">
                 <Button x:Name="Sound" DockPanel.Dock="Right" Click="ToggleSound" Style="{StaticResource FooterButton}" Width="36" Padding="0"
