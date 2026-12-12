@@ -101,6 +101,39 @@ index 93f004a..687b713 100644
  
  #include <xell.h>
  #include <xell_d3d12.h>
+diff --git a/OptiScaler/hooks/FG_Hooks.cpp b/OptiScaler/hooks/FG_Hooks.cpp
+index 3c563d6..069ba81 100644
+--- a/OptiScaler/hooks/FG_Hooks.cpp
++++ b/OptiScaler/hooks/FG_Hooks.cpp
+@@ -1824,6 +1824,7 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
+     if (gameQueue != nullptr)
+         InputCommon::fg_game_present(gameQueue, true, frameMultiplier);
+ 
++    unsigned seriesFrames = 1;
+     // How many frames XeFG sends to its presenter for the batch it marked in this present
+     if (xefgContext != nullptr && XeFGProxy::GetLastPresentStatus() != nullptr)
+     {
+@@ -1833,9 +1834,20 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
+             XEFG_SWAPCHAIN_RESULT_SUCCESS)
+         {
+             InputCommon::xefg_present_status(xefgFrameId, status.framesPresented);
++            if (result == S_OK && status.isFrameGenEnabled && status.frameGenResult == XEFG_SWAPCHAIN_RESULT_SUCCESS)
++                seriesFrames = std::clamp(status.framesPresented, 1u, 4u);
+         }
+     }
+ 
++    // Share only the SDK-reported count with the game's own F8 panel.
++    if (_hwnd && xefgContext)
++    {
++        constexpr auto key = L"Series.XeFG.Frames";
++        const auto value = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(seriesFrames));
++        if (GetPropW(_hwnd, key) != value)
++            SetPropW(_hwnd, key, value);
++    }
++
+     if (result == S_OK)
+     {
+         LOG_DEBUG("Result: {:X}", result);
 diff --git a/OptiScaler/menu/input/input_system_messages.cpp b/OptiScaler/menu/input/input_system_messages.cpp
 index 780498d..faf624a 100644
 --- a/OptiScaler/menu/input/input_system_messages.cpp

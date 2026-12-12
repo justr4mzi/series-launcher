@@ -19,10 +19,10 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool AmdNativeOnly = false)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool AmdExperimentalF6 = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
-    public bool UsesOptiScaler(string engine) => engine == "amd" && XeFg && !AmdNativeOnly && OptiScaler.Bundled;
+    public bool UsesOptiScaler(string engine) => engine == "amd" && XeFg && AmdExperimentalF6 && OptiScaler.Bundled;
 }
 
 internal sealed record InputChoice(string Key, string Label, string Mode, string Prompts)
@@ -290,6 +290,8 @@ internal static class LauncherFiles
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
             env["LARP_UPSCALER"] = "fsr";
             bool external = config.UsesOptiScaler(gpu.Engine);
+            env["LARP_PERF_OVERLAY"] = "mini";
+            env["LARP_PANEL_CORNER"] = "top-left";
             SetFrameGeneration(env, config.XeFg && !external);
             if (!external)
             {

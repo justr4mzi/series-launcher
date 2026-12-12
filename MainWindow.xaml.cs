@@ -95,7 +95,7 @@ public partial class MainWindow : Window
             DlssTriple.IsChecked = saved.DlssTriple;
             Native1080p.IsChecked = saved.Native1080p;
             Native1440p.IsChecked = saved.Native1440p;
-            AmdFrameMode.SelectedIndex = OptiScaler.Bundled && !saved.AmdNativeOnly ? 1 : 0;
+            AmdFrameMode.SelectedIndex = OptiScaler.Bundled && saved.AmdExperimentalF6 ? 1 : 0;
             AmdFrameMode.IsEnabled = OptiScaler.Bundled;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
@@ -694,7 +694,7 @@ public partial class MainWindow : Window
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
-                AmdNativeOnly = AmdFrameMode.SelectedIndex == 0,
+                AmdExperimentalF6 = AmdFrameMode.SelectedIndex == 1,
                 SmoothXeFgUi = SmoothXeFgUi.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
@@ -811,7 +811,7 @@ public partial class MainWindow : Window
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
                 {
                     Status.Text = $"F6 indisponible : {ex.Message}\nDémarrage en 2× fixe.";
-                    config = config with { AmdNativeOnly = true };
+                    config = config with { AmdExperimentalF6 = false };
                     bin = await Task.Run(() => LauncherFiles.LaunchFolder(gpu.Engine, config));
                 }
             }

@@ -1,4 +1,6 @@
-# Module XeFG de Series Launcher 1.4.0
+# Module XeFG de Series Launcher 1.4.1
+
+Le mode natif est sélectionné par défaut. En mode expérimental, le module publie le nombre d’images rapporté par XeFG dans la propriété de fenêtre `Series.XeFG.Frames` pour le compteur F8 de LarpCity. La version 1.4.1 utilise les sources AMD et OptiScaler de la même release.
 
 La version du 12 décembre 2026 modifie [OptiScaler a5add74b](https://github.com/optiscaler/OptiScaler/tree/a5add74b3cc6304d10138047d0d43ce38975d2a2) (GPLv3). `optiscaler-f6.patch` contient les modifications : rendu du menu désactivé, F6 sur la fenêtre du jeu et sélection volatile du nombre d’images interpolées sur le fil de présentation. Le raccourci n’écrit pas de fichier.
 
