@@ -1,0 +1,1398 @@
+diff --git a/crates/larp-formats/src/abc.rs b/crates/larp-formats/src/abc.rs
+index d89e5c9..f6c7bdc 100644
+--- a/crates/larp-formats/src/abc.rs
++++ b/crates/larp-formats/src/abc.rs
+@@ -23,6 +23,154 @@ pub fn put_u30(out: &mut Vec<u8>, mut value: u32) {
+     }
+ }
+ 
++/// Rename selected package-qualified QNames in a DoABC constant pool. Only
++/// the local name changes; all other multinames, pool indices and bytecode
++/// remain intact. This frees an asset class name for a live replacement
++/// without changing unrelated classes that share the same local-name string.
++pub(crate) fn rename_asset_classes(body: &[u8], names: &[&[u8]]) -> Option<Vec<u8>> {
++    fn uint(bytes: &[u8], at: &mut usize) -> Option<u32> {
++        let mut value = 0u32;
++        for shift in (0..35).step_by(7) {
++            let byte = *bytes.get(*at)?;
++            *at += 1;
++            if shift == 28 && byte & 0xf0 != 0 {
++                return None;
++            }
++            value |= u32::from(byte & 0x7f) << shift;
++            if byte & 0x80 == 0 {
++                return Some(value);
++            }
++        }
++        None
++    }
++    let mut at = 4 + body.get(4..)?.iter().position(|&b| b == 0)? + 1;
++    // ABC 46.16, used by these AS3 movies.
++    if body.get(at..at + 4)? != [16, 0, 46, 0] {
++        return None;
++    }
++    at += 4;
++    for _ in 0..2 {
++        let count = uint(body, &mut at)?;
++        if count as usize > body.len().saturating_sub(at) + 1 {
++            return None;
++        }
++        for _ in 1..count {
++            uint(body, &mut at)?;
++        }
++    }
++    let doubles = uint(body, &mut at)?.saturating_sub(1) as usize;
++    at = at.checked_add(doubles.checked_mul(8)?)?;
++    body.get(..at)?;
++    let pool_start = at;
++    let count = uint(body, &mut at)?;
++    if count as usize > body.len().saturating_sub(at) + 1 {
++        return None;
++    }
++    let mut strings = vec![Vec::new()];
++    for _ in 1..count {
++        let len = uint(body, &mut at)? as usize;
++        let end = at.checked_add(len)?;
++        strings.push(body.get(at..end)?.to_vec());
++        at = end;
++    }
++    let pool_end = at;
++    let count = uint(body, &mut at)?;
++    if count as usize > body.len().saturating_sub(at) + 1 {
++        return None;
++    }
++    let mut namespaces = vec![0];
++    for _ in 1..count {
++        let kind = *body.get(at)?;
++        if !matches!(kind, 0x05 | 0x08 | 0x16..=0x1a) {
++            return None;
++        }
++        at += 1;
++        namespaces.push(uint(body, &mut at)?);
++    }
++    let count = uint(body, &mut at)?;
++    if count as usize > body.len().saturating_sub(at) + 1 {
++        return None;
++    }
++    for _ in 1..count {
++        let count = uint(body, &mut at)?;
++        if count as usize > body.len().saturating_sub(at) {
++            return None;
++        }
++        for _ in 0..count {
++            uint(body, &mut at)?;
++        }
++    }
++    let multinames_start = at;
++    let count = uint(body, &mut at)?;
++    if count as usize > body.len().saturating_sub(at) + 1 {
++        return None;
++    }
++    let mut multinames = Vec::new();
++    put_u30(&mut multinames, count);
++    let mut changed = false;
++    for _ in 1..count {
++        let start = at;
++        let kind = *body.get(at)?;
++        at += 1;
++        if matches!(kind, 0x07 | 0x0d) {
++            let ns = uint(body, &mut at)?;
++            let name = uint(body, &mut at)?;
++            let package = strings.get(*namespaces.get(ns as usize)? as usize)?;
++            let local = strings.get(name as usize)?;
++            let selected = names.iter().any(|full| {
++                full.strip_prefix(package.as_slice())
++                    .and_then(|s| s.strip_prefix(b"."))
++                    == Some(local.as_slice())
++            });
++            multinames.push(kind);
++            put_u30(&mut multinames, ns);
++            if selected {
++                let renamed = [b"LarpStored_".as_slice(), local].concat();
++                let index = index_of(&mut strings, renamed) - 1;
++                put_u30(&mut multinames, index);
++                changed = true;
++            } else {
++                put_u30(&mut multinames, name);
++            }
++        } else {
++            let fields = match kind {
++                0x0f | 0x10 | 0x1b | 0x1c => 1,
++                0x09 | 0x0e => 2,
++                0x11 | 0x12 => 0,
++                0x1d => {
++                    uint(body, &mut at)?;
++                    let args = uint(body, &mut at)?;
++                    if args as usize > body.len().saturating_sub(at) {
++                        return None;
++                    }
++                    for _ in 0..args {
++                        uint(body, &mut at)?;
++                    }
++                    0
++                }
++                _ => return None,
++            };
++            for _ in 0..fields {
++                uint(body, &mut at)?;
++            }
++            multinames.extend(body.get(start..at)?);
++        }
++    }
++    if !changed {
++        return Some(body.to_vec());
++    }
++    let mut out = body.get(..pool_start)?.to_vec();
++    put_u30(&mut out, u32::try_from(strings.len()).ok()?);
++    for string in &strings[1..] {
++        put_u30(&mut out, u32::try_from(string.len()).ok()?);
++        out.extend(string);
++    }
++    out.extend(body.get(pool_end..multinames_start)?);
++    out.extend(multinames);
++    out.extend(body.get(at..)?);
++    Some(out)
++}
++
+ /// A method body's instructions.
+ #[derive(Default)]
+ pub struct Code(pub Vec<u8>);
+@@ -455,7 +603,118 @@ impl Abc {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{Abc, Body, Code, put_u30};
++    use super::{Abc, Body, Code, put_u30, rename_asset_classes};
++
++    // Decode the constant pools produced by this writer independently of
++    // the rewriter; the remaining ABC must stay byte-for-byte identical.
++    fn qnames(body: &[u8]) -> (Vec<(Vec<u8>, Vec<u8>)>, &[u8]) {
++        fn u(bytes: &[u8], at: &mut usize) -> usize {
++            let mut value = 0;
++            for shift in (0..35).step_by(7) {
++                let b = bytes[*at];
++                *at += 1;
++                value |= usize::from(b & 127) << shift;
++                if b & 128 == 0 {
++                    return value;
++                }
++            }
++            panic!("bad integer");
++        }
++        let mut at = 4 + body[4..].iter().position(|&b| b == 0).unwrap() + 1 + 4;
++        assert_eq!(&body[at..at + 3], &[0, 0, 0]);
++        at += 3;
++        let count = u(body, &mut at);
++        let mut strings = vec![Vec::new()];
++        for _ in 1..count {
++            let len = u(body, &mut at);
++            strings.push(body[at..at + len].to_vec());
++            at += len;
++        }
++        let count = u(body, &mut at);
++        let mut namespaces = vec![0];
++        for _ in 1..count {
++            assert_eq!(body[at], 0x16);
++            at += 1;
++            namespaces.push(u(body, &mut at));
++        }
++        assert_eq!(u(body, &mut at), 0);
++        let count = u(body, &mut at);
++        let mut names = Vec::new();
++        for _ in 1..count {
++            assert_eq!(body[at], 7);
++            at += 1;
++            let ns = u(body, &mut at);
++            let name = u(body, &mut at);
++            names.push((strings[namespaces[ns]].clone(), strings[name].clone()));
++        }
++        (names, &body[at..])
++    }
++
++    #[test]
++    fn replacing_an_asset_class_preserves_other_namespaces_and_the_abc_program() {
++        let mut abc = Abc::new();
++        for i in 0..150 {
++            abc.sprite_asset(format!("platform_xbsx.input_icons.Main_Button_{i}").as_bytes())
++                .unwrap();
++        }
++        abc.sprite_asset(b"unrelated.input_icons.Main_Button_30")
++            .unwrap();
++        let original = abc.do_abc().unwrap();
++        let renamed =
++            rename_asset_classes(&original, &[b"platform_xbsx.input_icons.Main_Button_30"])
++                .unwrap();
++        let (before, tail) = qnames(&original);
++        let (after, new_tail) = qnames(&renamed);
++        assert_eq!(
++            tail, new_tail,
++            "methods, class traits and bytecode keep their pool indices"
++        );
++        assert_eq!(before.len(), after.len());
++        for ((package, old), (new_package, new)) in before.iter().zip(&after) {
++            assert_eq!(package, new_package);
++            let wanted = if package == b"platform_xbsx.input_icons" && old == b"Main_Button_30" {
++                b"LarpStored_Main_Button_30".as_slice()
++            } else {
++                old.as_slice()
++            };
++            assert_eq!(new, wanted);
++        }
++        assert!(after.contains(&(
++            b"unrelated.input_icons".to_vec(),
++            b"Main_Button_30".to_vec()
++        )));
++        assert_eq!(
++            rename_asset_classes(&original, &[b"absent.Main_Button_30"]),
++            Some(original)
++        );
++    }
++
++    #[test]
++    fn malformed_or_unsupported_abc_pools_are_not_rewritten() {
++        for body in [
++            vec![],
++            vec![0; 8],
++            vec![0, 0, 0, 0, 0, 17, 0, 46, 0],
++            vec![0, 0, 0, 0, 0, 16, 0, 46, 0, 255, 255, 255, 255, 255],
++        ] {
++            assert!(
++                rename_asset_classes(&body, &[b"platform_xbsx.input_icons.Main_Button_30"])
++                    .is_none()
++            );
++        }
++        let mut abc = Abc::new();
++        abc.sprite_asset(b"platform_xbsx.input_icons.Main_Button_30")
++            .unwrap();
++        let good = abc.do_abc().unwrap();
++        let pool_end = good.len() - qnames(&good).1.len();
++        for end in 0..pool_end {
++            assert!(
++                rename_asset_classes(&good[..end], &[b"platform_xbsx.input_icons.Main_Button_30"])
++                    .is_none(),
++                "cut at {end}"
++            );
++        }
++    }
+ 
+     #[test]
+     fn u30_takes_seven_bits_a_byte_low_first() {
+diff --git a/crates/larp-formats/src/gfx.rs b/crates/larp-formats/src/gfx.rs
+index 51a1976..009f438 100644
+--- a/crates/larp-formats/src/gfx.rs
++++ b/crates/larp-formats/src/gfx.rs
+@@ -454,12 +454,20 @@ impl<'a> Movie<'a> {
+     /// exported under its class name, with `abc` (a `DoABC` body, as
+     /// [`crate::abc::Abc`] makes) defining those classes. The new tags
+     /// go before the first `ShowFrame` (or the end, in a movie without
+-    /// one); every other tag is as it was. `None`
++    /// one). `live_classes` names existing asset classes replaced by `abc`:
++    /// their old ABC QNames are moved aside, and their original asset
++    /// bindings are emitted after the replacement classes are defined.
++    /// Every other tag is as it was. `None`
+     /// when a sprite is not one `DefineSprite` of its movie, places anything
+     /// but shapes each defined once there, uses `PlaceObject3`, or the ids
+     /// run out.
+     #[must_use]
+-    pub fn with_sprite_copies(&self, copies: &[SpriteCopy], abc: &[u8]) -> Option<Vec<u8>> {
++    pub fn with_sprite_copies(
++        &self,
++        copies: &[SpriteCopy],
++        abc: &[u8],
++        live_classes: &[&[u8]],
++    ) -> Option<Vec<u8>> {
+         let mut next = self.highest_character()?.checked_add(1)?;
+         let mut take = || {
+             let id = next;
+@@ -527,9 +535,29 @@ impl<'a> Movie<'a> {
+             .or_else(|| self.tags.iter().find(|tag| tag.code == END))?
+             .start;
+         let mut out = Vec::with_capacity(self.bytes.len() + added.len());
+-        out.extend(self.bytes.get(..show_frame)?);
+-        out.extend(added);
+-        out.extend(self.bytes.get(show_frame..)?);
++        let mut bindings = Vec::new();
++        out.extend(self.bytes.get(..self.first)?);
++        for tag in &self.tags {
++            if tag.start == show_frame {
++                out.extend(&added);
++                out.append(&mut bindings);
++            }
++            let raw = self.bytes.get(tag.start..tag.body.end)?;
++            if !live_classes.is_empty()
++                && tag.start < show_frame
++                && matches!(tag.code, EXPORT_ASSETS | SYMBOL_CLASS)
++            {
++                bindings.extend(raw);
++            } else if !live_classes.is_empty() && tag.code == DO_ABC {
++                let renamed = crate::abc::rename_asset_classes(
++                    self.bytes.get(tag.body.clone())?,
++                    live_classes,
++                )?;
++                out.extend(tag_bytes(DO_ABC, &renamed)?);
++            } else {
++                out.extend(raw);
++            }
++        }
+         let len = u32::try_from(out.len()).ok()?.to_le_bytes();
+         out.get_mut(4..8)?.copy_from_slice(&len);
+         Some(out)
+@@ -1067,7 +1095,7 @@ mod tests {
+             };
+ 
+             assert_eq!(parsed.sprites(), None);
+-            assert_eq!(parsed.with_sprite_copies(&[copy], &[]), None);
++            assert_eq!(parsed.with_sprite_copies(&[copy], &[], &[]), None);
+         }
+     }
+ 
+@@ -1099,7 +1127,7 @@ mod tests {
+         };
+         let abc = [0xAB; 70];
+ 
+-        let copied = parsed.with_sprite_copies(&[copy], &abc).unwrap();
++        let copied = parsed.with_sprite_copies(&[copy], &abc, &[]).unwrap();
+ 
+         // The shape is copied once as 4 and the sprite as 5, which the
+         // tables name; a body of 63 bytes or more has a long header.
+@@ -1142,7 +1170,7 @@ mod tests {
+                 sprite,
+                 class: class.to_vec(),
+             };
+-            parsed.with_sprite_copies(&[copy], &[])
++            parsed.with_sprite_copies(&[copy], &[], &[])
+         };
+ 
+         assert!(copied(6, b"icons.Copy").is_some());
+@@ -1171,7 +1199,7 @@ mod tests {
+             class: b"icons.Copy".to_vec(),
+         };
+ 
+-        let copied = parsed.with_sprite_copies(&[copy], &[]).unwrap();
++        let copied = parsed.with_sprite_copies(&[copy], &[], &[]).unwrap();
+ 
+         let copied = Movie::parse(&copied).unwrap();
+         let sprites = copied.sprites().unwrap();
+@@ -1199,7 +1227,7 @@ mod tests {
+                 sprite: 3,
+                 class: b"icons.Copy".to_vec(),
+             };
+-            let out = parsed.with_sprite_copies(&[copy], &[]).unwrap();
++            let out = parsed.with_sprite_copies(&[copy], &[], &[]).unwrap();
+             let copied = Movie::parse(&out).unwrap();
+             assert_eq!(copied.classes(), Some(vec![(8, &b"icons.Copy"[..])]));
+             assert_eq!(copied.sprites().unwrap()[1].id, 8);
+@@ -1217,7 +1245,7 @@ mod tests {
+         ] {
+             let bytes = movie(&[broken, tag(END, &[])]);
+             let parsed = Movie::parse(&bytes).unwrap();
+-            assert_eq!(parsed.with_sprite_copies(&[], &[]), None);
++            assert_eq!(parsed.with_sprite_copies(&[], &[], &[]), None);
+         }
+     }
+ 
+diff --git a/crates/larp-game/src/prompts.rs b/crates/larp-game/src/prompts.rs
+index b831687..ff5017a 100644
+--- a/crates/larp-game/src/prompts.rs
++++ b/crates/larp-game/src/prompts.rs
+@@ -7,9 +7,9 @@
+ //! gamepad binds to the icon's control. [`playstation`] redraws the letters
+ //! of the buttons as a PlayStation pad's symbols. [`hook`] hands the redrawn
+ //! movie to the title. The movie is recognised by its structure, and nothing
+-//! of it is kept here. Prompts do not follow rebinding; they follow a device
+-//! change only from the next load of the icon movie (`hook::Pick`), and the
+-//! title's animated prompts keep their own pictures.
++//! of it is kept here. Supported live icons follow the current device even
++//! when already on screen. Without live lookup the next movie load picks
++//! the new style; the title's animated prompts keep their own pictures.
+ 
+ use std::collections::{HashMap, HashSet};
+ use std::sync::OnceLock;
+@@ -783,7 +783,11 @@ pub(crate) struct Exported {
+ /// of that icon in each look (`classes`: the class of each look of
+ /// [`LOOKS`]) and show the one whose marker the probe answers with, frame
+ /// by frame.
+-fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
++fn live_classes(
++    abc: &mut Abc,
++    numbers: &[(u32, Vec<Vec<u8>>)],
++    aliases: &[(u32, Vec<u8>)],
++) -> Option<()> {
+     let object = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..1]);
+     let sprite = abc.ancestry(&SPRITE_ASSET_ANCESTRY[..6]);
+     let markers: Vec<u32> = LOOK_MARKERS
+@@ -805,7 +809,7 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
+         if !numbers.iter().any(|(_, classes)| classes.len() == count) {
+             continue;
+         }
+-        live_base(abc, numbers, &sprite, &markers[..count], base_name)?;
++        live_base(abc, numbers, aliases, &sprite, &markers[..count], base_name)?;
+     }
+     Some(())
+ }
+@@ -813,6 +817,7 @@ fn live_classes(abc: &mut Abc, numbers: &[(u32, Vec<Vec<u8>>)]) -> Option<()> {
+ fn live_base(
+     abc: &mut Abc,
+     numbers: &[(u32, Vec<Vec<u8>>)],
++    aliases: &[(u32, Vec<u8>)],
+     sprite: &[u32],
+     markers: &[u32],
+     base_name: &[u8],
+@@ -826,6 +831,7 @@ fn live_base(
+     let current_slot = abc.qname(b"", b"larpCurrent");
+     let frame = abc.qname(b"", b"larpFrame");
+     let add_child = abc.qname(b"", b"addChild");
++    let remove_children = abc.qname(b"", b"removeChildren");
+     let add_listener = abc.qname(b"", b"addEventListener");
+     let enter_frame = abc.string(b"enterFrame");
+     let domain = abc.qname(b"flash.system", b"ApplicationDomain");
+@@ -836,7 +842,16 @@ fn live_base(
+     // constructor(looks..., probe): an instance of each, added as
+     // children; the frame handler run now and on every frame (a weak
+     // listener, so the icon is not kept alive by it).
+-    let mut code = Code::new().getlocal(0).pushscope().getlocal(0).constructsuper(0);
++    let mut code = Code::new()
++        .getlocal(0)
++        .pushscope()
++        .getlocal(0)
++        .constructsuper(0)
++        // Asset-linkage instances start with the original timeline's
++        // pictures. Keep those pictures as a fallback for consumers that
++        // do not execute AS3, but replace them before adding live children.
++        .getlocal(0)
++        .callpropvoid(remove_children, 0);
+     for (index, &slot) in slots.iter().enumerate() {
+         code = code.getlocal(0).getlocal(index as u8 + 1).construct(0).setproperty(slot);
+     }
+@@ -914,21 +929,29 @@ fn live_base(
+         if classes.len() != count {
+             continue;
+         }
+-        let name = abc.class_name(&icon_class(LIVE_PLATFORM, *number))?;
+-        let mut code = Code::new().getlocal(0).pushscope().getlocal(0);
+-        for class in classes {
+-            let class = abc.class_name(class)?;
+-            code = code.getlex(class);
++        let live_name = icon_class(LIVE_PLATFORM, *number);
++        for full in std::iter::once(live_name.as_slice()).chain(
++            aliases
++                .iter()
++                .filter(|(n, _)| n == number)
++                .map(|(_, name)| name.as_slice()),
++        ) {
++            let name = abc.class_name(full)?;
++            let mut code = Code::new().getlocal(0).pushscope().getlocal(0);
++            for class in classes {
++                let class = abc.class_name(class)?;
++                code = code.getlex(class);
++            }
++            let probe = if count == 3 { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
++            code = code.pushstring(probe).constructsuper(count as u32 + 1).returnvoid();
++            let constructor = Body {
++                parameters: 0,
++                max_stack: count as u32 + 2,
++                locals: 1,
++                code,
++            };
++            abc.class(name, &live_ancestry, constructor, &[], Vec::new())?;
+         }
+-        let probe = if count == 3 { abc.string(LOOK_PROBE) } else { abc.string(&cap_probe(*number)?) };
+-        code = code.pushstring(probe).constructsuper(count as u32 + 1).returnvoid();
+-        let constructor = Body {
+-            parameters: 0,
+-            max_stack: count as u32 + 2,
+-            locals: 1,
+-            code,
+-        };
+-        abc.class(name, &live_ancestry, constructor, &[], Vec::new())?;
+     }
+     Some(())
+ }
+@@ -972,6 +995,7 @@ pub(crate) fn with_alternates(
+     base: &[u8],
+     looks: &[(Option<Style>, &[u8])],
+     driving: Option<&[u8]>,
++    link_originals: bool,
+ ) -> Result<(Vec<u8>, Vec<Exported>), Refusal> {
+     let movie = Movie::parse(base).ok_or(Refusal::NotIconMovie)?;
+     let read: Vec<(Option<Style>, Icons)> = looks
+@@ -1063,9 +1087,28 @@ pub(crate) fn with_alternates(
+             (number, classes)
+         })
+         .collect();
+-    live_classes(&mut abc, &live).ok_or(Refusal::Unreadable)?;
++    let aliases: Vec<(u32, Vec<u8>)> = if link_originals {
++        movie
++            .classes()
++            .ok_or(Refusal::Unreadable)?
++            .into_iter()
++            .filter_map(|(_, name)| {
++                name.strip_prefix(ICON_CLASS)?;
++                let number = icon_number(name).filter(|&n| n < u64::BITS && any & (1 << n) != 0)?;
++                Some((number, name.to_vec()))
++            })
++            .collect::<std::collections::BTreeSet<_>>()
++            .into_iter()
++            .collect()
++    } else {
++        Vec::new()
++    };
++    live_classes(&mut abc, &live, &aliases).ok_or(Refusal::Unreadable)?;
+     let abc = abc.do_abc().ok_or(Refusal::Unreadable)?;
+-    let combined = movie.with_sprite_copies(&copies, &abc).ok_or(Refusal::Unreadable)?;
++    let names: Vec<&[u8]> = aliases.iter().map(|(_, name)| name.as_slice()).collect();
++    let combined = movie
++        .with_sprite_copies(&copies, &abc, &names)
++        .ok_or(Refusal::Unreadable)?;
+     Ok((combined, exported))
+ }
+ 
+@@ -1742,7 +1785,7 @@ mod tests {
+         ];
+         let draw = |glyph: &dyn Fn(char) -> Option<Glyph>| {
+             let driving = draw_key_caps(&own, glyph, &|c| labels_for(Some(&bindings), c)).unwrap();
+-            super::with_alternates(&keys, &looks, Some(&driving)).unwrap().0
++            super::with_alternates(&keys, &looks, Some(&driving), false).unwrap().0
+         };
+         let combined = draw(&square);
+         let movie = Movie::parse(&combined).unwrap();
+@@ -1790,6 +1833,84 @@ mod tests {
+         assert!(!missing.classes().unwrap().iter().any(|(_, name)| *name == literal.as_slice()));
+     }
+ 
++    #[test]
++    fn original_asset_linkage_gets_live_classes_and_stock_fallback_geometry() {
++        use super::fixtures::tag;
++        use super::{Abc, ICON_CLASS, Style, icon_class, live_classes, with_alternates};
++        use larp_formats::gfx::Movie;
++        let mut own = super::playstation::tests::title_like();
++        let mut original_abc = Abc::new();
++        original_abc
++            .sprite_asset(&icon_class(b"platform_xbsx", 30))
++            .unwrap();
++        // Put a real original class definition into the fixture.
++        own.truncate(own.len() - tag(0, &[]).len());
++        own.extend(tag(82, &original_abc.do_abc().unwrap()));
++        own.extend(tag(0, &[]));
++        let len = own.len() as u32;
++        own[4..8].copy_from_slice(&len.to_le_bytes());
++        let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
++        let ps = Style::PlayStation.redraw(&own, &square).unwrap();
++        let looks = [
++            (None, own.as_slice()),
++            (Some(Style::KeyCaps), &keys),
++            (Some(Style::PlayStation), &ps),
++        ];
++        let (combined, exported) = with_alternates(&own, &looks, None, true).unwrap();
++        let movie = Movie::parse(&combined).unwrap();
++        let original = Movie::parse(&own).unwrap();
++        assert!(exported.iter().all(|look| look.numbers & (1 << 30) != 0));
++        assert!(
++            combined
++                .windows(b"LarpStored_Main_Button_30".len())
++                .any(|s| s == b"LarpStored_Main_Button_30"),
++            "old AS3 definition moved aside"
++        );
++        for (id, class) in original.classes().unwrap() {
++            assert!(
++                movie.classes().unwrap().contains(&(id, class)),
++                "existing linkage and character ids retained"
++            );
++        }
++        for id in [3000, 3001, 3002] {
++            assert_eq!(
++                movie.shape_look(id),
++                original.shape_look(id),
++                "non-AS3 consumers retain Xbox, not keyboard shapes"
++            );
++        }
++        assert_ne!(
++            movie.shape_look(3000),
++            Movie::parse(&keys).unwrap().shape_look(3000)
++        );
++
++        // The replacement definitions include both dynamic-lookup and
++        // original-linkage classes, sharing the same three-style base.
++        let classes = super::LOOKS.map(|style| icon_class(super::alternate_platform(style), 30));
++        let mut abc = Abc::new();
++        live_classes(
++            &mut abc,
++            &[(30, classes.to_vec())],
++            &[(30, [ICON_CLASS, b"30"].concat())],
++        )
++        .unwrap();
++        let body = abc.do_abc().unwrap();
++        for word in [
++            b"platform_xbsx.input_icons".as_slice(),
++            b"platform_live.input_icons",
++            b"removeChildren",
++            b"enterFrame",
++            b"larp_look.Current",
++            b"larpLook2",
++        ] {
++            assert!(
++                body.windows(word.len()).any(|s| s == word),
++                "missing {}",
++                String::from_utf8_lossy(word)
++            );
++        }
++    }
++
+     #[test]
+     fn the_served_icon_movie_exports_every_look_under_its_own_classes() {
+         use larp_formats::gfx::{Change, Movie};
+@@ -1801,7 +1922,7 @@ mod tests {
+         let keys = Style::KeyCaps.redraw(&own, &square).unwrap();
+         let looks: [(Option<Style>, &[u8]); 2] = [(None, &own), (Some(Style::KeyCaps), &keys)];
+ 
+-        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys)).unwrap();
++        let (combined, exported) = with_alternates(&keys, &looks, Some(&keys), false).unwrap();
+ 
+         let movie = Movie::parse(&combined).expect("a whole movie, its length in its header");
+         let classes = movie.classes().unwrap();
+diff --git a/crates/larp-game/src/prompts/hook.rs b/crates/larp-game/src/prompts/hook.rs
+index f9f74a2..6e98c64 100644
+--- a/crates/larp-game/src/prompts/hook.rs
++++ b/crates/larp-game/src/prompts/hook.rs
+@@ -106,6 +106,10 @@ struct Choice {
+ 
+ static CHOICE: OnceLock<Choice> = OnceLock::new();
+ 
++/// Original asset-linkage classes may use the probe only after its hook
++/// was installed. Keep this separate from the trampoline pointer.
++static LIVE_LINKAGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
+ /// The styles drawn; key caps until the hook is placed.
+ fn styles() -> &'static [Style] {
+     CHOICE.get().map_or(&[Style::KeyCaps], |choice| &choice.styles)
+@@ -185,6 +189,7 @@ struct Stored {
+ struct Combined {
+     original: Box<[u8]>,
+     base: Option<Style>,
++    link_originals: bool,
+     movie: &'static [u8],
+ }
+ 
+@@ -279,6 +284,8 @@ pub unsafe fn install(
+     });
+     if let Err(error) = placed {
+         tracing::warn!(%error, "prompts: icons on screen change look only when the icon movie loads again");
++    } else {
++        LIVE_LINKAGE.store(true, Ordering::Release);
+     }
+     Ok(())
+ }
+@@ -477,10 +484,23 @@ fn combined(
+     driving: &OnceCell<Option<Vec<u8>>>,
+     fonts: &OnceCell<Fonts>,
+ ) -> &'static [u8] {
++    let link_originals = LIVE_LINKAGE.load(Ordering::Acquire);
++    // Linkage/export consumers must share the live class as well. Their
++    // underlying geometry stays Xbox, so an AS3-less image consumer or a
++    // refused transform cannot retain a keyboard snapshot.
++    let (base, base_movie) = if link_originals {
++        (None, own_movie(original))
++    } else {
++        (base, base_movie)
++    };
+     let made_before = |kept: &Kept| {
+         kept.combined
+             .iter()
+-            .find(|made| made.base == base && *made.original == *original)
++            .find(|made| {
++                made.base == base
++                    && made.link_originals == link_originals
++                    && *made.original == *original
++            })
+             .map(|made| made.movie)
+     };
+     {
+@@ -504,7 +524,7 @@ fn combined(
+             super::labels_for(Some(bound), controls)
+         }).ok()
+     });
+-    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref()) {
++    let (movie, exported) = match with_alternates(base_movie, looks, driving.as_deref(), link_originals) {
+         Ok(made) => made,
+         Err(_) => {
+             warn_once(Warning::NoAlternates);
+@@ -519,6 +539,7 @@ fn combined(
+     kept.combined.push(Combined {
+         original: original.into(),
+         base,
++        link_originals,
+         movie,
+     });
+     drop(kept);
+@@ -1045,7 +1066,64 @@ mod tests {
+         assert_eq!(redirected(b"rockstar.input_icons.InputIconV2"), None);
+         let all = exported.iter().fold(0, |all, &look| all | look);
+         let missing = (0..u64::BITS).find(|&n| all & (1 << n) == 0).unwrap();
+-        assert_eq!(redirected(&[ICON_CLASS, missing.to_string().as_bytes()].concat()), None);
++        assert_eq!(
++            redirected(&[ICON_CLASS, missing.to_string().as_bytes()].concat()),
++            None
++        );
++
++        // With the lookup hook installed, an importer that caches the
++        // original exported class receives the same live movie regardless
++        // of the input device at load time. Its probe selects the style.
++        struct ResetLinkage(bool);
++        impl Drop for ResetLinkage {
++            fn drop(&mut self) {
++                super::LIVE_LINKAGE.store(self.0, Ordering::Release);
++            }
++        }
++        let _reset = ResetLinkage(super::LIVE_LINKAGE.swap(true, Ordering::AcqRel));
++        ask(0, &name, &two);
++        want(Some(Style::KeyCaps));
++        let cached_tip = ask(3, &name, &two);
++        for (style, marker) in [
++            (None, 0),
++            (Some(Style::PlayStation), 2),
++            (Some(Style::KeyCaps), 1),
++        ] {
++            want(style);
++            assert_eq!(
++                ask(3, &name, &two),
++                cached_tip,
++                "cached tips do not need to reload for {style:?}"
++            );
++            assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[marker]));
++        }
++
++        // An unsupported original ABC must preserve stock controller art
++        // rather than falling back to a keyboard-drawn snapshot.
++        let mut broken = icons.clone();
++        let end = super::super::fixtures::tag(0, &[]);
++        broken.truncate(broken.len() - end.len());
++        broken.extend(super::super::fixtures::tag(82, &[1, 0, 0, 0, 0, 0]));
++        broken.extend(end);
++        let len = broken.len() as u32;
++        broken[4..8].copy_from_slice(&len.to_le_bytes());
++        let fonts = std::cell::OnceCell::new();
++        let keys = super::redrawn(&broken, Style::KeyCaps, &fonts)
++            .ok()
++            .flatten()
++            .unwrap();
++        let own = super::own_movie(&broken);
++        assert_eq!(
++            super::combined(
++                &broken,
++                Some(Style::KeyCaps),
++                keys,
++                &[(None, own), (Some(Style::KeyCaps), keys)],
++                &std::cell::OnceCell::new(),
++                &fonts,
++            ),
++            own
++        );
+     }
+ 
+     /// What the stand-in lookup answers for a name of ours.
+@@ -1089,7 +1167,14 @@ mod tests {
+ 
+     #[test]
+     fn a_lookup_of_ours_that_finds_no_class_falls_back_to_the_titles_name() {
+-        CLASS_LOOKUP.store(stand_in as *const () as usize, Ordering::Release);
++        struct RestoreLookup(usize);
++        impl Drop for RestoreLookup {
++            fn drop(&mut self) {
++                CLASS_LOOKUP.store(self.0, Ordering::Release);
++            }
++        }
++        let _restore =
++            RestoreLookup(CLASS_LOOKUP.swap(stand_in as *const () as usize, Ordering::AcqRel));
+         // The live icons' probe is always looked up as a name of ours.
+         let asked = LOOK_PROBE;
+         let object = |out: &[u32; 8]| {
+diff --git a/crates/larp-game/src/settings.rs b/crates/larp-game/src/settings.rs
+index 9272ed5..0c14421 100644
+--- a/crates/larp-game/src/settings.rs
++++ b/crates/larp-game/src/settings.rs
+@@ -708,7 +708,7 @@ pub const SETTINGS: &[Setting] = &[
+         target: field(0x56C, Kind::Bool),
+         choices: SWITCH,
+         when: When::Reset,
+-        env: None,
++        env: Some("LARP_MOTION_BLUR"),
+     },
+     Setting {
+         key: "motion_blur_limit",
+@@ -749,7 +749,7 @@ pub const SETTINGS: &[Setting] = &[
+             c("29", 29.0), c("30", 30.0),
+         ],
+         when: When::Now,
+-        env: None,
++        env: Some("LARP_GAMMA"),
+     },
+     Setting {
+         key: "sync_interval",
+diff --git a/crates/larp-gpu/src/dlss.rs b/crates/larp-gpu/src/dlss.rs
+index 701ef84..91524d4 100644
+--- a/crates/larp-gpu/src/dlss.rs
++++ b/crates/larp-gpu/src/dlss.rs
+@@ -371,7 +371,10 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
+             );
+         }
+     }
+-    let render = scaled_size(width, height, scale, upscaler_of(selected));
++    static EXACT_HD: OnceLock<bool> = OnceLock::new();
++    let exact_hd = (width, height) == (1920, 1080) && scale == 1.0
++        && *EXACT_HD.get_or_init(|| std::env::var("LARP_RENDER_1080P").is_ok_and(|v| v == "1"));
++    let render = if exact_hd { (width, height) } else { scaled_size(width, height, scale, upscaler_of(selected)) };
+     // The size hook can be installed even if the mode hook failed.
+     if width > 0 && render.0 > 0 && NOT_USED.get().is_none()
+         && let Some(scale) = dlss_mip_scale(selected, Some(render.0 as f32 / width as f32))
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 321a527..b32a9dd 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -1897,6 +1897,17 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+ fn select_device(usage: HostUse) -> windows::core::Result<SelectedDevice> {
+     // SAFETY: each interface and descriptor is returned by this factory.
+     let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))? };
++    // Series passes an EnumAdapters1 ordinal, not a GPU-preference ordinal.
++    if let Some(index) = std::env::var("LARP_LAUNCHER_ADAPTER").ok().and_then(|v| v.parse::<u32>().ok()) {
++        // SAFETY: this factory owns the enumeration and the returned interface is live.
++        let adapter = unsafe { factory.EnumAdapters1(index)? };
++        let desc = unsafe { adapter.GetDesc1()? };
++        if desc.VendorId != 0x10de || !hardware_adapter(&desc) {
++            return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "Series requires the selected NVIDIA adapter"));
++        }
++        let (device, _) = checked_device(&adapter, desc.VendorId, usage)?;
++        return Ok((device, adapter, desc));
++    }
+     let preferred = factory.cast::<IDXGIFactory6>().ok();
+     let enumerate = |high: bool| {
+         (0..)
+@@ -15352,6 +15363,10 @@ impl Meter {
+                 }
+             }
+         }
++        static QUIET: OnceLock<bool> = OnceLock::new();
++        if *QUIET.get_or_init(|| std::env::var("LARP_QUIET_WINDOW").is_ok_and(|v| v == "1")) {
++            return;
++        }
+         if self.caption.is_none() {
+             // The window's own text, read without a message.
+             let mut buffer = vec![0u16; 512];
+@@ -16980,6 +16995,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
+     const ALT: isize = 1 << 29;
+     // The key was already down: a repeat.
+     const REPEAT: isize = 1 << 30;
++    const VK_F11: usize = 0x7A;
++    if hwnd as usize == shown && wparam == VK_F11 && matches!(message, WM_KEYDOWN | WM_KEYUP) {
++        if message == WM_KEYDOWN && lparam & REPEAT == 0 {
++            switch_borderless(HWND(hwnd));
++        }
++        return true;
++    }
+     const VK_RETURN: usize = 0x0D;
+     let enter = match message {
+         WM_SYSKEYDOWN => wparam == VK_RETURN,
+@@ -17384,12 +17406,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+     // SAFETY: registers our class once and creates a window of it.
+     unsafe {
+         let instance = GetModuleHandleW(None)?;
++        let icon = std::env::var_os("LARP_WINDOW_ICON")
++            .and_then(|path| {
++                use std::os::windows::ffi::OsStrExt;
++                let path: Vec<u16> = path.encode_wide().chain([0]).collect();
++                LoadImageW(None, PCWSTR(path.as_ptr()), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
++                    .ok().map(|handle| HICON(handle.0))
++            }).unwrap_or_default();
+         let class = WNDCLASSEXW {
+             cbSize: size_of::<WNDCLASSEXW>() as u32,
+             lpfnWndProc: Some(window_proc),
+             hInstance: instance.into(),
+             lpszClassName: CLASS,
+             hCursor: LoadCursorW(None, IDC_ARROW)?,
++            hIcon: icon,
+             ..Default::default()
+         };
+         RegisterClassExW(&class);
+@@ -17400,13 +17430,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+             bottom: height as i32,
+         };
+         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
++        let (x, y) = std::env::var("LARP_WINDOW_CENTER").ok().and_then(|s| {
++            let (x, y) = s.split_once(',')?;
++            Some((x.parse::<i32>().ok()? - (rect.right - rect.left) / 2,
++                  y.parse::<i32>().ok()? - (rect.bottom - rect.top) / 2))
++        }).unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
+         CreateWindowExW(
+             WINDOW_EX_STYLE(0),
+             CLASS,
+-            w!("larp"),
++            if std::env::var("LARP_QUIET_WINDOW").is_ok_and(|v| v == "1") { w!("Grand Theft Auto VI") } else { w!("larp") },
+             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+-            CW_USEDEFAULT,
+-            CW_USEDEFAULT,
++            x,
++            y,
+             rect.right - rect.left,
+             rect.bottom - rect.top,
+             None,
+diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
+index 11e0c85..4547357 100644
+--- a/crates/larp-gpu/src/pipeline/make.rs
++++ b/crates/larp-gpu/src/pipeline/make.rs
+@@ -1583,6 +1583,8 @@ fn progress() {
+     let hide_banner = hide_pipeline_banner() || matches!(banner.as_str(), "off" | "0");
+     let startup_only = banner == "startup";
+     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
++        let launcher = std::env::var_os("LARP_LAUNCHER_SHADER_PROGRESS");
++        let loading_only = std::env::var("LARP_PIPELINE_PROGRESS_LOADING_ONLY").is_ok_and(|v| v == "1");
+         // What was finished when the batch began, and since when the queue is empty.
+         let mut batch_from = FINISHED.load(Ordering::Relaxed);
+         let mut empty_since: Option<Instant> = None;
+@@ -1619,11 +1621,19 @@ fn progress() {
+             } else {
+                 empty_since = None;
+             }
+-            let visible = !hide_banner && (hold || (!startup_only && of >= SHOWN_FROM));
++            let visible = hold || (!loading_only && !startup_only && of >= SHOWN_FROM);
+             if visible && shown != Some((made, of)) {
+                 shown = Some((made, of));
+-                crate::overlay::show_at_top(progress_panel(made, of));
+-            } else if !visible && shown.take().is_some() {
++                if let Some(path) = &launcher {
++                    use std::io::Write;
++                    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).truncate(true).open(path) {
++                        let _ = write!(file, "{made} {of} compile");
++                    }
++                }
++                if !hide_banner {
++                    crate::overlay::show_at_top(progress_panel(made, of));
++                }
++            } else if !visible && shown.take().is_some() && !hide_banner {
+                 crate::overlay::hide_top();
+             }
+         }
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index 1267377..73a0a94 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -420,6 +420,10 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+ /// held on the host's pads (joined) and keyboard. While the menu takes the
+ /// input the title gets a pad at rest and no keys.
+ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
++    static DISABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *DISABLED.get_or_init(|| larp_core::switch::on("LARP_NO_SETTINGS_MENU")) {
++        return (pad, keys);
++    }
+     use crate::settings as menu;
+     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+     const KEYS: [(u8, u32); 11] = [
+@@ -1441,7 +1445,107 @@ struct Slot {
+     history: VecDeque<Ref>,
+ }
+ 
++/// Count host devices before keyboard bindings are folded into the virtual pad.
++/// A connection changes the icons once, not every poll that the pad stays idle.
++fn connection_prompt(before: Option<[usize; 2]>, now: [usize; 2], last: Option<LastInput>) -> Option<LastInput> {
++    let before = before?;
++    if now[1] > before[1] {
++        Some(LastInput::PlayStationPad)
++    } else if now[0] > before[0] {
++        Some(LastInput::Pad)
++    } else if before != now && last != Some(LastInput::KeyboardMouse) {
++        match now {
++            [0, 0] => Some(LastInput::KeyboardMouse),
++            [0, _] => Some(LastInput::PlayStationPad),
++            [_, 0] => Some(LastInput::Pad),
++            _ => None,
++        }
++    } else {
++        None
++    }
++}
++
++#[test]
++fn hotplug_icons_yield_to_keyboard_while_the_controller_stays_connected() {
++    use LastInput::*;
++    for (pads, family) in [([1, 0], Pad), ([0, 1], PlayStationPad)] {
++        assert_eq!(connection_prompt(None, pads, None), None);
++        assert_eq!(connection_prompt(Some([0, 0]), pads, Some(KeyboardMouse)), Some(family));
++        assert_eq!(connection_prompt(Some(pads), pads, Some(KeyboardMouse)), None);
++        assert_eq!(connection_prompt(Some(pads), [0, 0], Some(family)), Some(KeyboardMouse));
++    }
++    assert_eq!(connection_prompt(Some([1, 1]), [1, 0], Some(PlayStationPad)), Some(Pad));
++}
++
++/// Observe physical input only. Held controls and the virtual pad produced
++/// by mouse/keyboard bindings must not take the prompts back every poll.
++#[derive(Default)]
++struct PromptActivity {
++    connected: Option<[usize; 2]>,
++    pads: [Option<(bool, PadState)>; PADS + 1],
++    keys: Vec<u8>,
++}
++
++impl PromptActivity {
++    fn update(
++        &mut self,
++        pads: &[Option<PadState>; PADS],
++        ps_slots: [bool; PADS],
++        hid: Option<PadState>,
++        keys: &[KeyState],
++        last: Option<LastInput>,
++    ) -> Option<LastInput> {
++        let mut counts = [0, 0];
++        let mut gesture = None;
++        let host = pads.iter().copied().zip(ps_slots).chain([(hid, true)]);
++        for (slot, (pad, ps)) in self.pads.iter_mut().zip(host) {
++            let previous = std::mem::replace(slot, pad.map(|p| (ps, p)));
++            let Some(pad) = pad else { continue };
++            counts[usize::from(ps)] += 1;
++            if !pad.pressed() { continue; }
++            let before = previous.filter(|(was_ps, _)| *was_ps == ps).map(|(_, p)| p).unwrap_or_default();
++            let moved = [
++                pad.left_x - before.left_x, pad.left_y - before.left_y,
++                pad.right_x - before.right_x, pad.right_y - before.right_y,
++                pad.left_trigger - before.left_trigger, pad.right_trigger - before.right_trigger,
++            ].iter().any(|delta| delta.abs() >= 0.125);
++            if pad.buttons & !before.buttons != 0 || !before.pressed() || moved {
++                gesture = Some(if ps { LastInput::PlayStationPad } else { LastInput::Pad });
++            }
++        }
++        let before = self.connected.replace(counts);
++        if keys.iter().any(|key| !self.keys.contains(&key.virtual_key)) {
++            gesture = Some(LastInput::KeyboardMouse);
++        }
++        self.keys.clear();
++        self.keys.extend(keys.iter().map(|key| key.virtual_key));
++        gesture.or_else(|| connection_prompt(before, counts, last))
++    }
++}
++
++#[test]
++fn prompts_follow_new_input_not_a_held_button_or_an_idle_pad() {
++    use LastInput::*;
++    let mut activity = PromptActivity::default();
++    let mut pads = [None; PADS];
++    let ps = [false; PADS];
++    let key = [KeyState { virtual_key: b'Z', ..Default::default() }];
++    let held = PadState { buttons: A, ..Default::default() };
++    assert_eq!(activity.update(&pads, ps, None, &key, None), Some(KeyboardMouse));
++    pads[0] = Some(PadState { left_x: 0.1, ..Default::default() });
++    assert_eq!(activity.update(&pads, ps, None, &key, Some(KeyboardMouse)), Some(Pad));
++    assert_eq!(activity.update(&pads, ps, None, &[], Some(Pad)), None);
++    assert_eq!(activity.update(&pads, ps, None, &key, Some(Pad)), Some(KeyboardMouse));
++    pads[0] = Some(held);
++    assert_eq!(activity.update(&pads, ps, None, &key, Some(KeyboardMouse)), Some(Pad));
++    assert_eq!(activity.update(&pads, ps, None, &[], Some(KeyboardMouse)), None);
++    assert_eq!(activity.update(&pads, ps, Some(held), &[], Some(Pad)), Some(PlayStationPad));
++    assert_eq!(activity.update(&pads, ps, Some(held), &key, Some(PlayStationPad)), Some(KeyboardMouse));
++    assert_eq!(activity.update(&pads, ps, Some(held), &key, Some(KeyboardMouse)), None);
++}
++
+ struct State {
++    prompts: PromptActivity,
+     slots: [Slot; DEVICES],
+     taps: taps::Taps,
+     callbacks: Vec<Registration>,
+@@ -1497,6 +1601,7 @@ impl Hub {
+             rumble: AtomicU64::new(0),
+             source: Mutex::new(source),
+             state: Mutex::new(State {
++                prompts: PromptActivity::default(),
+                 slots: Default::default(),
+                 taps: Default::default(),
+                 callbacks: Vec::new(),
+@@ -1604,7 +1709,6 @@ impl Hub {
+         let hid_ps_pad = reports.first().map(|&(_, pad)| pad);
+         let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
+         if let Some(input) = activity {
+-            note_input(input);
+             menumouse::on_pad_activity();
+             if !HOST_PAD_USED.load(Ordering::Relaxed) {
+                 HOST_PAD_USED.store(true, Ordering::Relaxed);
+@@ -1616,7 +1720,13 @@ impl Hub {
+         let keys = record_keys(keys);
+         let host_pad = joined_input(mode, &pads, hid_ps_pad);
+         let (pad, keys) = menu_input(host_pad, perf_key(keys));
+-        let events = self.state().poll(&self.devices, pad, keys);
++        let events = {
++            let mut state = self.state();
++            if let Some(input) = state.prompts.update(&pads, ps_slots, hid_ps_pad, &keys, last_input()) {
++                note_input(input);
++            }
++            state.poll(&self.devices, pad, keys)
++        };
+         stats::polled();
+         self.deliver(events);
+     }
+@@ -1677,9 +1787,6 @@ impl State {
+             None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
+             None => (fallback(&keys), false),
+         };
+-        if !pad.pressed() && (!keys.is_empty() || typed.pressed()) {
+-            note_input(LastInput::KeyboardMouse);
+-        }
+         let typed = self.taps.poll(typed, retain_taps, now);
+         self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
+         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
+diff --git a/crates/larp-hle/src/modules/gameinput/menumouse.rs b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+index 672728a..a4db99f 100644
+--- a/crates/larp-hle/src/modules/gameinput/menumouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/menumouse.rs
+@@ -267,9 +267,12 @@ pub(super) fn window_message(mode: UiMode, hwnd: *mut std::ffi::c_void, message:
+     let map = mode == UiMode::Map;
+     match message {
+         wm::WM_MOUSEMOVE => {
++            let moved_enough = ui.note_move_xy(at.0, at.1);
++            if moved_enough {
++                super::note_input(super::LastInput::KeyboardMouse);
++            }
+             if map {
+                 let already_active = map_cursor_active();
+-                let moved_enough = ui.note_move_xy(at.0, at.1);
+                 if !already_active && !moved_enough && !ui.lmb.down && !ui.mmb.down {
+                     return false;
+                 }
+diff --git a/crates/larp-hle/src/modules/gameinput/mnk.rs b/crates/larp-hle/src/modules/gameinput/mnk.rs
+index 1c0d2bd..62a4a07 100644
+--- a/crates/larp-hle/src/modules/gameinput/mnk.rs
++++ b/crates/larp-hle/src/modules/gameinput/mnk.rs
+@@ -243,6 +243,8 @@ fn wheel() -> MutexGuard<'static, Wheel> {
+ /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
+ /// and keyboard is on, the window has the focus and F10 is closed.
+ pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
++    static INVERT: OnceLock<bool> = OnceLock::new();
++    let delta = if *INVERT.get_or_init(|| larp_core::switch::on("LARP_WHEEL_SCROLL_INVERT")) { -delta } else { delta };
+     if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
+         wheel().scroll(delta);
+         crate::native_actions::note_wheel(delta);
+@@ -1087,6 +1089,14 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
+     if b.buttons.iter().any(|&(vk, bit)| bit == X && reserved_land_key(&b, vk)) {
+         b.land_literals.push(7);
+     }
++    if larp_core::switch::on("LARP_LAUNCHER_MOUSE_OPTIONS") {
++        if let Some(scale) = std::env::var("LARP_MOUSE_SENS").ok().and_then(|v| v.parse::<f32>().ok())
++            .filter(|v| v.is_finite() && *v > 0.0) {
++            b.sensitivity = 0.135 * scale / 0.4;
++            b.aim.sensitivity = Some(0.0015 * scale / 0.4);
++        }
++        b.aim.invert_y = larp_core::switch::on("LARP_MOUSE_INVERT_Y");
++    }
+     Ok((b, has_actions))
+ }
+ 
+@@ -1164,6 +1174,43 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
+     }
+ }
+ 
++fn launcher_bindings(mut defaults: String) -> String {
++    let Some(legacy) = std::env::var_os("LARP_CONTROLS_INI").and_then(|path| std::fs::read_to_string(path).ok()) else {
++        return defaults;
++    };
++    // The old engine uses action names for several of the same controller inputs.
++    // Keep the original file for LarpCity and preserve VODKA-only defaults.
++    let groups: &[(&str, &[&str])] = &[
++        ("MoveUp", &["moveup", "move_up"]), ("MoveDown", &["movedown", "move_down"]),
++        ("MoveLeft", &["moveleft", "move_left"]), ("MoveRight", &["moveright", "move_right"]),
++        ("A", &["a", "sprint", "confirm"]), ("B", &["b", "reload", "cancel"]),
++        ("X", &["x", "jump", "melee"]), ("Y", &["y", "enter_vehicle"]),
++        ("LB", &["lb", "weapon_wheel"]), ("RB", &["rb", "cover"]),
++        ("LS", &["ls", "crouch"]), ("RS", &["rs", "look_behind"]),
++        ("Menu", &["menu", "start", "pause"]), ("View", &["view", "back", "select"]),
++        ("DpadUp", &["dpadup", "dpad_up"]), ("DpadDown", &["dpaddown", "dpad_down"]),
++        ("DpadLeft", &["dpadleft", "dpad_left"]), ("DpadRight", &["dpadright", "dpad_right", "interact"]),
++        ("Focus", &["focus"]), ("Handbrake", &["handbrake"]), ("Headlights", &["headlights"]),
++        ("RightStickMouse", &["rightstickmouse", "right_stick_mouse"]),
++    ];
++    let entries: std::collections::HashMap<_, _> = legacy.lines().filter_map(|line| {
++        let line = line.split(['#', ';']).next()?;
++        let (name, value) = line.split_once('=')?;
++        Some((name.trim().to_ascii_lowercase(), value.trim()))
++    }).collect();
++    for (name, aliases) in groups {
++        let values = aliases.iter().filter_map(|key| entries.get(*key).copied()).collect::<Vec<_>>();
++        let keys = values.iter().flat_map(|value| value.split(',')).map(str::trim)
++            .filter(|value| key(value).is_some()).collect::<Vec<_>>();
++        if !keys.is_empty() {
++            defaults = upsert_ini_key(&defaults, name, &[], &keys.join(", "));
++        } else if !values.is_empty() && values.iter().all(|value| is_unbound(value)) {
++            defaults = upsert_ini_key(&defaults, name, &[], "none");
++        }
++    }
++    defaults
++}
++
+ fn store() -> Option<&'static LiveStore> {
+     static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
+     STORE
+@@ -1188,10 +1235,19 @@ fn store() -> Option<&'static LiveStore> {
+             } else {
+                 // Auto-create default bindings.ini so MnK works out of the box even
+                 // without a pre-copied bindings.ini.
+-                if let Err(e) = save_atomic(&path, DEFAULT_BINDINGS_INI) {
++                let defaults = if larp_core::switch::on("LARP_LAUNCHER_AZERTY") {
++                    DEFAULT_BINDINGS_INI.replace("MoveUp = W", "MoveUp = Z")
++                        .replace("MoveLeft = A", "MoveLeft = Q")
++                        .replace("AircraftYawLeft = Q", "AircraftYawLeft = A")
++                        .replace("RB = Q,", "RB = A,")
++                } else {
++                    DEFAULT_BINDINGS_INI.to_owned()
++                };
++                let defaults = launcher_bindings(defaults);
++                if let Err(e) = save_atomic(&path, &defaults) {
+                     if let Some(base) = fallback_base() {
+                         let fallback = base.join("larp").join("bindings.ini");
+-                        if save_atomic(&fallback, DEFAULT_BINDINGS_INI).is_ok() {
++                        if save_atomic(&fallback, &defaults).is_ok() {
+                             path = fallback;
+                             tracing::info!(file = %path.display(), "mouse and keyboard: created default bindings.ini");
+                         } else {
+@@ -1203,7 +1259,7 @@ fn store() -> Option<&'static LiveStore> {
+                 } else {
+                     tracing::info!(file = %path.display(), "mouse and keyboard: created default bindings.ini");
+                 }
+-                DEFAULT_BINDINGS_INI.to_owned()
++                defaults
+             };
+             match parse(&raw_text) {
+                 Ok(b) if !b.enabled => {
+diff --git a/crates/larp-hle/src/modules/lifecycle.rs b/crates/larp-hle/src/modules/lifecycle.rs
+index 66954e5..ccde7d1 100644
+--- a/crates/larp-hle/src/modules/lifecycle.rs
++++ b/crates/larp-hle/src/modules/lifecycle.rs
+@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Mutex, MutexGuard};
+ use std::time::Duration;
+ 
+-use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
++use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
++use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+ use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+ use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
+ use windows_sys::core::{PCSTR, PCWSTR, w};
+@@ -116,6 +117,21 @@ pub extern "system" fn CreateWindowExA(
+ /// its proportions, and centred; what it shows is scaled to it (the swap
+ /// chain stretches).
+ fn fit(parent: HWND, x: i32, y: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
++    if parent.is_null() && width > 0 && height > 0
++        && let Ok(center) = std::env::var("LARP_WINDOW_CENTER")
++        && let Some((cx, cy)) = center.split_once(',')
++        && let (Ok(cx), Ok(cy)) = (cx.parse::<i32>(), cy.parse::<i32>())
++    {
++        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
++        // SAFETY: the point is passed by value and `info` has the prescribed size.
++        let found = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x: cx, y: cy }, MONITOR_DEFAULTTONEAREST), &mut info) };
++        if found != 0 {
++            let area = info.rcWork;
++            let (w, h) = fit_into(&area, width, height);
++            return (area.left + (area.right - area.left - w) / 2,
++                    area.top + (area.bottom - area.top - h) / 2, w, h);
++        }
++    }
+     let mut area = RECT::default();
+     // SAFETY: `area` receives the primary monitor's work area.
+     let known =
+diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
+index 551eefa..39fc884 100644
+--- a/crates/larp-hle/src/mouselook.rs
++++ b/crates/larp-hle/src/mouselook.rs
+@@ -304,6 +304,13 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
+     }
+ 
+     let sens = f32::from_bits(SENS_BITS.load(Ordering::Relaxed));
++    static ADS: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
++    let ads = *ADS.get_or_init(|| std::env::var("LARP_ADS_SENS").ok()
++        .and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite())
++        .unwrap_or(1.0).clamp(0.1, 2.0));
++    let aiming = ads != 1.0 && crate::vehicle::seat() == crate::vehicle::Seat::None
++        && crate::modules::gameinput::mnk::mouse_button_held(2, 0);
++    let sens = sens * if aiming { ads } else { 1.0 };
+     // SAFETY: these are the two look scales in the live LookInputBlock.
+     let zoom = |at: usize| {
+         let z = unsafe { (block as *const u8).add(at).cast::<f32>().read_unaligned() };
+diff --git a/crates/larp-hle/src/runtime.rs b/crates/larp-hle/src/runtime.rs
+index f72ff75..40a3068 100644
+--- a/crates/larp-hle/src/runtime.rs
++++ b/crates/larp-hle/src/runtime.rs
+@@ -118,7 +118,8 @@ impl Title {
+     /// Where game saves live: next to persistent local storage, under the
+     /// data directory, never the cache.
+     pub fn saves(&self) -> PathBuf {
+-        self.storage.with_file_name("saves")
++        let second = std::env::var_os("LARP_LAUNCHER_SECOND_SAVE").is_some_and(|value| value == "1");
++        self.storage.with_file_name(if self.id == 0x7952_987a && second { "saves-slot2" } else { "saves" })
+     }
+ 
+     /// The layer's settings file for the title (`crate::settings`): beside
+diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
+index bfc6ef5..bf00b58 100644
+--- a/crates/larp-hle/src/settings.rs
++++ b/crates/larp-hle/src/settings.rs
+@@ -23,6 +23,7 @@
+ //! the menu (`larp_game::settings::Setting::at_launch`).
+ 
+ mod file;
++mod maximum;
+ mod menu;
+ 
+ use std::path::{Path, PathBuf};
+@@ -430,6 +431,7 @@ pub fn load(path: PathBuf) {
+         }
+     };
+     let file = file::File::parse(&text);
++    let max = larp_core::switch::on("LARP_MAX_GRAPHICS");
+     let mut opts: Vec<Opt> = SETTINGS
+         .iter()
+         .map(|def| Opt {
+@@ -438,7 +440,7 @@ pub fn load(path: PathBuf) {
+             running: None,
+             queued: None,
+             title: None,
+-            env: env(def),
++            env: env(def).or_else(|| if max { maximum::preset(def) } else { None }),
+         })
+         .collect();
+     for line in file.strays() {
+@@ -496,7 +498,7 @@ pub fn load(path: PathBuf) {
+         .filter_map(|o| {
+             o.env
+                 .as_ref()
+-                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
++                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or("LARP_MAX_GRAPHICS")))
+         })
+         .collect();
+     println!(
+diff --git a/crates/larp-hle/src/settings/maximum.rs b/crates/larp-hle/src/settings/maximum.rs
+new file mode 100644
+index 0000000..0549e26
+--- /dev/null
++++ b/crates/larp-hle/src/settings/maximum.rs
+@@ -0,0 +1,29 @@
++use super::Setting;
++
++// Run-only overrides: leave the console, RT, upscaler and saved picks alone.
++fn choice(key: &str) -> Option<&'static str> {
++    Some(match key {
++        "texture_detail" => "full",
++        "lod_scale" => "1.5",
++        "grass_lod" => "1",
++        "decoration_resolution_shift" => "0",
++        "texture_streaming_quality" | "ped_max_texture_quality" | "ped_prop_max_texture_quality"
++        | "vehicle_max_texture_quality" | "tree_quality" | "imposter_quality" | "decal_quality" => "ultra",
++        "water_reflection_res_x" => "1024",
++        "water_reflection_res_y" => "512",
++        _ => return None,
++    })
++}
++
++pub(super) fn preset(s: &Setting) -> Option<(String, f64)> {
++    let text = choice(s.key)?;
++    let value = s.choices.iter().find(|c| c.text == text)?.value;
++    Some((text.to_owned(), value))
++}
++
++#[test]
++fn maximum_is_supported_and_leaves_ray_tracing_and_scaling_alone() {
++    let keys: Vec<_> = super::SETTINGS.iter().filter(|s| preset(s).is_some()).map(|s| s.key).collect();
++    assert_eq!(keys.len(), 13, "{keys:?}");
++    assert!(!keys.iter().any(|k| k.starts_with("rt_") || k.starts_with("upscaler")));
++}

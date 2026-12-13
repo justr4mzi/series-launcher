@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$RuntimeZip,
+    [Parameter(Mandatory)][string]$SdlDirectory,
     [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +25,15 @@ try {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$out)
         }
     } finally { $runtime.Dispose() }
+    $sdl = @{
+        'SDL3.dll' = '66844F10251CC1C10619ED5D8E4E3224F564900EE6D69BA87D63DE782ADDAE40'
+        'sdl3-license.txt' = '1C040B8271B37E5076359F8FD54240E371114112924D2DF81EF87C7D6A1DFDFD'
+    }
+    foreach ($name in $sdl.Keys) {
+        $file = Join-Path $SdlDirectory $name
+        if ((Get-FileHash -LiteralPath $file).Hash -ne $sdl[$name]) { throw "Unexpected SDL 3.4.20 file: $name" }
+        Copy-Item -LiteralPath $file -Destination $engine
+    }
     foreach ($item in 'LICENSE.txt','D3D12\D3D12Core.dll','fsr\amd_fidelityfx_loader_dx12.dll','xess\libxess_fg.dll','xess\libxell.dll','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
         if (!(Test-Path -LiteralPath (Join-Path $engine $item))) { throw "Missing runtime: $item" }
     }
@@ -42,6 +52,7 @@ set LARP_BUILD=v1.3.1-amd-series-stable-max
 set CARGO_PROFILE_RELEASE_DEBUG=0
 cargo build --release --locked -p larp
 Use target/shader-replace and target/release/larp.exe (Grand Theft Auto 6.exe).
+Include SDL3.dll (Windows x64) and its license from https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20
 "@ | Set-Content "$sources\BUILD.txt" -Encoding ASCII
     [IO.Compression.ZipFile]::CreateFromDirectory($engine,"$stage\amd.zip")
     [IO.Compression.ZipFile]::CreateFromDirectory($sources,"$stage\larp-amd-sources.zip")

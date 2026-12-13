@@ -2,12 +2,14 @@
 
 Suivre les `BUILD.txt` des archives de sources de la version à compiler. Utiliser des chemins absolus pour les scripts d’empaquetage.
 
-- AMD : partir du commit `87f901788e88df0760a3dc486fed022a2755e2e5` de LarpCity, appliquer `changes.patch` de `larp-amd-sources.zip`, enregistrer les changements dans un commit puis compiler. Lancer `Package-Amd131.ps1 -Source <clone> -RuntimeZip <ancien-amd.zip>` avec les redistribuables de la v1.2.0. Le script remplace le moteur et les shaders, et produit aussi l’archive des sources.
-- NVIDIA : compiler VODKA v0.6.3 avec `vodka-v0.6.3.patch` appliqué (inclure les nouveaux fichiers dans l’index Git). Appeler `Package-Vodka.ps1` avec le clone (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Joindre `vodka-nvidia-sources.zip` avec les sources AMD et qBittorrent.
+- AMD : partir du commit `87f901788e88df0760a3dc486fed022a2755e2e5` de LarpCity, appliquer `changes.patch` de `larp-amd-sources.zip`, enregistrer les changements dans un commit puis compiler. Lancer `Package-Amd131.ps1 -Source <clone> -RuntimeZip <ancien-amd.zip> -SdlDirectory <runtimes>` avec les redistribuables de la v1.2.0 et les fichiers SDL 3.4.20 vérifiés à l’étape NVIDIA. Le script remplace le moteur et les shaders, et produit aussi l’archive des sources.
+- NVIDIA : compiler [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) avec `git apply --index vodka-v0.7.0.patch` et `VODKA_BUILD_ID=v0.7.0-series-max`. Préparer les dépendances avec `.\scripts\get-runtimes.ps1 -Destination <runtimes> -Components D3D12,DLSS,Streamline,FSR,XeSS,SDL3`. Appeler `Package-Vodka.ps1` avec le clone (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Joindre `vodka-nvidia-sources.zip` avec les sources AMD et qBittorrent.
 
 Depuis la v1.4.5, `changes.patch` AMD comprend les adaptations de [LARP AMD 4.7.2](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.7.2) et de [LarpCity](https://github.com/larpcity/larp/tree/4be145aa9e9d46584297523860a56adea0e145de). L’inventaire figure dans `docs/kbm-port.md` après application du patch. Compiler dans un dossier de sortie propre avec DXC compatible avec les types 16 bits natifs. Distribuer tout `target/shader-replace` avec l’EXE issu de cette compilation, y compris les sous-dossiers de variantes.
 
-Le patch NVIDIA intègre le correctif [LarpCity #5365 de HolyRoses](https://github.com/larpcity/larp/commit/30f036e2a1d9263d3e7afdb8fedd99990ddf17ce) pour les icônes déjà affichées, adapté à VODKA 0.6.3. Ce correctif est déjà présent côté AMD.
+Le patch NVIDIA intègre le correctif [LarpCity #5365 de HolyRoses](https://github.com/larpcity/larp/commit/30f036e2a1d9263d3e7afdb8fedd99990ddf17ce) pour les icônes déjà affichées, adapté aux indications de conduite de VODKA 0.7.0. Ce correctif est déjà présent côté AMD.
+
+La v1.4.6 adapte aussi au moteur AMD la gestion des tampons temporaires, des transferts, des blocs de textures et des descripteurs de VODKA 0.7.0. Voir `docs/kbm-port.md` dans les sources AMD pour les références.
 
 Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 

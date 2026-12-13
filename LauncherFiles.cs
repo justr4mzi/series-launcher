@@ -129,7 +129,7 @@ internal static class LauncherFiles
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine == "nvidia" ? "nvidia-vodka-063" : "amd-131";
+        string profile = engine == "nvidia" ? "nvidia-vodka-070" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
