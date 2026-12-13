@@ -97,7 +97,7 @@ internal static class CrashMonitor
                 gameBuild = Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant();
             }
             string engineCommit = gpu.Engine == "amd" ? "87f901788e88df0760a3dc486fed022a2755e2e5"
-                : "8c65543e1b02bdb7c3c84e28a6f285f5685c7121";
+                : "ad61e45734ef790fe2de3f16e425eb566e48fc2d";
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch
             {
                 "fsr" => "fsr",
@@ -163,11 +163,16 @@ internal static class CrashMonitor
             var candidates = new System.Collections.Generic.List<(string Version, bool Exact)>();
             foreach (string name in root.GetSubKeyNames())
             {
-                using var adapter = root.OpenSubKey(name);
-                if (adapter?.GetValue("MatchingDeviceId") is string match &&
-                    match.StartsWith(device, StringComparison.OrdinalIgnoreCase) &&
-                    adapter.GetValue("DriverVersion") is string driver && IsVersionNumber(driver))
-                    candidates.Add((driver, match.Contains(subsystem, StringComparison.OrdinalIgnoreCase)));
+                if (name.Length != 4 || !name.All(char.IsAsciiDigit)) continue;
+                try
+                {
+                    using var adapter = root.OpenSubKey(name);
+                    if (adapter?.GetValue("MatchingDeviceId") is string match &&
+                        match.StartsWith(device, StringComparison.OrdinalIgnoreCase) &&
+                        adapter.GetValue("DriverVersion") is string driver && IsVersionNumber(driver))
+                        candidates.Add((driver, match.Contains(subsystem, StringComparison.OrdinalIgnoreCase)));
+                }
+                catch (Exception ex) when (LocalFailure(ex)) { }
             }
             string[] exact = candidates.Where(candidate => candidate.Exact).Select(candidate => candidate.Version).Distinct().ToArray();
             if (exact.Length == 1) return exact[0];

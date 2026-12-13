@@ -7,8 +7,12 @@ using System.Text.RegularExpressions;
 
 namespace LeonidaLauncher.Diagnostics;
 
+internal sealed record GpuContext(int? Workers, int? VramMb, int? Width, int? Height, string XeFg,
+    string Dred, bool CachedPipelineSeen, string? RefusedCompute, string[] CompilingCompute);
+
 internal sealed record CrashEvidence(
-    string Phase, string[] Signals, uint? DxgiReason = null, uint? Bugcheck = null, string? ShaderHash = null);
+    string Phase, string[] Signals, uint? DxgiReason = null, uint? Bugcheck = null, string? ShaderHash = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GpuContext? Gpu = null);
 
 internal sealed record CrashReport(
     int Schema, Guid Id, CrashBuild Build, string Outcome, uint? ExitCode, CrashEvidence Evidence);
@@ -135,7 +139,7 @@ internal sealed class CrashReports
 
     private void Complete(CrashSession session, string outcome, uint? exitCode, CrashEvidence evidence)
     {
-        Write(PathFor(session.Id, "report"), new CrashReport(1, session.Id, session.Build, outcome, exitCode, evidence));
+        Write(PathFor(session.Id, "report"), new CrashReport(evidence.Gpu == null ? 1 : 2, session.Id, session.Build, outcome, exitCode, evidence));
         File.Delete(PathFor(session.Id, "session"));
     }
 
@@ -212,48 +216,103 @@ internal static class EngineCrashEvidence
     private static readonly Regex Ansi = new(@"\x1b\[[0-?]*[ -/]*[@-~]",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Record = new(
-        @"^\d{4}-\d\d-\d\dT\S+\s+(WARN|ERROR)\s+(larp_[a-z0-9_:]+): (.*)$",
+        @"^\d{4}-\d\d-\d\dT\S+\s+(INFO|WARN|ERROR)\s+(larp_[a-z0-9_:]+): (.*)$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex DeviceReason = new(
-        @"(?:device removed|device removal reason): .*?\b0x(887A000[567]|887A0020)\b",
+        @"(?:device removed|device removal reason):\s*.*?\b0x(887A000[567]|887A0020)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex Active = new(@"make of [a-f0-9]{32} \[compute ([a-f0-9]{16})\] running for ",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    private static readonly Regex Refused = new(@"shaders=\[compute ([a-f0-9]{16})\]");
+    private static readonly Regex Size = new(@"output=\[([0-9]{1,5}), ([0-9]{1,5})\]");
+
+    public static CrashEvidence WithGpuFailure(CrashEvidence evidence, string message)
+    {
+        var match = DeviceReason.Match(message);
+        if (!match.Success) return evidence;
+        var signals = new SortedSet<string>(evidence.Signals, StringComparer.Ordinal) { "dxgi_device_removed" };
+        if (message.Contains("; page fault at ", StringComparison.Ordinal)) signals.Add("dred_page_fault");
+        var gpu = evidence.Gpu;
+        if (gpu != null && message.Contains("no list was in flight and no page fault", StringComparison.Ordinal))
+            gpu = gpu with { Dred = "no_active_list" };
+        return evidence with { Signals = signals.ToArray(), DxgiReason = Convert.ToUInt32(match.Groups[1].Value, 16), Gpu = gpu };
+    }
 
     // Only consume the file dedicated to this session. Keep raw lines and addresses on the PC.
     public static CrashEvidence ReadTail(string path, string phase)
     {
         var signals = new SortedSet<string>(StringComparer.Ordinal);
-        uint? reason = null;
+        int? workers = null, vram = null, width = null, height = null;
+        string? failure = null, refused = null;
+        bool cached = false, warming = false;
+        string xefg = "unknown";
+        string[] active = [];
         try
         {
             const int tailLimit = 256 * 1024;
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             long end = file.Length;
-            var tail = new byte[(int)Math.Min(end, tailLimit)];
-            bool startsMidLog = end > tail.Length;
+            // Keep startup hardware and worker settings even after a long session.
+            int headLength = end > tailLimit ? 64 * 1024 : 0;
+            var head = new byte[headLength];
+            file.ReadExactly(head);
+            var tail = new byte[(int)Math.Min(end - headLength, tailLimit)];
             file.Position = end - tail.Length;
             file.ReadExactly(tail);
-            using var reader = new StringReader(System.Text.Encoding.UTF8.GetString(tail));
-            if (startsMidLog) reader.ReadLine();
+            string text = System.Text.Encoding.UTF8.GetString(tail);
+            if (end > headLength + tail.Length)
+            {
+                string prefix = System.Text.Encoding.UTF8.GetString(head);
+                text = prefix[..(prefix.LastIndexOf('\n') + 1)] + "\n" + text[(text.IndexOf('\n') + 1)..];
+            }
+            else if (headLength > 0) text = System.Text.Encoding.UTF8.GetString(head) + text;
+            using var reader = new StringReader(text);
+            string? pending = null;
             while (reader.ReadLine() is { } line)
             {
                 var match = Record.Match(line.Contains('\x1b') ? Ansi.Replace(line, "") : line);
+                if (!match.Success && pending != null && line.Length <= 2048)
+                    failure = pending + " " + line;
+                pending = null;
+                if (line.Contains("pipeline blobs: created [", StringComparison.Ordinal) && line.Contains("from its blob", StringComparison.Ordinal))
+                    cached = true;
                 if (!match.Success) continue;
                 string target = match.Groups[2].Value;
                 string message = match.Groups[3].Value;
                 if (!target.StartsWith("larp_gpu::", StringComparison.Ordinal)) continue;
-                var removed = DeviceReason.Match(message);
-                if (removed.Success)
+                if (message.StartsWith("host pipeline workers: started ") &&
+                    Regex.Match(message, @"\bworkers=([0-9]{1,2})\b") is { Success: true } w)
+                    workers = int.Parse(w.Groups[1].Value);
+                if (message.StartsWith("host device: selected ") &&
+                    Regex.Match(message, @"\bvram_mb=([0-9]{1,6})\b") is { Success: true } v)
+                    vram = int.Parse(v.Groups[1].Value);
+                if (message.StartsWith("pipelines: those of the title's creations")) warming = true;
+                if (message.StartsWith("pipelines: every queued one is made")) warming = false;
+                if (message.StartsWith("XeFG: waiting")) xefg = "waiting";
+                if (message.StartsWith("XeFG: frame inputs")) xefg = "accepted";
+                if (message.StartsWith("XeFG: SDK reported presented frames") && message.Contains("frames_presented=2")) xefg = "presenting";
+                if (Size.Match(message) is { Success: true } size &&
+                    int.TryParse(size.Groups[1].Value, out int x) && int.TryParse(size.Groups[2].Value, out int y))
+                    (width, height) = (x, y);
+                if (message.StartsWith("host pipeline: refused") && Refused.Match(message) is { Success: true } r)
+                    refused = r.Groups[1].Value;
+                if (message.StartsWith("device removal: "))
+                    active = Active.Matches(message).Select(m => m.Groups[1].Value).Distinct().Take(32).ToArray();
+                if (message.Contains("device removed:", StringComparison.OrdinalIgnoreCase) ||
+                    message.Contains("device removal reason:", StringComparison.OrdinalIgnoreCase))
                 {
-                    reason = Convert.ToUInt32(removed.Groups[1].Value, 16);
-                    signals.Add("dxgi_device_removed");
+                    failure = message;
+                    if (!DeviceReason.IsMatch(message)) pending = message;
                 }
                 if (message.StartsWith("stall: ", StringComparison.Ordinal) && target == "larp_gpu::stall")
                     signals.Add("engine_stall");
-                if (removed.Success && message.Contains("; page fault at ", StringComparison.Ordinal))
-                    signals.Add("dred_page_fault");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return new(phase, signals.ToArray(), reason);
+        if (warming && (active.Length > 0 || refused != null) && xefg != "presenting") phase = "shader_compilation";
+        var evidence = new CrashEvidence(phase, signals.ToArray(), Gpu:
+            new(workers, vram, width, height, xefg, "unknown", cached, refused, active));
+        return failure == null ? evidence : WithGpuFailure(evidence, failure);
     }
 }

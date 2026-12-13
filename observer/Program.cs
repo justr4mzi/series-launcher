@@ -112,6 +112,12 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
         if (session is not null && store is not null)
         {
             var evidence = code == 0 ? new CrashEvidence(session.Phase, []) : ReadEvidence(session, null);
+            if (unchecked((uint)code) == 0x887A0005 && session.Build.Engine == "amd")
+            {
+                long since = new DateTimeOffset(session.StartedUtc).ToUnixTimeSeconds();
+                if (GpuJournal.LastFailure(profile, since, engineProcess.Id) is { } failure)
+                    evidence = EngineCrashEvidence.WithGpuFailure(evidence, failure);
+            }
             store.ObserveExit(session, code, evidence);
             await RecoverAndDeliver(store);
         }

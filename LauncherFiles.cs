@@ -18,7 +18,7 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool? Navi31Compatibility = null)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -202,6 +202,11 @@ internal static class LauncherFiles
         return false;
     }
 
+    public static bool UseCompatibility(GraphicsCard gpu, Preferences config) =>
+        gpu.IsNavi31 && (config.Navi31Compatibility ??
+            Diagnostics.GpuJournal.LastFailure(Root, DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeSeconds())
+                ?.Contains("0x887A0020", StringComparison.OrdinalIgnoreCase) == true);
+
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
@@ -274,6 +279,14 @@ internal static class LauncherFiles
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
+            bool recovery = UseCompatibility(gpu, config);
+            if (recovery)
+            {
+                // Navi 31: the same eight RT shadow PSOs were compiling concurrently
+                // at both driver internal errors. Serialize warmup without skipping any.
+                env["LARP_PRELOAD_THREADS"] = "1";
+                env["LARP_WORKER_STACK_MB"] = "32";
+            }
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
             env["LARP_UPSCALER"] = "fsr";
