@@ -8,7 +8,8 @@ using System.Text.RegularExpressions;
 namespace LeonidaLauncher.Diagnostics;
 
 internal sealed record GpuContext(int? Workers, int? VramMb, int? Width, int? Height, string XeFg,
-    string Dred, bool CachedPipelineSeen, string? RefusedCompute, string[] CompilingCompute);
+    string Dred, bool CachedPipelineSeen, string? RefusedCompute, string[] CompilingCompute,
+    bool? ShadowGuard, string Manifest, int? RenderWidth, int? RenderHeight, int? ElapsedSeconds);
 
 internal sealed record CrashEvidence(
     string Phase, string[] Signals, uint? DxgiReason = null, uint? Bugcheck = null, string? ShaderHash = null,
@@ -226,6 +227,7 @@ internal static class EngineCrashEvidence
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private static readonly Regex Refused = new(@"shaders=\[compute ([a-f0-9]{16})\]");
     private static readonly Regex Size = new(@"output=\[([0-9]{1,5}), ([0-9]{1,5})\]");
+    private static readonly Regex Render = new(@"render=\[([0-9]{1,5}), ([0-9]{1,5})\]");
 
     public static CrashEvidence WithGpuFailure(CrashEvidence evidence, string message)
     {
@@ -234,19 +236,24 @@ internal static class EngineCrashEvidence
         var signals = new SortedSet<string>(evidence.Signals, StringComparer.Ordinal) { "dxgi_device_removed" };
         if (message.Contains("; page fault at ", StringComparison.Ordinal)) signals.Add("dred_page_fault");
         var gpu = evidence.Gpu;
-        if (gpu != null && message.Contains("no list was in flight and no page fault", StringComparison.Ordinal))
-            gpu = gpu with { Dred = "no_active_list" };
+        if (gpu != null)
+        {
+            if (signals.Contains("dred_page_fault")) gpu = gpu with { Dred = "page_fault" };
+            else if (message.Contains("no list was in flight and no page fault", StringComparison.Ordinal))
+                gpu = gpu with { Dred = "no_active_list" };
+        }
         return evidence with { Signals = signals.ToArray(), DxgiReason = Convert.ToUInt32(match.Groups[1].Value, 16), Gpu = gpu };
     }
 
     // Only consume the file dedicated to this session. Keep raw lines and addresses on the PC.
-    public static CrashEvidence ReadTail(string path, string phase)
+    public static CrashEvidence ReadTail(string path, string phase, int? elapsedSeconds = null)
     {
         var signals = new SortedSet<string>(StringComparer.Ordinal);
-        int? workers = null, vram = null, width = null, height = null;
+        int? workers = null, vram = null, width = null, height = null, renderWidth = null, renderHeight = null;
         string? failure = null, refused = null;
         bool cached = false, warming = false;
-        string xefg = "unknown";
+        string xefg = "unknown", manifest = "unknown";
+        bool? guard = null;
         string[] active = [];
         try
         {
@@ -264,7 +271,8 @@ internal static class EngineCrashEvidence
             if (end > headLength + tail.Length)
             {
                 string prefix = System.Text.Encoding.UTF8.GetString(head);
-                text = prefix[..(prefix.LastIndexOf('\n') + 1)] + "\n" + text[(text.IndexOf('\n') + 1)..];
+                int firstBreak = text.IndexOf('\n');
+                text = prefix[..(prefix.LastIndexOf('\n') + 1)] + "\n" + (firstBreak < 0 ? "" : text[(firstBreak + 1)..]);
             }
             else if (headLength > 0) text = System.Text.Encoding.UTF8.GetString(head) + text;
             using var reader = new StringReader(text);
@@ -283,18 +291,33 @@ internal static class EngineCrashEvidence
                 if (!target.StartsWith("larp_gpu::", StringComparison.Ordinal)) continue;
                 if (message.StartsWith("host pipeline workers: started ") &&
                     Regex.Match(message, @"\bworkers=([0-9]{1,2})\b") is { Success: true } w)
+                {
                     workers = int.Parse(w.Groups[1].Value);
+                    guard ??= false;
+                }
+                if (message.StartsWith("pipelines: AMD shadow guard enabled")) guard = true;
+                if (message.StartsWith("pipeline warm manifest: loaded")) manifest = "loaded";
+                if (message.StartsWith("pipeline warm manifest: made under another")) manifest = "mismatch";
+                if (message.StartsWith("pipeline warm manifest: off")) manifest = "off";
                 if (message.StartsWith("host device: selected ") &&
                     Regex.Match(message, @"\bvram_mb=([0-9]{1,6})\b") is { Success: true } v)
                     vram = int.Parse(v.Groups[1].Value);
                 if (message.StartsWith("pipelines: those of the title's creations")) warming = true;
-                if (message.StartsWith("pipelines: every queued one is made")) warming = false;
+                if (message.StartsWith("pipelines: every queued one is made"))
+                {
+                    warming = false;
+                    cached |= Regex.IsMatch(message, @"\b(?:loaded_with_blob|skipped_with_blob)=[1-9]");
+                }
+                if (message.Contains("the world's load is over") || message.Contains("FSR: dispatched dimensions")) warming = false;
                 if (message.StartsWith("XeFG: waiting")) xefg = "waiting";
                 if (message.StartsWith("XeFG: frame inputs")) xefg = "accepted";
                 if (message.StartsWith("XeFG: SDK reported presented frames") && message.Contains("frames_presented=2")) xefg = "presenting";
                 if (Size.Match(message) is { Success: true } size &&
                     int.TryParse(size.Groups[1].Value, out int x) && int.TryParse(size.Groups[2].Value, out int y))
                     (width, height) = (x, y);
+                if (Render.Match(message) is { Success: true } render)
+                    (renderWidth, renderHeight) = (int.Parse(render.Groups[1].Value), int.Parse(render.Groups[2].Value));
+                if (match.Groups[1].Value == "INFO") continue;
                 if (message.StartsWith("host pipeline: refused") && Refused.Match(message) is { Success: true } r)
                     refused = r.Groups[1].Value;
                 if (message.StartsWith("device removal: "))
@@ -312,7 +335,8 @@ internal static class EngineCrashEvidence
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (warming && (active.Length > 0 || refused != null) && xefg != "presenting") phase = "shader_compilation";
         var evidence = new CrashEvidence(phase, signals.ToArray(), Gpu:
-            new(workers, vram, width, height, xefg, "unknown", cached, refused, active));
+            new(workers, vram, width, height, xefg, "unknown", cached, refused, active,
+                guard, manifest, renderWidth, renderHeight, elapsedSeconds));
         return failure == null ? evidence : WithGpuFailure(evidence, failure);
     }
 }

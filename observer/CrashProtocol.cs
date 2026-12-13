@@ -32,7 +32,7 @@ internal static class GpuJournal
     private static readonly Regex Header = new(@"^unix time ([0-9]{1,12}), process ([0-9]{1,10})$",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    public static string? LastFailure(string profile, long since, int? pid = null)
+    public static string? LastFailure(string profile, long since, int pid)
     {
         try
         {
@@ -55,7 +55,7 @@ internal static class GpuJournal
                 continued = false;
                 if (!match.Success || !long.TryParse(match.Groups[1].Value, out long time) ||
                     time < since || time > now || !int.TryParse(match.Groups[2].Value, out int process) ||
-                    process <= 0 || (pid.HasValue && pid.Value != process)) continue;
+                    process <= 0 || pid != process) continue;
                 string? text = lines.ReadLine();
                 last = text?.StartsWith("larp: host GPU failure: ", StringComparison.Ordinal) == true ? text : null;
                 // FormatMessage can wrap a localized DXGI reason before its HRESULT.

@@ -9,6 +9,7 @@ internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint S
 {
     public string Engine => Vendor == 0x1002 ? "amd" : "nvidia";
     public bool IsNavi31 => Vendor == 0x1002 && Device == 0x744C;
+    public string? DriverVersion { get; init; }
     public bool IsRtx50 => Vendor == 0x10de && System.Text.RegularExpressions.Regex.IsMatch(Name, @"\bGeForce\s+RTX\s+50[0-9]{2}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     public string Key => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
 }
@@ -236,6 +237,18 @@ internal static class Hardware
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetDescription(IntPtr self, out AdapterDescription description);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int CheckInterfaceSupport(IntPtr self, in Guid iid, out ulong version);
+
+    private static string? DriverPackage(IntPtr adapter)
+    {
+        // IDXGIAdapter::CheckInterfaceSupport(IID_IDXGIDevice), as in the AMD cache identity.
+        var iid = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+        if (Method<CheckInterfaceSupport>(adapter, 9)(adapter, in iid, out ulong version) < 0 || version == 0)
+            return null;
+        return FormattableString.Invariant($"{version >> 48}.{(ushort)(version >> 32)}.{(ushort)(version >> 16)}.{(ushort)version}");
+    }
+
     private static T Method<T>(IntPtr instance, int slot) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size));
 
@@ -258,7 +271,8 @@ internal static class Hardware
                     // IDXGIAdapter1::GetDesc1.
                     if (Method<GetDescription>(adapter, 10)(adapter, out var desc) >= 0 &&
                         (desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de)
-                        result.Add(new GraphicsCard(index, desc.Vendor, desc.Device, desc.Subsystem, desc.Name.Trim(), (ulong)desc.DedicatedVideo));
+                        result.Add(new GraphicsCard(index, desc.Vendor, desc.Device, desc.Subsystem, desc.Name.Trim(), (ulong)desc.DedicatedVideo)
+                            { DriverVersion = DriverPackage(adapter) });
                 }
                 finally { Marshal.Release(adapter); }
             }

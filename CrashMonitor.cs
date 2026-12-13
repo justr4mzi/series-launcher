@@ -114,7 +114,7 @@ internal static class CrashMonitor
                 _ => "off"
             };
             var metadata = new CrashBuild(assembly.GetName().Version!.ToString(3), gpu.Engine, engineCommit, packageHash,
-                gameBuild!, Environment.OSVersion.Version.Build, (ushort)gpu.Vendor, (ushort)gpu.Device, FindDriver(gpu),
+                gameBuild!, Environment.OSVersion.Version.Build, (ushort)gpu.Vendor, (ushort)gpu.Device, gpu.DriverVersion ?? FindDriver(gpu),
                 upscaler, frameGeneration, config.MenyooEnabled, game.Environment.EnvironmentValue("LARP_ASYNC_PIPELINES") == "1",
                 game.Environment.EnvironmentValue("LARP_D3D12_DRED") == "1");
             if (!LauncherFiles.IsolatedProfile) RegisterRecovery();

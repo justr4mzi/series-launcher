@@ -23,7 +23,6 @@ public partial class MainWindow : Window
 {
     private static readonly int[] TorrentConnectionLimits = { 100, 200, 300, 500 };
     private Preferences saved = LauncherFiles.Load();
-    private bool automaticCompatibility;
     private string gameFolder = "";
     private bool ready;
     private bool busy;
@@ -105,11 +104,7 @@ public partial class MainWindow : Window
                 new GraphicsChoice("NVIDIA", cards.FirstOrDefault(c => c.Engine == "nvidia"))
             };
             Gpu.ItemsSource = choices;
-            if (choices[0].Card is { IsNavi31: true } radeon)
-            {
-                automaticCompatibility = LauncherFiles.UseCompatibility(radeon, saved with { Navi31Compatibility = null });
-                Navi31Compatibility.IsChecked = saved.Navi31Compatibility ?? automaticCompatibility;
-            }
+            Navi31Compatibility.IsChecked = saved.Navi31Compatibility ?? true;
             Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card is not null && (c.Card.Engine == saved.Gpu || c.Card.Key == saved.Gpu)) ??
                                choices.FirstOrDefault(c => c.Card == cards.FirstOrDefault() && c.Card is not null) ?? choices[0];
             var monitorNames = Hardware.MonitorNames();
@@ -690,8 +685,7 @@ public partial class MainWindow : Window
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
-                Navi31Compatibility = gpu.IsNavi31 && Navi31Compatibility.IsChecked != automaticCompatibility
-                    ? Navi31Compatibility.IsChecked : gpu.IsNavi31 ? null : saved.Navi31Compatibility,
+                Navi31Compatibility = gpu.IsNavi31 ? Navi31Compatibility.IsChecked : saved.Navi31Compatibility,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,

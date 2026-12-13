@@ -202,11 +202,6 @@ internal static class LauncherFiles
         return false;
     }
 
-    public static bool UseCompatibility(GraphicsCard gpu, Preferences config) =>
-        gpu.IsNavi31 && (config.Navi31Compatibility ??
-            Diagnostics.GpuJournal.LastFailure(Root, DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeSeconds())
-                ?.Contains("0x887A0020", StringComparison.OrdinalIgnoreCase) == true);
-
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
@@ -279,14 +274,10 @@ internal static class LauncherFiles
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
-            bool recovery = UseCompatibility(gpu, config);
-            if (recovery)
-            {
-                // Navi 31: the same eight RT shadow PSOs were compiling concurrently
-                // at both driver internal errors. Serialize warmup without skipping any.
-                env["LARP_PRELOAD_THREADS"] = "1";
-                env["LARP_WORKER_STACK_MB"] = "32";
-            }
+            // Protect the first launch too. Only the eight affected compute PSOs
+            // share a slot; leave worker sizing and all other pipelines automatic.
+            if (gpu.IsNavi31 && config.Navi31Compatibility != false)
+                env["LARP_AMD_SHADOW_GUARD"] = "1";
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
             env["LARP_UPSCALER"] = "fsr";

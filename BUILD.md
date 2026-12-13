@@ -11,6 +11,8 @@ Le patch NVIDIA intègre le correctif [LarpCity #5365 de HolyRoses](https://gith
 
 La v1.4.6 adapte aussi au moteur AMD la gestion des tampons temporaires, des transferts, des blocs de textures et des descripteurs de VODKA 0.7.0. Voir `docs/kbm-port.md` dans les sources AMD pour les références.
 
+La v1.4.7 ajoute au moteur AMD une file protégée pour huit variantes d’ombres (`LARP_AMD_SHADOW_GUARD=1`, activée par défaut sur `1002:744C`). La limite de threads habituelle reste indépendante de cette option. Le test `shadow_guard_keeps_other_workers_busy_and_recovers_after_a_lost_worker` vérifie les demandes prioritaires, le travail parallèle et la récupération après perte d’un worker.
+
 Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 
 ```powershell
@@ -18,6 +20,8 @@ dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
   -p:EnableCompressionInSingleFile=true -p:PrivateAssets=true -o publish
 ```
+
+Pour vérifier la lecture des erreurs GPU et le filtrage des rapports sans connexion au service, exécuter `dotnet run --project observer/tests/Replay.csproj -c Release`.
 
 Pour inclure le superviseur de crash, compiler d’abord `observer/CrashObserver.csproj` et passer son EXE au projet principal :
 

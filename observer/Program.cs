@@ -152,8 +152,14 @@ async Task RecoverAndDeliver(CrashReports store)
     }
 }
 
-CrashEvidence ReadEvidence(CrashSession session, WindowsBoot? boot) =>
-    WindowsCrashEvidence.AddSystemSignals(session, boot, EngineCrashEvidence.ReadTail(LogPath(session.Id), session.Phase));
+CrashEvidence ReadEvidence(CrashSession session, WindowsBoot? boot)
+{
+    double seconds = (DateTime.UtcNow - session.StartedUtc).TotalSeconds;
+    // A reboot does not tell us when the process stopped.
+    int? elapsed = boot == null && seconds is >= 0 and <= 604800 ? (int)seconds : null;
+    var evidence = EngineCrashEvidence.ReadTail(LogPath(session.Id), session.Phase, elapsed);
+    return WindowsCrashEvidence.AddSystemSignals(session, boot, evidence);
+}
 
 string LogPath(Guid id) => Path.Combine(logDirectory, id.ToString("N") + ".log");
 
