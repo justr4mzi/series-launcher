@@ -17,6 +17,8 @@ En v1.4.8, utiliser les sources AMD de cette version : le mode automatique Navi 
 
 En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir des fichiers `shaders/replace/*.compute.views` (64 dans cette version). Conserver le répertoire des sources de shaders pendant la compilation. Le test `navi31_second_failure_group_drains_after_ordinary_work` reproduit le groupe du rapport v1.4.8.
 
+La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
+
 Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d'habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 
 ```powershell
