@@ -18,7 +18,7 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool? Navi31Compatibility = null)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -274,9 +274,8 @@ internal static class LauncherFiles
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
-            // Protect the first launch too. Only the eight affected compute PSOs
-            // share a slot; leave worker sizing and all other pipelines automatic.
-            if (gpu.IsNavi31 && config.Navi31Compatibility != false)
+            // Navi 31: drain bulk jobs before the RT group.
+            if (gpu.IsNavi31)
                 env["LARP_AMD_SHADOW_GUARD"] = "1";
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";

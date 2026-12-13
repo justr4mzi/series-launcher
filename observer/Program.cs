@@ -89,6 +89,9 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
         Task exit = engineProcess.WaitForExitAsync();
         if (session is not null && store is not null)
         {
+            session = session with { Pid = engineProcess.Id };
+            try { store.SaveSession(session); }
+            catch (Exception ex) when (LocalFailure(ex)) { }
             string? progress = launch.Environment.EnvironmentValue("LARP_LAUNCHER_SHADER_PROGRESS");
             while (true)
             {
@@ -112,12 +115,6 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
         if (session is not null && store is not null)
         {
             var evidence = code == 0 ? new CrashEvidence(session.Phase, []) : ReadEvidence(session, null);
-            if (unchecked((uint)code) == 0x887A0005 && session.Build.Engine == "amd")
-            {
-                long since = new DateTimeOffset(session.StartedUtc).ToUnixTimeSeconds();
-                if (GpuJournal.LastFailure(profile, since, engineProcess.Id) is { } failure)
-                    evidence = EngineCrashEvidence.WithGpuFailure(evidence, failure);
-            }
             store.ObserveExit(session, code, evidence);
             await RecoverAndDeliver(store);
         }
@@ -158,6 +155,12 @@ CrashEvidence ReadEvidence(CrashSession session, WindowsBoot? boot)
     // A reboot does not tell us when the process stopped.
     int? elapsed = boot == null && seconds is >= 0 and <= 604800 ? (int)seconds : null;
     var evidence = EngineCrashEvidence.ReadTail(LogPath(session.Id), session.Phase, elapsed);
+    if (session.Pid > 0 && session.Build.Engine == "amd")
+    {
+        var records = GpuJournal.Read(profile, new DateTimeOffset(session.StartedUtc).ToUnixTimeSeconds(),
+            session.Pid, new DateTimeOffset(boot?.StartedUtc ?? DateTime.UtcNow).ToUnixTimeSeconds());
+        evidence = EngineCrashEvidence.WithJournal(evidence, records);
+    }
     return WindowsCrashEvidence.AddSystemSignals(session, boot, evidence);
 }
 

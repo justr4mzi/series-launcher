@@ -43,8 +43,26 @@ try
     store.ObserveExit(new(id, null, DateTime.UtcNow, build), unchecked((int)0x887A0005), evidence);
     string body = File.ReadAllText(Path.Combine(root.FullName, $"{id:N}.report"));
     using var json = JsonDocument.Parse(body);
-    Require(json.RootElement.GetProperty("schema").GetInt32() == 2 && !body.Contains("PRIVATE") &&
+    Require(json.RootElement.GetProperty("schema").GetInt32() == 3 && !body.Contains("PRIVATE") &&
         !body.Contains("larp_gpu") && !body.Contains("erreur interne"), "Unexpected report contents");
+    File.AppendAllText(Path.Combine(title.FullName, "crashes.log"),
+        $"unix time {since + 2}, process 44\nlarp: panic on thread \"PRIVATE\": panicked at C:\\PRIVATE\\panicking.rs:225:5:\n" +
+        "panic in a function that cannot unwind\npanic stack: Grand Theft Auto 6.exe+0x34 < PRIVATE.dll+0x567 < amdxc64.dll+0x12\n" +
+        $"unix time {since + 3}, process 45\n{failure}\n");
+    File.WriteAllLines(path, [
+        $"{stamp} INFO larp_gpu::pipeline::make: pipelines: those of the title's creations in earlier runs are queued queued=88802",
+        $"{stamp} INFO larp_gpu::pipeline::make: pipelines: shadow variant worker=3 shader=c2d3fdeffa839418",
+        $"{stamp} INFO larp_gpu::fsr: FSR: overriding upscaler version selected=4.1.2 PRIVATE",
+        $"{stamp} INFO larp_gpu::frame: frame interval: asked by the title"
+    ]);
+    var panic = EngineCrashEvidence.WithJournal(EngineCrashEvidence.ReadTail(path, "game_window"),
+        GpuJournal.Read(root.FullName, since, 44, since + 8));
+    Require(panic is { Phase: "shader_compilation", DxgiReason: null, Gpu.CompilingCompute: ["c2d3fdeffa839418"],
+        Logs: { Journal: ["panic_cannot_unwind", "site:panicking:225:5"], Stack: ["engine:34", "amd_driver:12"],
+        Engine: [_, _, "0:fsr_start:4.1.2", "0:frame_interval"] } } && !JsonSerializer.Serialize(panic).Contains("PRIVATE"),
+        "Panic, stack filtering or unfinished shadow");
+    File.AppendAllText(path, $"{stamp} INFO larp_gpu::pipeline::make: pipelines: shadow complete worker=3 shader=c2d3fdeffa839418\n");
+    Require(EngineCrashEvidence.ReadTail(path, "game_window").Gpu?.CompilingCompute.Length == 0, "Stale shadow");
     Console.WriteLine("Session isolation, multiline DXGI, compilation context and report filtering passed.");
 }
 finally { root.Delete(true); }

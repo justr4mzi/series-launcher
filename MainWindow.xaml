@@ -207,9 +207,6 @@
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
-                              <CheckBox x:Name="Navi31Compatibility" Visibility="Collapsed" Foreground="#FFF5FC"
-                                        Content="Compilation prudente RX 7900" Margin="0,2,0,10"
-                                        ToolTip="Compile séparément huit shaders d’ombres pour limiter les erreurs du pilote. Les autres shaders continuent à compiler en parallèle." />
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
                                   <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
                                   <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />

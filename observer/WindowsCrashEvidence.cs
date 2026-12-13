@@ -59,6 +59,32 @@ internal static class WindowsCrashEvidence
             }
         }
         catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException or SecurityException or System.Xml.XmlException) { }
+        if (session.Pid > 0 && evidence.Logs is { } logs)
+        {
+            string appQuery = "*[System[Provider[@Name='Application Error'] and EventID=1000 and " +
+                $"TimeCreated[@SystemTime >= '{sinceTime}' and @SystemTime <= '{untilTime}']]]";
+            try
+            {
+                using var reader = new EventLogReader(new EventLogQuery("Application", PathType.LogName, appQuery) { ReverseDirection = true });
+                for (int count = 0; count < 48; count++)
+                {
+                    using var record = reader.ReadEvent();
+                    if (record == null) break;
+                    var xml = XElement.Parse(record.ToXml());
+                    string? Field(string key) => xml.Descendants(xml.Name.Namespace + "Data")
+                        .FirstOrDefault(e => (string?)e.Attribute("Name") == key)?.Value;
+                    string pid = Field("ProcessId") ?? "";
+                    bool hex = pid.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+                    if (!int.TryParse(hex ? pid[2..] : pid, hex ? NumberStyles.HexNumber : NumberStyles.None,
+                        CultureInfo.InvariantCulture, out int id) || id != session.Pid) continue;
+                    if (!string.Equals(Field("AppName"), session.Build.Engine == "amd" ? CrashProtocol.EngineName :
+                        CrashProtocol.VodkaEngineName, StringComparison.OrdinalIgnoreCase)) continue;
+                    evidence = evidence with { Logs = logs with { WindowsModule = EngineCrashEvidence.Module(Field("ModuleName") ?? "") } };
+                    break;
+                }
+            }
+            catch (Exception ex) when (ex is EventLogException or UnauthorizedAccessException or SecurityException or System.Xml.XmlException) { }
+        }
         return evidence with { Signals = signals.ToArray(), Bugcheck = bugcheck };
     }
 

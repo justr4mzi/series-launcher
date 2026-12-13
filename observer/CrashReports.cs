@@ -11,14 +11,17 @@ internal sealed record GpuContext(int? Workers, int? VramMb, int? Width, int? He
     string Dred, bool CachedPipelineSeen, string? RefusedCompute, string[] CompilingCompute,
     bool? ShadowGuard, string Manifest, int? RenderWidth, int? RenderHeight, int? ElapsedSeconds);
 
+internal sealed record SessionLogs(string[] Engine, string[] Journal, string[] Stack, string? WindowsModule = null);
+
 internal sealed record CrashEvidence(
     string Phase, string[] Signals, uint? DxgiReason = null, uint? Bugcheck = null, string? ShaderHash = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GpuContext? Gpu = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] GpuContext? Gpu = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SessionLogs? Logs = null);
 
 internal sealed record CrashReport(
     int Schema, Guid Id, CrashBuild Build, string Outcome, uint? ExitCode, CrashEvidence Evidence);
 
-internal sealed record CrashSession(Guid Id, string? BootId, DateTime StartedUtc, CrashBuild Build, string Phase = "starting");
+internal sealed record CrashSession(Guid Id, string? BootId, DateTime StartedUtc, CrashBuild Build, string Phase = "starting", int Pid = 0);
 
 internal sealed class CrashReports
 {
@@ -140,7 +143,8 @@ internal sealed class CrashReports
 
     private void Complete(CrashSession session, string outcome, uint? exitCode, CrashEvidence evidence)
     {
-        Write(PathFor(session.Id, "report"), new CrashReport(evidence.Gpu == null ? 1 : 2, session.Id, session.Build, outcome, exitCode, evidence));
+        int schema = evidence.Logs != null ? 3 : evidence.Gpu != null ? 2 : 1;
+        Write(PathFor(session.Id, "report"), new CrashReport(schema, session.Id, session.Build, outcome, exitCode, evidence));
         File.Delete(PathFor(session.Id, "session"));
     }
 
@@ -229,6 +233,61 @@ internal static class EngineCrashEvidence
     private static readonly Regex Size = new(@"output=\[([0-9]{1,5}), ([0-9]{1,5})\]");
     private static readonly Regex Render = new(@"render=\[([0-9]{1,5}), ([0-9]{1,5})\]");
 
+    // Reconstruct diagnostic records from a fixed vocabulary. Never forward a
+    // line, path, arbitrary DLL name, register dump or absolute stack address.
+    internal static string Module(string name) => name.ToLowerInvariant() switch
+    {
+        "grand theft auto 6.exe" or "serieslauncher.vodka.exe" or "larp.exe" => "engine",
+        "amdxc64.dll" or "amdxx64.dll" or "atidxx64.dll" => "amd_driver",
+        "amd_fidelityfx_upscaler_dx12.dll" or "amd_fidelityfx_loader_dx12.dll" => "fsr",
+        "nvwgf2umx.dll" => "nv_driver",
+        "d3d12.dll" or "d3d12core.dll" => "d3d12",
+        "dxgi.dll" => "dxgi",
+        "libxess_fg.dll" or "libxess.dll" => "xess",
+        "sdl3.dll" => "sdl",
+        "ucrtbase.dll" or "vcruntime140.dll" or "vcruntime140_1.dll" => "crt",
+        "kernel32.dll" or "kernelbase.dll" or "ntdll.dll" => "windows",
+        var s when Regex.IsMatch(s, @"^larp-image-[0-9a-f]{16}\.dll$") => "title",
+        _ => "other"
+    };
+
+    public static CrashEvidence WithJournal(CrashEvidence evidence, string[] records)
+    {
+        if (evidence.Logs is not { } logs) return evidence;
+        var journal = new List<string>();
+        var frames = new List<string>();
+        foreach (var record in records)
+        {
+            string first = record.Split('\n', 2)[0];
+            if (first.StartsWith("larp: host GPU failure: "))
+            {
+                journal.Add("gpu_failure");
+                evidence = WithGpuFailure(evidence, record.Replace('\n', ' '));
+                continue;
+            }
+            if (first.StartsWith("larp: panic on thread "))
+            {
+                journal.Add(record.Contains("panic in a function that cannot unwind") ? "panic_cannot_unwind" :
+                    record.Contains("index out of bounds") ? "panic_bounds" :
+                    record.Contains("called `Result::unwrap()") ? "panic_unwrap" : "panic");
+                var location = Regex.Match(first, @"[\\/]([a-z_]+)\.rs:([0-9]{1,6}):([0-9]{1,4}):$");
+                if (location.Success && location.Groups[1].Value is "panicking" or "draw" or "make" or "host" or "fsr" or "shader_replace" or "kernel" or "frame")
+                    journal.Add($"site:{location.Groups[1].Value}:{location.Groups[2].Value}:{location.Groups[3].Value}");
+            }
+            else if (first.StartsWith("host abort (")) journal.Add("host_abort");
+            else if (Regex.Match(first, @"^larp: unhandled exception 0x([a-fA-F0-9]{8})\b") is { Success: true } exception)
+                journal.Add("exception:" + exception.Groups[1].Value.ToLowerInvariant());
+            else continue;
+            foreach (Match frame in Regex.Matches(record, @"(?i)(Grand Theft Auto 6\.exe|[a-z0-9_.-]{1,80}\.(?:dll|exe))\+0x([0-9a-f]{1,8})\b"))
+            {
+                if (frames.Count >= 32) break;
+                string module = Module(frame.Groups[1].Value);
+                if (module != "other") frames.Add(module + ":" + frame.Groups[2].Value.ToLowerInvariant());
+            }
+        }
+        return evidence with { Logs = logs with { Journal = journal.ToArray(), Stack = frames.ToArray() } };
+    }
+
     public static CrashEvidence WithGpuFailure(CrashEvidence evidence, string message)
     {
         var match = DeviceReason.Match(message);
@@ -255,6 +314,9 @@ internal static class EngineCrashEvidence
         string xefg = "unknown", manifest = "unknown";
         bool? guard = null;
         string[] active = [];
+        var trace = new Queue<string>();
+        var shadows = new SortedSet<string>(StringComparer.Ordinal);
+        DateTimeOffset? start = null;
         try
         {
             const int tailLimit = 256 * 1024;
@@ -288,7 +350,36 @@ internal static class EngineCrashEvidence
                 if (!match.Success) continue;
                 string target = match.Groups[2].Value;
                 string message = match.Groups[3].Value;
+                if (DateTimeOffset.TryParse(line.Split(' ', 2)[0], out var time)) start ??= time;
+                void Note(string code)
+                {
+                    long ms = start == null ? 0 : Math.Clamp((long)(time - start.Value).TotalMilliseconds, 0, 999999999);
+                    if (trace.Count >= 72) trace.Dequeue();
+                    trace.Enqueue($"{ms}:{code}");
+                }
+                if (match.Groups[1].Value != "INFO")
+                {
+                    string area = target.Split(':')[0] switch { "larp_gpu" => "gpu", "larp_hle" => "hle", "larp_loader" => "loader", _ => "other" };
+                    Note((match.Groups[1].Value == "ERROR" ? "error:" : "warn:") + area);
+                }
                 if (!target.StartsWith("larp_gpu::", StringComparison.Ordinal)) continue;
+                if (Regex.Match(message, @"^pipelines: shadow (variant|complete) worker=([0-9]{1,3}) shader=([0-9a-f]{16})\b") is { Success: true } shadow)
+                {
+                    string hash = shadow.Groups[3].Value;
+                    if (shadow.Groups[1].Value == "variant") shadows.Add(hash);
+                    else shadows.Remove(hash);
+                    Note($"shadow_{shadow.Groups[1].Value}:{shadow.Groups[2].Value}:{hash}");
+                }
+                if (Regex.Match(message, "^shader replaced hash=\"([0-9a-f]{16})\"") is { Success: true } replacement)
+                    Note("replace:" + replacement.Groups[1].Value);
+                if (message.StartsWith("FSR: overriding") && Regex.Match(message, @"\bselected=([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\b") is { Success: true } fsr)
+                    Note("fsr_start:" + fsr.Groups[1].Value);
+                if (message.StartsWith("FSR: the title's upscaler context made")) Note("fsr_ready");
+                if (message.StartsWith("frame interval:")) Note("frame_interval");
+                if (message.StartsWith("the driver's compiler crashed")) Note("compiler_crash");
+                if (message.StartsWith("pipelines: AMD shadow guard enabled mode=drain")) Note("guard_drain");
+                if (message.StartsWith("pipelines: those of the title") && Regex.Match(message, @"\bqueued=([0-9]{1,9})\b") is { Success: true } queued)
+                    Note("queued:" + queued.Groups[1].Value);
                 if (message.StartsWith("host pipeline workers: started ") &&
                     Regex.Match(message, @"\bworkers=([0-9]{1,2})\b") is { Success: true } w)
                 {
@@ -305,6 +396,8 @@ internal static class EngineCrashEvidence
                 if (message.StartsWith("pipelines: those of the title's creations")) warming = true;
                 if (message.StartsWith("pipelines: every queued one is made"))
                 {
+                    Note("ready");
+                    shadows.Clear();
                     warming = false;
                     cached |= Regex.IsMatch(message, @"\b(?:loaded_with_blob|skipped_with_blob)=[1-9]");
                 }
@@ -333,10 +426,11 @@ internal static class EngineCrashEvidence
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        if (warming && (active.Length > 0 || refused != null) && xefg != "presenting") phase = "shader_compilation";
+        if (warming) active = active.Concat(shadows).Distinct().Take(32).ToArray();
+        if (warming && xefg != "presenting") phase = "shader_compilation";
         var evidence = new CrashEvidence(phase, signals.ToArray(), Gpu:
             new(workers, vram, width, height, xefg, "unknown", cached, refused, active,
-                guard, manifest, renderWidth, renderHeight, elapsedSeconds));
+                guard, manifest, renderWidth, renderHeight, elapsedSeconds), Logs: new(trace.ToArray(), [], []));
         return failure == null ? evidence : WithGpuFailure(evidence, failure);
     }
 }

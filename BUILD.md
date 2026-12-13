@@ -13,7 +13,9 @@ La v1.4.6 adapte aussi au moteur AMD la gestion des tampons temporaires, des tra
 
 La v1.4.7 ajoute au moteur AMD une file protégée pour huit variantes d’ombres (`LARP_AMD_SHADOW_GUARD=1`, activée par défaut sur `1002:744C`). La limite de threads habituelle reste indépendante de cette option. Le test `shadow_guard_keeps_other_workers_busy_and_recovers_after_a_lost_worker` vérifie les demandes prioritaires, le travail parallèle et la récupération après perte d’un worker.
 
-Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d’habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
+En v1.4.8, utiliser les sources AMD de cette version : le mode automatique Navi 31 diffère les variantes d’ombres jusqu’à la fin des autres travaux des workers et conserve `LARP_FSR_VERSION=4.1.2`. Le superviseur produit des rapports v3. Déployer un collecteur compatible v1 à v3 avant de publier le lanceur.
+
+Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d'habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 
 ```powershell
 dotnet publish Launcher.csproj -c Release -r win-x64 --self-contained true `
