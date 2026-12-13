@@ -15,6 +15,8 @@ La v1.4.7 ajoute au moteur AMD une file protégée pour huit variantes d’ombre
 
 En v1.4.8, utiliser les sources AMD de cette version : le mode automatique Navi 31 diffère les variantes d’ombres jusqu’à la fin des autres travaux des workers et conserve `LARP_FSR_VERSION=4.1.2`. Le superviseur produit des rapports v3. Déployer un collecteur compatible v1 à v3 avant de publier le lanceur.
 
+En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir des fichiers `shaders/replace/*.compute.views` (64 dans cette version). Conserver le répertoire des sources de shaders pendant la compilation. Le test `navi31_second_failure_group_drains_after_ordinary_work` reproduit le groupe du rapport v1.4.8.
+
 Utiliser le SDK .NET 8 sur Windows. Les paquets des moteurs incluent leurs licences. Les fichiers d'habillage `gta.ico`, `logo-download.png`, `poster.jpg` et `trailer.mp4` sont fournis localement et ne sont pas suivis par Git.
 
 ```powershell
