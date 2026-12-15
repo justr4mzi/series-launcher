@@ -1206,6 +1206,277 @@ index d8ccca8..86979d7 100644
      },
      Setting {
          key: "sync_interval",
+diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
+index 9c015e2..32a569d 100644
+--- a/crates/larp-gpu/src/cardmem.rs
++++ b/crates/larp-gpu/src/cardmem.rs
+@@ -197,7 +197,7 @@ fn refresh_look(l: &mut Look) {
+     l.placed = 0;
+     (l.frame, l.at) = (frame, Some(Instant::now()));
+     add(LOOKS, 1);
+-    if l.figures.is_some_and(|f| f.used > f.target()) {
++    if l.figures.is_some_and(|f| f.budget != 0 && f.used > f.target()) {
+         add(LOOKS_OVER, 1);
+     }
+ }
+@@ -466,7 +466,10 @@ pub(crate) fn pressure_tick(frame: u64) {
+     let (p, seen, window) = &mut *g;
+     let delta = seen.sample(budget_total, space_total);
+     let refused = delta.budget.saturating_add(delta.space);
+-    let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
++    // A zero budget is not a valid pressure sample. Do not shrink the title's
++    // elastic pool on this sample; real allocator refusals remain visible.
++    let next_budget = card.filter(|f| f.budget != 0)
++        .and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
+     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
+     let shortage = shortage(refused, delta.space, budget, next_budget);
+diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
+index 03f0fe2..d4ea3db 100644
+--- a/crates/larp-gpu/src/descriptor.rs
++++ b/crates/larp-gpu/src/descriptor.rs
+@@ -46,6 +46,12 @@ pub(crate) struct HeapDesc {
+     nodes: u32,
+ }
+ 
++impl HeapDesc {
++    fn shader_visible(&self) -> bool {
++        self.flags & SHADER_VISIBLE != 0 && matches!(self.kind, VIEWS_KIND | SAMPLERS)
++    }
++}
++
+ /// Newer titles (the title) pass the description followed by
+ /// memory of their own for the descriptors: an address and its size in
+ /// bytes, or a null address to have the heap allocate (inferred from the
+@@ -89,8 +95,7 @@ impl Heap {
+         if let Some(h) = self.host.get() {
+             return h.as_deref();
+         }
+-        if self.desc.flags & SHADER_VISIBLE == 0 || !matches!(self.desc.kind, VIEWS_KIND | SAMPLERS)
+-        {
++        if !self.desc.shader_visible() {
+             return None;
+         }
+         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+@@ -153,7 +158,24 @@ pub(crate) fn test_view_heap() -> Box<Heap> {
+ /// Shader-visible heaps by address range, for mirroring descriptor writes:
+ /// start, end, heap. Changed when a heap is made or dropped, and held by
+ /// [`release_dynamic`] over its use of one.
+-static SHADER_HEAPS: std::sync::RwLock<Vec<(u64, u64, usize)>> = std::sync::RwLock::new(Vec::new());
++static SHADER_HEAPS: ShaderHeaps = ShaderHeaps {
++    ranges: std::sync::RwLock::new(Vec::new()),
++    generation: std::sync::atomic::AtomicU64::new(0),
++};
++
++type HeapRanges = Vec<(u64, u64, usize)>;
++
++#[derive(Default)]
++struct ShaderHeaps {
++    ranges: std::sync::RwLock<HeapRanges>,
++    generation: std::sync::atomic::AtomicU64,
++}
++
++#[derive(Default)]
++struct HeapSnapshot {
++    ranges: HeapRanges,
++    generation: u64,
++}
+ 
+ /// A reset can run while the title destroys a descriptor heap. Pin just
+ /// the host heap for the scan, without reading through a title pointer or
+@@ -171,34 +193,63 @@ pub(crate) fn unmake_reset_views(keys: &std::collections::HashSet<u64>) -> u32 {
+     heaps.into_iter().map(|(start, heap)| heap.unmake_reset_views(start, step, keys)).sum()
+ }
+ 
+-/// [`SHADER_HEAPS`] as of its last change, for [`shader_slot`]: every
+-/// recording thread asks at every descriptor the title writes, and a lock's
+-/// count, even one only read, is a line of memory they pass between them. A
+-/// list is published whole and stays for the run (a reader may be in it):
+-/// one for each heap made or dropped, a few a run. A reader in an older
+-/// list may find a heap dropped since, where the lock had the drop wait for
+-/// it: only for a descriptor the title writes into a heap it is releasing,
+-/// whose callers used the heap past the lock as well.
+-static SHADER_HEAPS_READ: std::sync::atomic::AtomicPtr<Vec<(u64, u64, usize)>> =
+-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
++impl ShaderHeaps {
++    fn read(&self) -> std::sync::RwLockReadGuard<'_, HeapRanges> {
++        self.ranges.read().unwrap_or_else(|e| e.into_inner())
++    }
+ 
+-/// Changes [`SHADER_HEAPS`] by `f` and publishes it.
+-fn shader_heaps_change(f: impl FnOnce(&mut Vec<(u64, u64, usize)>)) {
+-    let mut heaps = SHADER_HEAPS.write().unwrap_or_else(|e| e.into_inner());
+-    f(&mut heaps);
+-    let read = Box::leak(Box::new(heaps.clone()));
+-    SHADER_HEAPS_READ.store(read, std::sync::atomic::Ordering::Release);
++    fn change(&self, f: impl FnOnce(&mut HeapRanges)) {
++        use std::sync::atomic::Ordering;
++        let mut ranges = self.ranges.write().unwrap_or_else(|e| e.into_inner());
++        f(&mut ranges);
++        let next = self.generation.load(Ordering::Relaxed).saturating_add(1);
++        self.generation.store(next, Ordering::Release);
++    }
++
++    /// Each recording thread reuses one buffer. Take the read lock only on
++    /// a change, keeping the lock's reader count off the descriptor write path.
++    fn find(&self, handle: u64, snapshot: &mut HeapSnapshot) -> Option<usize> {
++        use std::sync::atomic::Ordering;
++        let generation = self.generation.load(Ordering::Acquire);
++        // Never let a generation wrap and validate a stale heap address.
++        if snapshot.generation != generation || generation == u64::MAX {
++            self.refresh(snapshot);
++        }
++        containing_heap(&snapshot.ranges, handle)
++    }
++
++    // Copy the ranges and their generation under the same lock. A writer
++    // may already have advanced beyond the generation we saw in find.
++    #[cold]
++    fn refresh(&self, snapshot: &mut HeapSnapshot) {
++        let ranges = self.read();
++        snapshot.ranges.clone_from(&ranges);
++        snapshot.generation = self.generation.load(std::sync::atomic::Ordering::Relaxed);
++    }
+ }
+ 
+-/// The shader-visible heap holding `handle`, and the descriptor's index.
+-fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
+-    // SAFETY: null, or a list published for the run.
+-    let heaps = unsafe { SHADER_HEAPS_READ.load(std::sync::atomic::Ordering::Acquire).as_ref() }?;
+-    let &(_, _, at) = heaps
++fn containing_heap(ranges: &[(u64, u64, usize)], handle: u64) -> Option<usize> {
++    let &(_, _, at) = ranges
+         .iter()
+         .find(|&&(start, end, _)| (start..end).contains(&handle))?;
+-    // SAFETY: a heap is in the list until it is dropped, and the title
+-    // writes no descriptor into a heap it is releasing ([`SHADER_HEAPS_READ`]).
++    Some(at)
++}
++
++/// The shader-visible heap holding `handle`, and the descriptor's index.
++fn shader_slot<'a>(handle: u64) -> Option<(&'a Heap, u32)> {
++    thread_local! {
++        static LOCAL: std::cell::RefCell<HeapSnapshot> = const {
++            std::cell::RefCell::new(HeapSnapshot { ranges: Vec::new(), generation: 0 })
++        };
++    }
++    let at = LOCAL
++        .try_with(|local| SHADER_HEAPS.find(handle, &mut local.borrow_mut()))
++        .unwrap_or_else(|_| {
++            // Thread-local destruction may already have run.
++            containing_heap(&SHADER_HEAPS.read(), handle)
++        })?;
++    // SAFETY: the snapshot copies addresses only. As before, callers must
++    // keep the heap live throughout access to its descriptors.
+     let heap = unsafe { &*(at as *const Heap) };
+     Some((heap, heap.index(handle)?))
+ }
+@@ -341,7 +392,7 @@ pub(crate) fn unmake_shown(handle: u64, texture: &windows::Win32::Graphics::Dire
+ /// Gives back dynamic slots of the host heap behind the title heap at
+ /// `heap`, if that heap still exists.
+ pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {
+-    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
++    let heaps = SHADER_HEAPS.read();
+     if heaps.iter().any(|&(_, _, h)| h == heap)
+         // SAFETY: registered heaps are live (removed when dropped).
+         && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
+@@ -352,8 +403,10 @@ pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {
+ 
+ impl Drop for Heap {
+     fn drop(&mut self) {
+-        let at = std::ptr::from_ref::<Heap>(self) as usize;
+-        shader_heaps_change(|heaps| heaps.retain(|&(_, _, h)| h != at));
++        if self.desc.shader_visible() {
++            let at = std::ptr::from_ref::<Heap>(self) as usize;
++            SHADER_HEAPS.change(|heaps| heaps.retain(|&(_, _, h)| h != at));
++        }
+         // Both caches are keyed by the HostHeap's address, which a later
+         // Box<Heap> may reuse. Drop them before this heap's fields go.
+         if let Some(Some(host)) = self.host.get() {
+@@ -2048,7 +2101,7 @@ pub(crate) extern "system" fn create_heap(
+             Err(hr) => return hr,
+         }
+     };
+-    let visible = desc.flags & SHADER_VISIBLE != 0 && matches!(desc.kind, VIEWS_KIND | SAMPLERS);
++    let visible = desc.shader_visible();
+     let heap = Box::new(Heap {
+         object: Object::new(&FUNCTIONS),
+         desc,
+@@ -2059,7 +2112,7 @@ pub(crate) extern "system" fn create_heap(
+     });
+     if visible {
+         let at = std::ptr::from_ref::<Heap>(&heap) as usize;
+-        shader_heaps_change(|heaps| heaps.push((start, start + size, at)));
++        SHADER_HEAPS.change(|heaps| heaps.push((start, start + size, at)));
+     }
+     object::hand_out(DESCRIPTOR_HEAP, heap, iid, &HEAP_IIDS, out)
+ }
+@@ -2094,6 +2147,65 @@ static FUNCTIONS: Table<24> = {
+     Table(f)
+ };
+ 
++#[cfg(test)]
++mod shader_heap_tests {
++    use super::*;
++
++    #[test]
++    fn only_shader_visible_views_and_samplers_enter_the_registry() {
++        for kind in 0..4 {
++            for flags in [0, 2, SHADER_VISIBLE, SHADER_VISIBLE | 2] {
++                let desc = HeapDesc {
++                    kind,
++                    count: 1,
++                    flags,
++                    nodes: 0,
++                };
++                assert_eq!(desc.shader_visible(), kind < 2 && flags & 1 != 0);
++            }
++        }
++    }
++
++    #[test]
++    fn refresh_reuses_storage_and_preserves_first_match_and_bounds() {
++        let heaps = ShaderHeaps::default();
++        let mut snapshot = HeapSnapshot::default();
++        assert_eq!(heaps.find(32, &mut snapshot), None);
++        heaps.change(|ranges| ranges.extend([(32, 96, 1), (64, 128, 2)]));
++        assert_eq!(heaps.find(31, &mut snapshot), None);
++        assert_eq!(heaps.find(32, &mut snapshot), Some(1));
++        assert_eq!(heaps.find(95, &mut snapshot), Some(1));
++        assert_eq!(heaps.find(96, &mut snapshot), Some(2));
++        assert_eq!(heaps.find(128, &mut snapshot), None);
++
++        let storage = snapshot.ranges.as_ptr();
++        std::thread::scope(|s| {
++            s.spawn(|| heaps.change(|ranges| ranges.retain(|&(_, _, at)| at != 1)));
++        });
++        assert_eq!(heaps.find(32, &mut snapshot), None);
++        assert_eq!(heaps.find(64, &mut snapshot), Some(2));
++        heaps.change(|ranges| ranges.clear());
++        assert_eq!(heaps.find(64, &mut snapshot), None);
++        heaps.change(|ranges| ranges.push((32, 96, 3)));
++        assert_eq!(heaps.find(64, &mut snapshot), Some(3));
++        assert_eq!(snapshot.ranges.as_ptr(), storage);
++    }
++
++    #[test]
++    fn saturated_generation_never_reuses_a_stale_address() {
++        let mut heaps = ShaderHeaps::default();
++        *heaps.generation.get_mut() = u64::MAX - 1;
++        let mut snapshot = HeapSnapshot::default();
++        heaps.change(|ranges| ranges.push((0, 32, 1)));
++        assert_eq!(heaps.find(0, &mut snapshot), Some(1));
++        heaps.change(|ranges| ranges[0].2 = 2);
++        assert_eq!(heaps.find(0, &mut HeapSnapshot::default()), Some(2));
++        assert_eq!(heaps.find(0, &mut snapshot), Some(2));
++        heaps.change(|ranges| ranges.clear());
++        assert_eq!(heaps.find(0, &mut snapshot), None);
++    }
++}
++
+ #[cfg(test)]
+ mod placed_view_tests {
+     use super::*;
 diff --git a/crates/larp-gpu/src/descriptor/stage.rs b/crates/larp-gpu/src/descriptor/stage.rs
 index c8574ba..741dabb 100644
 --- a/crates/larp-gpu/src/descriptor/stage.rs
@@ -1281,8 +1552,31 @@ index c8574ba..741dabb 100644
      #[test]
      fn striped_sweep_visits_each_page_shard_and_thread_set_once_per_cycle() {
          let swept = AtomicU64::new(0);
+diff --git a/crates/larp-gpu/src/detile_gpu.rs b/crates/larp-gpu/src/detile_gpu.rs
+index f90cac0..0ed1a1c 100644
+--- a/crates/larp-gpu/src/detile_gpu.rs
++++ b/crates/larp-gpu/src/detile_gpu.rs
+@@ -86,7 +86,7 @@ fn arena_limit_for(tight: bool, figures: Option<(crate::cardmem::Figures, u64)>)
+         Some((f, _)) if f.budget != 0 && f.used > f.target() => {
+             if tight { 1 } else { 2 }
+         }
+-        Some((f, threshold)) if tight && f.used > threshold => 2,
++        Some((f, threshold)) if tight && f.budget != 0 && f.used > threshold => 2,
+         _ => {
+             if tight {
+                 SCRATCH_ARENAS_TIGHT
+@@ -707,6 +707,9 @@ mod tests {
+         let threshold = crate::cardmem::compaction_threshold_for(f, true);
+         assert_eq!(arena_limit_for(false, Some((f, threshold))), SCRATCH_ARENAS_MAX);
+         assert_eq!(arena_limit_for(true, Some((f, threshold))), SCRATCH_ARENAS_TIGHT);
++        let invalid = Figures { budget: 0, system: 0, ..f };
++        assert_eq!(arena_limit_for(true, Some((invalid, 0))), SCRATCH_ARENAS_TIGHT);
++        assert_eq!(arena_limit_for(false, Some((invalid, 0))), SCRATCH_ARENAS_MAX);
+         assert_eq!(arena_limit_for(true, Some((Figures { used: threshold + 1, ..f }, threshold))), 2);
+         assert_eq!(arena_limit_for(true, Some((Figures { used: f.target() + 1, ..f }, threshold))), 1);
+         assert_eq!(arena_limit_for(false, Some((Figures { used: f.target() + 1, ..f }, threshold))), 2);
 diff --git a/crates/larp-gpu/src/dlss.rs b/crates/larp-gpu/src/dlss.rs
-index 86380b6..6b26f12 100644
+index 86380b6..c84027d 100644
 --- a/crates/larp-gpu/src/dlss.rs
 +++ b/crates/larp-gpu/src/dlss.rs
 @@ -382,7 +382,10 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
@@ -1297,6 +1591,95 @@ index 86380b6..6b26f12 100644
      // The size hook can be installed even if the mode hook failed.
      if width > 0 && render.0 > 0 && NOT_USED.get().is_none()
          && let Some(scale) = dlss_mip_scale(selected, Some(render.0 as f32 / width as f32))
+@@ -1466,6 +1469,17 @@ impl<T> Default for FeatureSlot<T> {
+     }
+ }
+ 
++// Skip guide preparation only for a known refusal. Leave busy slots and
++// any resident feature to ensure_feature, which checks reuse first.
++fn rr_refused<T>(slot: &Mutex<FeatureSlot<T>>, request: FeatureRequest, packed: bool) -> bool {
++    let rr = FeatureRequest {
++        packed: Some(packed),
++        ..request
++    };
++    slot.try_lock()
++        .is_ok_and(|slot| slot.feature.is_none() && slot.refused == Some(rr))
++}
++
+ fn ensure_feature(
+     ngx: &Ngx,
+     ctx: &Context,
+@@ -1912,7 +1926,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
+             r.as_raw()
+         });
+ 
+-        if let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref()) {
++        let refused = |packed| rr_refused(&ctx.rr_feature, request, packed);
++        if let Some(guides) =
++            crate::rr::gather(list, render, ctx.flags, color_res.as_ref(), refused)
++        {
+             let request = FeatureRequest { packed: Some(guides.packed), ..request };
+             let (feature, made) = ensure_feature(ngx, ctx, &ctx.rr_feature, raw, render, request);
+             if let Some(feature) = feature {
+@@ -2355,6 +2372,58 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn rr_refused_requires_the_exact_request_and_an_empty_slot() {
++        use super::{FeatureRequest, FeatureSlot, rr_refused};
++        use std::sync::{Arc, Mutex};
++
++        let slot = Mutex::new(FeatureSlot::<()>::default());
++        let request = FeatureRequest {
++            render: [1280, 720],
++            output: [1920, 1080],
++            quality: 2,
++            auto_exposure: false,
++            packed: None,
++        };
++        assert!(!rr_refused(&slot, request, true));
++        slot.lock().unwrap().refused = Some(request);
++        assert!(!rr_refused(&slot, request, false));
++        for packed in [true, false] {
++            slot.lock().unwrap().refused = Some(FeatureRequest {
++                packed: Some(packed),
++                ..request
++            });
++            assert!(rr_refused(&slot, request, packed));
++            assert!(!rr_refused(&slot, request, !packed));
++            for changed in [
++                FeatureRequest {
++                    render: [1600, 900],
++                    ..request
++                },
++                FeatureRequest {
++                    output: [2560, 1440],
++                    ..request
++                },
++                FeatureRequest {
++                    quality: 1,
++                    ..request
++                },
++                FeatureRequest {
++                    auto_exposure: true,
++                    ..request
++                },
++            ] {
++                assert!(!rr_refused(&slot, changed, packed));
++            }
++            let busy = slot.lock().unwrap();
++            assert!(!rr_refused(&slot, request, packed));
++            drop(busy);
++            assert!(rr_refused(&slot, request, packed));
++        }
++        slot.lock().unwrap().feature = Some(Arc::new(()));
++        assert!(!rr_refused(&slot, request, false));
++    }
++
+     #[test]
+     fn late_rr_creation_only_prepares_a_vacant_non_refused_sr_request() {
+         let output = [1920, 1080];
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
 index aef12d8..ee95391 100644
 --- a/crates/larp-gpu/src/draw.rs
@@ -1832,10 +2215,18 @@ index 4ab0d80..c92e83f 100644
  /// before): asked with no lock. Set once, under the feed's lock.
  static RANGE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index d5abe93..599bb5e 100644
+index d5abe93..4141a0a 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
-@@ -2042,6 +2042,17 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+@@ -784,6 +784,7 @@ fn sweep() {
+     crate::pipeline::save_lists_soon();
+     crate::drivercache::start();
+     crate::shadow::let_go_idle();
++    crate::rt::trim_live_tables();
+     crate::heaps::trim_idle_card_spare();
+     let finished = finished();
+     crate::shadow::trim_uploads(finished, now);
+@@ -2042,6 +2043,17 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
  fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
      // SAFETY: each interface and descriptor is returned by this factory.
      let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))? };
@@ -1853,7 +2244,7 @@ index d5abe93..599bb5e 100644
      let preferred = factory.cast::<IDXGIFactory6>().ok();
      let enumerate = |high: bool| {
          (0..)
-@@ -16063,6 +16074,10 @@ impl Meter {
+@@ -16063,6 +16075,10 @@ impl Meter {
                  }
              }
          }
@@ -1864,7 +2255,7 @@ index d5abe93..599bb5e 100644
          if self.caption.is_none() {
              // The window's own text, read without a message.
              let mut buffer = vec![0u16; 512];
-@@ -17805,6 +17820,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
+@@ -17805,6 +17821,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
      const ALT: isize = 1 << 29;
      // The key was already down: a repeat.
      const REPEAT: isize = 1 << 30;
@@ -1878,7 +2269,7 @@ index d5abe93..599bb5e 100644
      const VK_RETURN: usize = 0x0D;
      let enter = match message {
          WM_SYSKEYDOWN => wparam == VK_RETURN,
-@@ -18209,12 +18231,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18209,12 +18232,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
      // SAFETY: registers our class once and creates a window of it.
      unsafe {
          let instance = GetModuleHandleW(None)?;
@@ -1899,7 +2290,7 @@ index d5abe93..599bb5e 100644
              ..Default::default()
          };
          RegisterClassExW(&class);
-@@ -18225,13 +18255,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18225,13 +18256,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
              bottom: height as i32,
          };
          AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
@@ -2432,7 +2823,7 @@ index eb84c6d..9b10873 100644
      fn submission_waits_for_close_but_external_calls_see_each_chunk() {
          let rec = job(false);
 diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
-index 4d01a3f..c27dbf1 100644
+index 4d01a3f..25991e5 100644
 --- a/crates/larp-gpu/src/mips.rs
 +++ b/crates/larp-gpu/src/mips.rs
 @@ -2305,15 +2305,15 @@ fn complete(
@@ -2462,7 +2853,92 @@ index 4d01a3f..c27dbf1 100644
                      format!("handle {handle:#x} keeps levels {kept:?} it never held (its first change brought none): not uploaded")
                  });
              }
-@@ -3594,7 +3595,7 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
+@@ -2467,9 +2468,17 @@ fn dropped_mips_share_only_matching_retirement_points() {
+             .map(|entry| entry.2).sum();
+         assert_eq!(pending, expected);
+     }
++    assert_eq!(store.pending_bytes(), 65584);
++    store.note_drop(8, 11, u64::MAX);
++    assert_eq!(store.going.len(), 4);
++    assert_eq!(store.pending_bytes(), u64::MAX);
+ }
+ 
+ impl Store {
++    fn pending_bytes(&self) -> u64 {
++        self.going.iter().fold(0u64, |sum, entry| sum.saturating_add(entry.2))
++    }
++
+     // trim only needs the total bytes for each retirement point.
+     fn note_drop(&mut self, started: u64, frame: u64, bytes: u64) {
+         if let Some((last, at, total)) = self.going.back_mut()
+@@ -2579,16 +2588,16 @@ impl Store {
+         };
+         self.limit = kept_limit(f.target(), kept_cap());
+         self.trim_to_limit(frame);
+-        let going: u64 = self.going.iter().map(|g| g.2).sum();
++        let going = self.pending_bytes();
+         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
+         if asked == 0 {
+             return;
+         }
+         let Some([heaps, taken]) = crate::texheap::bytes() else { return };
+-        let mut free = heaps.saturating_sub(taken) + going;
++        let mut free = heaps.saturating_sub(taken).saturating_add(going);
+         while free < asked {
+             let Some(bytes) = self.drop_oldest(frame) else { break };
+-            free += bytes;
++            free = free.saturating_add(bytes);
+         }
+     }
+ 
+@@ -2647,6 +2656,19 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
+     cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+ }
+ 
++fn kept_cap_bytes(mb: u64) -> Option<u64> {
++    mb.checked_mul(1 << 20)
++}
++
++#[test]
++fn mib_cap_rejects_overflow() {
++    assert_eq!(kept_cap_bytes(0), Some(0));
++    assert_eq!(kept_cap_bytes(256), Some(256 << 20));
++    assert_eq!(kept_cap_bytes(u64::MAX >> 20), Some((u64::MAX >> 20) << 20));
++    assert_eq!(kept_cap_bytes(1 << 44), None);
++    assert_eq!(kept_cap_bytes(u64::MAX), None);
++}
++
+ /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
+ fn kept_cap() -> Option<u64> {
+     static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+@@ -2654,7 +2676,7 @@ fn kept_cap() -> Option<u64> {
+         std::env::var("LARP_KEPT_MIPS_MB")
+             .ok()
+             .and_then(|v| v.trim().parse::<u64>().ok())
+-            .and_then(|mb| mb.checked_shl(20))
++            .and_then(kept_cap_bytes)
+     })
+ }
+ 
+@@ -2861,7 +2883,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
+     let pressure = Pressure {
+         level: crate::cardmem::pressure_level(),
+         over_target: card_over,
+-        at_budget: figures.is_some_and(|(f, _)| f.used >= f.budget),
++        at_budget: figures.is_some_and(|(f, _)| f.budget != 0 && f.used >= f.budget),
+     };
+     Some(SparseHeaps { ids, page: page as usize, revisions, pressure })
+ }
+@@ -2870,7 +2892,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
+ /// target relaxes the allocator's fragmentation requirement.
+ fn compaction_pressure(figures: Option<(crate::cardmem::Figures, u64)>, always: bool) -> Option<bool> {
+     match figures {
+-        Some((f, threshold)) if always || f.used > threshold => Some(f.used > f.target()),
++        Some((f, threshold)) if f.budget != 0 && (always || f.used > threshold) => Some(f.used > f.target()),
+         _ if always => Some(false),
+         _ => None,
+     }
+@@ -3594,7 +3616,7 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
                  }
                  // SAFETY: the upload memory's mapping holds each footprint
                  // (the buffer is kept under the lock held here).
@@ -2471,7 +2947,7 @@ index 4d01a3f..c27dbf1 100644
                  add(IMAGES_UPLOAD, 1);
                  Ok(Got::Image(plan.image(bytes)))
              }
-@@ -3780,6 +3781,76 @@ fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
+@@ -3780,6 +3802,76 @@ fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
      })
  }
  
@@ -2548,7 +3024,17 @@ index 4d01a3f..c27dbf1 100644
  /// The pieces `parts` (footprints from `base`) as one plain image: per
  /// piece, per depth slice, `rows` rows of `row_bytes`.
  ///
-@@ -4436,3 +4507,59 @@ mod read_pool_tests {
+@@ -4331,6 +4423,9 @@ mod kept_limit_tests {
+         assert_eq!(compaction_mode(Some(" Always ")), CompactionMode::Always);
+         assert_eq!(compaction_pressure(None, false), None);
+         assert_eq!(compaction_pressure(None, true), Some(false));
++        let invalid = Figures { budget: 0, system: 0, used: 4 << 30 };
++        assert_eq!(compaction_pressure(Some((invalid, 0)), false), None);
++        assert_eq!(compaction_pressure(Some((invalid, 0)), true), Some(false));
+         let f = Figures { budget: 16 << 30, system: 16 << 30, used: 8 << 30 };
+         let threshold = compaction_threshold_for(f, false);
+         assert_eq!(compaction_pressure(Some((f, threshold)), false), None);
+@@ -4436,3 +4531,59 @@ mod read_pool_tests {
          assert!(next.cap >= next.len);
      }
  }
@@ -2609,7 +3095,7 @@ index 4d01a3f..c27dbf1 100644
 +    }
 +}
 diff --git a/crates/larp-gpu/src/pieces.rs b/crates/larp-gpu/src/pieces.rs
-index ef08b56..c059bc7 100644
+index ef08b56..3fccb9c 100644
 --- a/crates/larp-gpu/src/pieces.rs
 +++ b/crates/larp-gpu/src/pieces.rs
 @@ -248,8 +248,8 @@ struct Buffer {
@@ -2623,7 +3109,82 @@ index ef08b56..c059bc7 100644
      /// A large buffer that is a reserved one: its memory follows its
      /// pieces' spans.
      sparse: Option<Arc<crate::sparse::Sparse>>,
-@@ -304,6 +304,92 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
+@@ -270,6 +270,55 @@ struct Upload {
+     used: u64,
+ }
+ 
++/// A submission can take queued copies while another thread is still
++/// allocating upload memory or reading title bytes without the state lock.
++/// Both count against MOST, but only the queued bytes leave on submission.
++struct PendingUploads<R = ID3D12Resource> {
++    preparing: u64,
++    queued: u64,
++    copies: Vec<crate::host::CopyUp<R>>,
++}
++
++impl<R> Default for PendingUploads<R> {
++    fn default() -> Self {
++        Self {
++            preparing: 0,
++            queued: 0,
++            copies: Vec::new(),
++        }
++    }
++}
++
++impl<R> PendingUploads<R> {
++    fn waiting(&self) -> u64 {
++        self.preparing + self.queued
++    }
++
++    fn busy(&self, len: u64) -> bool {
++        let waiting = self.waiting();
++        waiting != 0 && len > MOST.saturating_sub(waiting)
++    }
++
++    fn reserve(&mut self, len: u64) {
++        self.preparing += len;
++    }
++
++    fn cancel(&mut self, len: u64) {
++        self.preparing -= len;
++    }
++
++    fn push(&mut self, copy: crate::host::CopyUp<R>) {
++        self.preparing -= copy.len;
++        self.queued += copy.len;
++        self.copies.push(copy);
++    }
++
++    fn take(&mut self) -> Vec<crate::host::CopyUp<R>> {
++        self.queued = 0;
++        std::mem::take(&mut self.copies)
++    }
++}
++
+ #[derive(Default)]
+ struct State {
+     /// By first slot.
+@@ -284,9 +333,7 @@ struct State {
+     /// A buffer object's piece.
+     by_object: HashMap<usize, u64>,
+     resting: VecDeque<(u64, Rest)>,
+-    /// Copies waiting for the next submission, and their bytes.
+-    copies: Vec<crate::host::CopyUp>,
+-    bytes: u64,
++    pending: PendingUploads,
+     upload: Option<Upload>,
+     next_id: u64,
+     large_made: u64,
+@@ -297,13 +344,99 @@ struct State {
+ unsafe impl Send for State {}
+ 
+ static STATE: Mutex<Option<State>> = Mutex::new(None);
+-/// Signalled when a submission took what waited.
++/// Signalled when a submission or a cancelled upload makes room.
+ static DRAINED: Condvar = Condvar::new();
+ 
+ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
      STATE.lock().unwrap_or_else(|e| e.into_inner())
  }
  
@@ -2716,7 +3277,7 @@ index ef08b56..c059bc7 100644
  /// The host copy object of each slot (an own buffer's in each of its
  /// slots), read at every bind without the state's lock.
  static SHADOWS: RwLock<Vec<Option<Arc<Shadow>>>> = RwLock::new(Vec::new());
-@@ -343,7 +429,7 @@ impl State {
+@@ -343,7 +476,7 @@ impl State {
              match rest {
                  Rest::Units(slot, first, n, span) => {
                      if let Some(free) = self.buffers.get_mut(&slot).and_then(|b| b.free.as_mut()) {
@@ -2725,7 +3286,7 @@ index ef08b56..c059bc7 100644
                      }
                      drop(span);
                  }
-@@ -435,7 +521,7 @@ impl State {
+@@ -435,7 +568,7 @@ impl State {
              }
              crate::descriptor::stage::changed(start, start + u64::from(slots) * LARGE);
          }
@@ -2734,7 +3295,7 @@ index ef08b56..c059bc7 100644
          self.buffers.insert(slot, Buffer { resource, slots, free, sparse });
          if large {
              self.large_made += 1;
-@@ -460,7 +546,7 @@ impl State {
+@@ -460,7 +593,7 @@ impl State {
          let mut found = None;
          for (&slot, b) in &mut self.buffers {
              let Some(free) = b.free.as_mut() else { continue };
@@ -2743,7 +3304,7 @@ index ef08b56..c059bc7 100644
                  found = Some((slot, first));
                  break;
              }
-@@ -470,7 +556,7 @@ impl State {
+@@ -470,7 +603,7 @@ impl State {
              None => {
                  let slot = self.new_buffer(1, LARGE, true)?;
                  let free = self.buffers.get_mut(&slot)?.free.as_mut()?;
@@ -2752,7 +3313,7 @@ index ef08b56..c059bc7 100644
              }
          };
          let offset = u64::from(first) * UNIT;
-@@ -480,7 +566,7 @@ impl State {
+@@ -480,7 +613,7 @@ impl State {
                  Some(span) => Some(span),
                  None => {
                      if let Some(free) = b.free.as_mut() {
@@ -2761,7 +3322,7 @@ index ef08b56..c059bc7 100644
                      }
                      add(NO_BUFFER, 1);
                      return None;
-@@ -603,30 +689,81 @@ fn upload(len: u64) -> Option<Cut> {
+@@ -603,30 +736,81 @@ fn upload(len: u64) -> Option<Cut> {
      Some(cut)
  }
  
@@ -2809,7 +3370,10 @@ index ef08b56..c059bc7 100644
 +        let mut free = Free { runs: BTreeMap::new(), longest: vec![0; units.div_ceil(BLOCK) as usize] };
 +        free.insert(0, units);
 +        free
-+    }
+     }
+-    if let Some(&len) = free.get(&(first + n)) {
+-        free.remove(&(first + n));
+-        n += len;
 +
 +    fn insert(&mut self, first: u32, len: u32) {
 +        self.runs.insert(first, len);
@@ -2840,10 +3404,7 @@ index ef08b56..c059bc7 100644
 +            self.insert(first + n, len - n);
 +        }
 +        Some(first)
-     }
--    if let Some(&len) = free.get(&(first + n)) {
--        free.remove(&(first + n));
--        n += len;
++    }
 +
 +    /// Units `[first, first + n)` free again, joined with their neighbours.
 +    fn give(&mut self, mut first: u32, mut n: u32) {
@@ -2863,7 +3424,7 @@ index ef08b56..c059bc7 100644
  }
  
  static SAID_SLOTS: std::sync::Once = std::sync::Once::new();
-@@ -651,7 +788,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
+@@ -651,7 +835,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
      if !crate::pager::in_arena(system, len.max(1)) {
          // The object was made before, over memory in the arena, and not
          // ended since: that piece is not its any more.
@@ -2872,7 +3433,7 @@ index ef08b56..c059bc7 100644
              && let Some(old) = s.by_object.get(&object).copied()
          {
              s.release(old);
-@@ -665,7 +802,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
+@@ -665,7 +849,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
      let kind = kind_of(vtable);
      let plen = (len as u64).max(1).next_multiple_of(UNIT);
      let (address, id) = {
@@ -2881,7 +3442,7 @@ index ef08b56..c059bc7 100644
          let s = g.get_or_insert_with(State::default);
          s.settle();
          // The same object made again with no end between: its piece is
-@@ -736,7 +873,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
+@@ -736,7 +920,7 @@ pub fn make(object: usize, vtable: usize, system: usize, len: usize, bind: u16)
  /// The piece made at `address` was not used after all (the title's
  /// creation failed after it): released at once.
  pub fn unmade(address: u64) {
@@ -2890,7 +3451,7 @@ index ef08b56..c059bc7 100644
      if let Some(s) = g.as_mut() {
          s.release(address);
      }
-@@ -750,7 +887,7 @@ pub fn ended(object: usize, system: usize) {
+@@ -750,7 +934,7 @@ pub fn ended(object: usize, system: usize) {
      if RANGE[1].load(Relaxed) == 0 {
          return;
      }
@@ -2899,7 +3460,16 @@ index ef08b56..c059bc7 100644
      let Some(s) = g.as_mut() else { return };
      match s.by_object.get(&object).copied() {
          Some(address) => {
-@@ -782,7 +919,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+@@ -774,7 +958,7 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+     let Some((buffer, offset, data)) = upload else {
+         add(NO_UPLOAD, 1);
+         said_once(&SAID_UPLOAD, "pieces: no upload memory; a piece's bytes did not go up (said once; counted)");
+-        release_room(len as u64);
++        release_room(state(), len as u64);
+         return;
+     };
+     // SAFETY: the upload memory cut for these `len` bytes.
+@@ -782,15 +966,15 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
      if !crate::host::read_title(system as *const u8, into) {
          add(UNREADABLE, 1);
      }
@@ -2908,7 +3478,125 @@ index ef08b56..c059bc7 100644
      let s = g.get_or_insert_with(State::default);
      let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
      else {
-@@ -850,7 +987,7 @@ pub(crate) fn filled(system: usize, len: usize) {
+-        s.bytes = s.bytes.saturating_sub(len as u64);
++        release_room(g.state, len as u64);
+         return;
+     };
+     let (to, offset_in) = to;
+-    s.copies.push(crate::host::CopyUp {
++    s.pending.push(crate::host::CopyUp {
+         class: crate::host::CopyClass::Pieces,
+         to,
+         from: buffer,
+@@ -800,11 +984,11 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
+     });
+ }
+ 
+-/// Waits, if upload bytes over the bound wait for a submission, until one
+-/// took them (at most a second, counted); then counts `len` with them.
++/// Reserve `len` bytes before dropping the lock to prepare the upload.
++/// Wait at most a second for a submission or cancellation to make room.
+ fn wait_for_room(len: u64) {
+     let mut g = state();
+-    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
++    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.pending.busy(len));
+     if busy(&g) {
+         add(WAITS, 1);
+         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+@@ -817,13 +1001,15 @@ fn wait_for_room(len: u64) {
+             g = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+         }
+     }
+-    g.get_or_insert_with(State::default).bytes += len;
++    g.get_or_insert_with(State::default).pending.reserve(len);
+ }
+ 
+-fn release_room(len: u64) {
+-    if let Some(s) = state().as_mut() {
+-        s.bytes = s.bytes.saturating_sub(len);
++fn release_room(mut g: std::sync::MutexGuard<'_, Option<State>>, len: u64) {
++    if let Some(s) = g.as_mut() {
++        s.pending.cancel(len);
+     }
++    drop(g);
++    DRAINED.notify_all();
+ }
+ 
+ /// The copies waiting for the submission about to start (`Host::pieces_send`,
+@@ -832,16 +1018,68 @@ pub(crate) fn take() -> Vec<crate::host::CopyUp> {
+     let mut g = state();
+     let Some(s) = g.as_mut() else { return Vec::new() };
+     s.settle();
+-    let copies = std::mem::take(&mut s.copies);
+-    let had = s.bytes;
+-    s.bytes = 0;
++    let copies = s.pending.take();
+     drop(g);
+-    if had != 0 {
++    if !copies.is_empty() {
+         DRAINED.notify_all();
+     }
+     copies
+ }
+ 
++#[cfg(test)]
++mod upload_tests {
++    use super::*;
++
++    fn copy(len: u64) -> crate::host::CopyUp<()> {
++        crate::host::CopyUp {
++            class: crate::host::CopyClass::Pieces,
++            to: (),
++            from: (),
++            offset: 0,
++            at: 0,
++            len,
++        }
++    }
++
++    #[test]
++    fn submission_only_releases_the_copies_it_takes() {
++        let mut pending = PendingUploads::default();
++        let slow = MOST * 3 / 4;
++        let fast = MOST - slow;
++        pending.reserve(slow);
++        assert!(!pending.busy(fast));
++        pending.reserve(fast);
++        pending.push(copy(fast));
++        assert!(pending.busy(1));
++
++        assert_eq!(pending.take()[0].len, fast);
++        assert!(pending.take().is_empty());
++        assert_eq!(pending.waiting(), slow);
++        assert!(!pending.busy(fast));
++        assert!(pending.busy(fast + 1));
++
++        pending.push(copy(slow));
++        assert_eq!(pending.waiting(), slow);
++        assert_eq!(pending.take()[0].len, slow);
++        assert_eq!(pending.waiting(), 0);
++    }
++
++    #[test]
++    fn cancellation_after_a_drain_keeps_later_copies_charged() {
++        let mut pending = PendingUploads::default();
++        pending.reserve(MOST);
++        assert!(pending.take().is_empty());
++        // A second producer can still proceed after the one-second timeout.
++        pending.reserve(1);
++        pending.push(copy(1));
++        pending.cancel(MOST);
++        assert!(pending.busy(MOST));
++        assert_eq!(pending.waiting(), 1);
++        assert_eq!(pending.take().len(), 1);
++        assert!(!pending.busy(MOST + 1));
++    }
++}
++
+ /// The title finished writing a vertex copy whose vertex buffer uses `len`
+ /// bytes at `system` (`crate::streamed::filled`): those bytes of its pieces
+ /// go up again.
+@@ -850,7 +1088,7 @@ pub(crate) fn filled(system: usize, len: usize) {
          return;
      }
      let found: Vec<(u64, u64, usize, usize, u64)> = {
@@ -2917,7 +3605,7 @@ index ef08b56..c059bc7 100644
          let Some(s) = g.as_mut() else { return };
          let (a, b) = (system, system + len);
          let meeting = s.meeting(a, b);
-@@ -885,7 +1022,7 @@ pub(crate) fn released(system: usize, len: usize) {
+@@ -885,7 +1123,7 @@ pub(crate) fn released(system: usize, len: usize) {
      if RANGE[1].load(Relaxed) == 0 {
          return;
      }
@@ -2926,7 +3614,16 @@ index ef08b56..c059bc7 100644
      let Some(s) = g.as_mut() else { return };
      for address in s.meeting(system, system + len.max(1)) {
          s.release(address);
-@@ -1515,3 +1652,204 @@ pub(crate) fn report(frames: f64) {
+@@ -1358,7 +1596,7 @@ pub(crate) fn report(frames: f64) {
+             s.buffers.values().filter(|b| b.free.is_some()).count(),
+             s.buffers.values().filter(|b| b.free.is_none()).count(),
+             s.resting.len(),
+-            s.bytes,
++            s.pending.waiting(),
+         )
+     });
+     tracing::debug!(
+@@ -1515,3 +1753,204 @@ pub(crate) fn report(frames: f64) {
          }
      }
  }
@@ -3131,6 +3828,19 @@ index ef08b56..c059bc7 100644
 +        println!("200 pieces of four units behind {} slivers: walking {walking:?}, by blocks {by_blocks:?}", free.runs.len());
 +    }
 +}
+diff --git a/crates/larp-gpu/src/pipeline.rs b/crates/larp-gpu/src/pipeline.rs
+index 2349fb2..9c7f8c0 100644
+--- a/crates/larp-gpu/src/pipeline.rs
++++ b/crates/larp-gpu/src/pipeline.rs
+@@ -1279,7 +1279,7 @@ pub(crate) extern "system" fn create_stream(
+         }
+         at += size;
+     }
+-    hand_out(shaders, Some(Arc::new(graphics)), record, iid, out)
++    hand_out(shaders, Some(graphics.share_stream()), record, iid, out)
+ }
+ 
+ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
 diff --git a/crates/larp-gpu/src/pipeline/blobs.rs b/crates/larp-gpu/src/pipeline/blobs.rs
 index 6c80f80..8050659 100644
 --- a/crates/larp-gpu/src/pipeline/blobs.rs
@@ -3392,10 +4102,95 @@ index 72e57ab..b7069ac 100644
          std::fs::remove_file(shader)?;
          std::fs::remove_file(pipeline)?;
 diff --git a/crates/larp-gpu/src/pipeline/host.rs b/crates/larp-gpu/src/pipeline/host.rs
-index 08b1d38..d46d218 100644
+index 08b1d38..50abd62 100644
 --- a/crates/larp-gpu/src/pipeline/host.rs
 +++ b/crates/larp-gpu/src/pipeline/host.rs
-@@ -349,6 +349,40 @@ impl GraphicsState {
+@@ -100,6 +100,84 @@ impl Default for GraphicsState {
+     }
+ }
+ 
++/// Recent live stream states per creation thread, most recent first.
++/// Keep a few strong references even if replay already supplied the
++/// pending pipeline and the live creation drops its state immediately.
++const RECENT_STATES: usize = 8;
++
++impl GraphicsState {
++    pub(super) fn share_stream(self) -> Arc<Self> {
++        thread_local! {
++            static RECENT: std::cell::RefCell<Vec<Arc<GraphicsState>>> =
++                const { std::cell::RefCell::new(Vec::new()) };
++        }
++        // Bound the variable part of the retained states as well. Larger
++        // layouts still go through normal pipeline creation.
++        if self.inputs.len() > 32 || self.names.iter().any(|name| name.as_bytes().len() > 64) {
++            return Arc::new(self);
++        }
++        RECENT.with_borrow_mut(|recent| {
++            if let Some(i) = recent.iter().position(|state| self.same_state(state)) {
++                recent[..=i].rotate_right(1);
++                return Arc::clone(&recent[0]);
++            }
++            let state = Arc::new(self);
++            if recent.len() == RECENT_STATES {
++                recent.pop();
++            }
++            recent.insert(0, Arc::clone(&state));
++            state
++        })
++    }
++
++    fn same_state(&self, other: &Self) -> bool {
++        // Compare decoded fields, ignoring padding and the addresses of
++        // owned names. Preserve the float bits, including signed zero.
++        let raster = |r: D3D12_RASTERIZER_DESC| {
++            (
++                r.DepthBiasClamp.to_bits(),
++                r.SlopeScaledDepthBias.to_bits(),
++                D3D12_RASTERIZER_DESC {
++                    DepthBiasClamp: 0.0,
++                    SlopeScaledDepthBias: 0.0,
++                    ..r
++                },
++            )
++        };
++        let input = |e: &D3D12_INPUT_ELEMENT_DESC| D3D12_INPUT_ELEMENT_DESC {
++            SemanticName: PCSTR::null(),
++            ..*e
++        };
++        let Self {
++            blend,
++            sample_mask,
++            rasterizer,
++            depth,
++            depth_bounds,
++            inputs,
++            names,
++            strip_cut,
++            topology,
++            targets,
++            depth_format,
++            samples,
++            described: _,
++        } = self;
++        *sample_mask == other.sample_mask
++            && *topology == other.topology
++            && *targets == other.targets
++            && *depth_format == other.depth_format
++            && *samples == other.samples
++            && *strip_cut == other.strip_cut
++            && *depth_bounds == other.depth_bounds
++            && *depth == other.depth
++            && raster(*rasterizer) == raster(other.rasterizer)
++            && *blend == other.blend
++            && *names == other.names
++            && inputs.iter().map(input).eq(other.inputs.iter().map(input))
++    }
++}
++
+ impl GraphicsState {
+     /// Whether this pipeline draws depth-tested color world geometry that is
+     /// safe to compile asynchronously on background workers while skipping
+@@ -349,6 +427,40 @@ impl GraphicsState {
          )
      }
  
@@ -3436,7 +4231,7 @@ index 08b1d38..d46d218 100644
      /// The targets it draws to, as text: their formats and the depth
      /// format (`make::listed`'s choice of quad mask variants).
      pub(crate) fn target_set(&self) -> String {
-@@ -1863,34 +1897,7 @@ impl HostPipeline {
+@@ -1863,34 +1975,7 @@ impl HostPipeline {
              quad_stage: quad_stage.is_some(),
              card_name: std::sync::OnceLock::new(),
              group_base: None,
@@ -3472,7 +4267,7 @@ index 08b1d38..d46d218 100644
          })
      }
  }
-@@ -2367,6 +2374,29 @@ mod tests {
+@@ -2367,6 +2452,29 @@ mod tests {
          assert!(!retry_lean(true, &E_OUTOFMEMORY.into()));
      }
  
@@ -3502,8 +4297,106 @@ index 08b1d38..d46d218 100644
      // hodenbaer's #1498 controls for TokyoMkt's #1043 (CGBJ/VIctory).
      #[test]
      fn dual_source_blending_disables_only_unused_independent_targets() {
+@@ -2740,6 +2848,97 @@ mod tests {
+         unsafe { g.read(12, std::ptr::from_ref(&subobject).cast()) }
+     }
+ 
++    #[test]
++    fn live_stream_reuses_owned_inputs_and_preserves_the_key_text() {
++        let make = |name: &str, index| {
++            let mut state = GraphicsState::default();
++            push_input(&mut state, name, index, DXGI_FORMAT_R32G32B32_FLOAT, 1, 8);
++            state
++        };
++        let first = make("POSITION", 1).share_stream();
++        let text = first.describe();
++        let another = make("POSITION", 1);
++        assert_ne!(first.inputs[0].SemanticName, another.inputs[0].SemanticName);
++        assert_eq!(text, another.describe_legacy());
++        let again = another.share_stream();
++        assert!(Arc::ptr_eq(&first, &again));
++        assert_eq!(
++            again.inputs[0].SemanticName.0,
++            again.names[0].as_ptr().cast()
++        );
++        assert!(!Arc::ptr_eq(&first, &make("NORMAL", 1).share_stream()));
++        assert!(!Arc::ptr_eq(&first, &make("POSITION", 2).share_stream()));
++        let many = || {
++            let mut state = GraphicsState::default();
++            for i in 0..33 {
++                push_input(
++                    &mut state,
++                    "POSITION",
++                    i,
++                    DXGI_FORMAT_R32G32B32_FLOAT,
++                    0,
++                    i * 12,
++                );
++            }
++            state.share_stream()
++        };
++        assert!(!Arc::ptr_eq(&many(), &many()));
++        let long = "X".repeat(65);
++        let large = make(&long, 0).share_stream();
++        assert!(!Arc::ptr_eq(&large, &make(&long, 0).share_stream()));
++    }
++
++    #[test]
++    fn live_stream_checks_every_state_field_before_sharing() {
++        let original = GraphicsState::default().share_stream();
++        let check = |change: fn(&mut GraphicsState)| {
++            let mut state = GraphicsState::default();
++            change(&mut state);
++            assert!(!state.same_state(&original));
++            let text = state.describe_legacy();
++            let shared = state.share_stream();
++            assert!(!Arc::ptr_eq(&shared, &original));
++            assert_eq!(shared.describe(), text);
++        };
++        check(|s| s.sample_mask = 0);
++        check(|s| s.blend.RenderTarget[7].RenderTargetWriteMask = 0);
++        check(|s| s.rasterizer.DepthBiasClamp = -0.0);
++        check(|s| s.rasterizer.SlopeScaledDepthBias = -0.0);
++        check(|s| s.rasterizer.DepthBias = 1);
++        check(|s| s.depth.DepthEnable = false.into());
++        check(|s| s.depth_bounds = true);
++        check(|s| s.strip_cut = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF);
++        check(|s| s.topology = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
++        check(|s| s.targets.RTFormats[7] = DXGI_FORMAT_R8G8B8A8_UNORM);
++        check(|s| s.depth_format = DXGI_FORMAT_D32_FLOAT);
++        check(|s| s.samples.Quality = 1);
++    }
++
++    #[test]
++    fn live_stream_evicts_old_states_without_invalidating_held_ones() {
++        let state = |mask| {
++            GraphicsState {
++                sample_mask: mask,
++                ..Default::default()
++            }
++            .share_stream()
++        };
++        let held = state(0);
++        let old = Arc::downgrade(&state(1));
++        for mask in 2..RECENT_STATES as u32 {
++            state(mask);
++        }
++        assert!(Arc::ptr_eq(&held, &state(0)));
++        state(RECENT_STATES as u32);
++        assert!(old.upgrade().is_none());
++        assert!(Arc::ptr_eq(&held, &state(0)));
++        for mask in 1..=RECENT_STATES as u32 {
++            state(mask);
++        }
++        assert!(!Arc::ptr_eq(&held, &state(0)));
++        assert_eq!(held.describe(), state(0).describe());
++    }
++
+     #[test]
+     fn graphics_state_describe_matches_legacy_format() {
+         let default_state = GraphicsState::default();
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
-index 1085c9e..09f3c6f 100644
+index 1085c9e..08974b6 100644
 --- a/crates/larp-gpu/src/pipeline/make.rs
 +++ b/crates/larp-gpu/src/pipeline/make.rs
 @@ -362,6 +362,7 @@ pub(crate) struct Pending {
@@ -3592,14 +4485,14 @@ index 1085c9e..09f3c6f 100644
 +    waiters: AtomicUsize,
 +    signal: (Mutex<()>, Condvar),
 +}
++
++struct DoneWaiter<'a>(&'a AtomicUsize);
  
 -struct DoneWaiter;
 -impl DoneWaiter {
 -    fn enter() -> Self {
 -        DONE_WAITERS.fetch_add(1, Ordering::SeqCst);
 -        Self
-+struct DoneWaiter<'a>(&'a AtomicUsize);
-+
 +impl Completion {
 +    fn enter(&self) -> DoneWaiter<'_> {
 +        self.waiters.fetch_add(1, Ordering::SeqCst);
@@ -3641,7 +4534,17 @@ index 1085c9e..09f3c6f 100644
          let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
          let mut said = Duration::from_secs(60);
          while p.made.get().is_none() {
-@@ -1499,8 +1506,8 @@ fn until_made(p: &Pending, left: Duration) {
+@@ -1198,7 +1205,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
+             being_made = waiting(),
+             shaders = ?p.shaders,
+             key = %p.key(),
+-            prior_draw = prior_draws().contains(p.key()),
++            prior_draw = logged_prior_draw(&PRIOR_DRAWN, p.key()),
++            quad_variant = p.base.is_some(),
+             tier = p.preload_tier(),
+             warmed = p.warmed.load(Ordering::Relaxed),
+             "pipeline: stall on draw/dispatch"
+@@ -1499,8 +1507,8 @@ fn until_made(p: &Pending, left: Duration) {
          return;
      }
      let started = Instant::now();
@@ -3652,7 +4555,29 @@ index 1085c9e..09f3c6f 100644
      let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
      while p.made.get().is_none() {
          let rest = left.saturating_sub(started.elapsed());
-@@ -2186,6 +2193,9 @@ fn progress() {
+@@ -1549,12 +1557,19 @@ fn lazy_pipelines() -> bool {
+     })
+ }
+ 
++static PRIOR_DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
++
++// A stall can precede lazy preload. Omit the field until the snapshot
++// exists rather than starting a history read or waiting for the reader.
++fn logged_prior_draw(history: &OnceLock<HashSet<String>>, key: &str) -> Option<bool> {
++    history.get().map(|keys| keys.contains(key))
++}
++
+ /// Share one snapshot with the list reader. A title creation can win the
+ /// race with listed() and put a pipeline on the workers' queue first.
+ /// Mark it *before* either path can warm and discard a previously used PSO.
+ fn prior_draws() -> &'static HashSet<String> {
+-    static DRAWN: OnceLock<HashSet<String>> = OnceLock::new();
+-    DRAWN.get_or_init(super::created::drawn)
++    PRIOR_DRAWN.get_or_init(super::created::drawn)
+ }
+ 
+ fn prior_quads() -> &'static HashSet<String> {
+@@ -2186,6 +2201,9 @@ fn progress() {
      let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
      let hide_banner = hide_pipeline_banner();
      let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
@@ -3662,7 +4587,7 @@ index 1085c9e..09f3c6f 100644
          // What was finished when the batch began, and since when the queue is empty.
          let mut batch_from = FINISHED.load(Ordering::Relaxed);
          let mut empty_since: Option<Instant> = None;
-@@ -2227,8 +2237,15 @@ fn progress() {
+@@ -2227,8 +2245,15 @@ fn progress() {
              } else {
                  empty_since = None;
              }
@@ -3679,7 +4604,7 @@ index 1085c9e..09f3c6f 100644
              // Read the actual admission decision, including its recovery
              // thresholds. Never poll Windows or hold QUEUE during rendering.
              let pressure = if visible && waiting != 0 && bulk_building() {
-@@ -3572,6 +3589,20 @@ mod tests {
+@@ -3572,6 +3597,20 @@ mod tests {
      const GIB: u64 = 1 << 30;
  
      #[cfg(panic = "unwind")]
@@ -3700,7 +4625,7 @@ index 1085c9e..09f3c6f 100644
      #[test]
      fn a_make_that_panics_wakes_waiters_and_the_same_worker_runs_the_next_job() {
          let first = Arc::new(Pending::new(Vec::new(), None));
-@@ -3583,13 +3614,13 @@ mod tests {
+@@ -3583,13 +3622,13 @@ mod tests {
          let waiting = first.clone();
          let (ready, registered) = std::sync::mpsc::sync_channel(0);
          let waiter = std::thread::spawn(move || {
@@ -3717,7 +4642,7 @@ index 1085c9e..09f3c6f 100644
                  // A late predicate check alone would pass if nobody notified us.
                  assert!(!timeout.timed_out(), "pipeline completion did not wake its waiter");
                  guard = next;
-@@ -3601,7 +3632,7 @@ mod tests {
+@@ -3601,7 +3640,7 @@ mod tests {
          });
          registered.recv_timeout(Duration::from_secs(5)).unwrap();
          // Ensure the waiter actually released the lock to sleep.
@@ -3726,8 +4651,111 @@ index 1085c9e..09f3c6f 100644
          worker_makes(&first, Instant::now(), |_| {
              super::super::blobs::unless_on_disk(true, || panic!("index out of bounds in translation"));
          });
+@@ -4034,6 +4073,17 @@ mod tests {
+         assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
+     }
+ 
++    #[test]
++    fn stall_logging_does_not_initialize_history_or_guess_variant_membership() {
++        let history = OnceLock::new();
++        let base = "0123456789abcdef0123456789abcdef";
++        let quad = quad_key(base);
++        assert_eq!(logged_prior_draw(&history, base), None);
++        history.set(HashSet::from([quad.clone()])).unwrap();
++        assert_eq!(logged_prior_draw(&history, base), Some(false));
++        assert_eq!(logged_prior_draw(&history, &quad), Some(true));
++    }
++
+     #[test]
+     fn selective_history_replays_only_exact_prior_bases_and_masks() {
+         let drawn = HashSet::from(["base".to_owned(), quad_key("masked")]);
+diff --git a/crates/larp-gpu/src/rr.rs b/crates/larp-gpu/src/rr.rs
+index 4282489..8f9ed92 100644
+--- a/crates/larp-gpu/src/rr.rs
++++ b/crates/larp-gpu/src/rr.rs
+@@ -269,6 +269,12 @@ impl Map {
+             || self.pass.get(self.albedo).is_some_and(|&f| srgb(f))
+     }
+ 
++    // Conversion always packs roughness into the normals texture.
++    fn guide_layout(&self) -> (bool, bool) {
++        let converted = self.converts();
++        (converted, converted || self.roughness == Roughness::Packed)
++    }
++
+     fn plain_normals_refused(&self, format: u32) -> Option<String> {
+         (self.normals_kind == Normals::Plain && !matches!(format, 2 | 6 | 10))
+             .then(|| format!("format {format} is not RGB16F, RGBA16F or RGBA32F"))
+@@ -499,6 +505,7 @@ pub(crate) fn gather(
+     render: [u32; 2],
+     flags: u32,
+     color: Option<&ID3D12Resource>,
++    refused: impl FnOnce(bool) -> bool,
+ ) -> Option<Guides> {
+     if !ready() {
+         return None;
+@@ -527,6 +534,11 @@ pub(crate) fn gather(
+     if !fresh.contains(&bound.frame) {
+         return fallback(&format!("G-buffer {} not bound in the last {limit} frames", gbuffer::pass_key(&map.pass)));
+     }
++    let (converted, packed) = map.guide_layout();
++    if refused(packed) {
++        creation_failed();
++        return None;
++    }
+     let mut held = Vec::new();
+     let mut hit_tex = None;
+     if !hit_off() {
+@@ -544,7 +556,7 @@ pub(crate) fn gather(
+         prepared_texture(list, addr, name, &mut held, render)
+     };
+     let view = view(&fresh);
+-    if map.converts() {
++    if converted {
+         let mut cache: Vec<(usize, ID3D12Resource)> = Vec::new();
+         let mut get_slot = |slot: usize, name: &str| -> Result<ID3D12Resource, String> {
+             if let Some((_, t)) = cache.iter().find(|(s, _)| *s == slot) {
+@@ -597,8 +609,8 @@ pub(crate) fn gather(
+             hit,
+             reactive,
+             specular_mv,
+-            packed: true,
+-            converted: true,
++            packed,
++            converted,
+             view,
+             _held: held,
+         });
+@@ -636,8 +648,8 @@ pub(crate) fn gather(
+         hit,
+         reactive: None,
+         specular_mv,
+-        packed: map.roughness == Roughness::Packed,
+-        converted: false,
++        packed,
++        converted,
+         view,
+         _held: held,
+     })
+@@ -666,6 +678,16 @@ mod tests {
+         assert_eq!(map.roughness_slot(), 1);
+     }
+ 
++    #[test]
++    fn guide_layout_matches_the_textures_submitted_to_ngx() {
++        assert_eq!(Map::parse(BUILT_IN).unwrap().guide_layout(), (true, true));
++        for (roughness, packed) in [("2a", true), ("3", false)] {
++            let spec =
++                format!("pass:10/10/10/41,albedo:0,specular:1,normals:2,roughness:{roughness}");
++            assert_eq!(Map::parse(&spec).unwrap().guide_layout(), (false, packed));
++        }
++    }
++
+     #[test]
+     fn invalid_mapped_slots_are_rejected_including_optional_inputs() {
+         for (suffix, expected) in [
 diff --git a/crates/larp-gpu/src/rt.rs b/crates/larp-gpu/src/rt.rs
-index c96dfe8..704f231 100644
+index c96dfe8..40feb72 100644
 --- a/crates/larp-gpu/src/rt.rs
 +++ b/crates/larp-gpu/src/rt.rs
 @@ -391,20 +391,69 @@ impl Drop for Range {
@@ -3886,6 +4914,115 @@ index c96dfe8..704f231 100644
      }
  }
  
+@@ -1925,7 +2032,7 @@ const LIVE_SCOPED: usize = 4;
+ 
+ /// The [`Live`]s made at one count of [`BOTTOMS`]: the one every list may
+ /// use, and those scoped to one list ([`Live::list`]). Entries of an older
+-/// count are let go of when one of a newer count is kept.
++/// count leave the cache on replacement or in [`trim_live_tables`].
+ struct LiveCache<T> {
+     at: u64,
+     shared: Option<Arc<T>>,
+@@ -1981,9 +2088,40 @@ impl<T> LiveCache<T> {
+     }
+ }
+ 
++/// A change of bottom levels can be followed by a long gap with no top-level
++/// builds. No list can reuse the old tables then, but the cache still holds
++/// their position ranges, slab leases and sparse spans. Retire them only if
++/// already obsolete at the previous sweep, letting normal rebuilds evict them.
++fn take_stale_tables<T>(
++    cache: &std::sync::RwLock<LiveCache<T>>,
++    current: u64,
++    previous: &AtomicU64,
++) -> Option<LiveCache<T>> {
++    let cutoff = previous.swap(current, Ordering::Relaxed).min(current);
++    // Skip a busy cache. In particular a rebuild can be uploading a table.
++    let mut kept = cache.try_write().ok()?;
++    if kept.at >= cutoff || (kept.shared.is_none() && kept.scoped.iter().all(Option::is_none)) {
++        return None;
++    }
++    let empty = LiveCache {
++        at: current,
++        ..LiveCache::new()
++    };
++    Some(std::mem::replace(&mut *kept, empty))
++}
++
+ /// The [`Live`]s made last and the count of [`BOTTOMS`] they were made at.
+ static LIVE: std::sync::RwLock<LiveCache<Live>> = std::sync::RwLock::new(LiveCache::new());
+ 
++/// Once per host sweep. Retire outside the cache lock. Recordings and
++/// standing top levels keep their own references to the resources they use.
++pub(crate) fn trim_live_tables() {
++    static PREVIOUS: AtomicU64 = AtomicU64::new(0);
++    if let Some(old) = take_stale_tables(&LIVE, BOTTOMS.load(Ordering::Acquire), &PREVIOUS) {
++        crate::host::retire(old);
++    }
++}
++
+ /// The bottom levels alive now ([`Live`]): one made while no bottom level changed since that
+ /// `list` may use, else made here (the map is locked for the reading of its entries only).
+ fn live(list: u64) -> Arc<Live> {
+@@ -7978,6 +8116,58 @@ mod cpu_overhaul_tests {
+         assert_eq!(c.get(6, 1).as_deref(), Some(&60));
+     }
+ 
++    #[test]
++    fn stale_tables_retire_together_without_releasing_recorded_owners() {
++        let cache = std::sync::RwLock::new(LiveCache::new());
++        let previous = std::sync::atomic::AtomicU64::new(0);
++        let sweep = |current| super::take_stale_tables(&cache, current, &previous);
++        let tables: Vec<_> = (0..super::LIVE_SCOPED as u64)
++            .map(|id| {
++                let table = Arc::new(id);
++                let weak = Arc::downgrade(&table);
++                cache.write().unwrap().put(5, Some(id), table);
++                weak
++            })
++            .collect();
++        let recording = cache.read().unwrap().get(5, 0).unwrap();
++        assert!(sweep(5).is_none());
++        assert!(sweep(5).is_none());
++        assert!(sweep(6).is_none());
++        let reader = cache.read().unwrap();
++        assert!(sweep(6).is_none());
++        drop(reader);
++
++        let old = sweep(7).unwrap();
++        assert!(cache.read().unwrap().get(5, 0).is_none());
++        assert!(sweep(8).is_none());
++        assert!(sweep(8).is_none());
++        assert!(tables.iter().all(|t| t.upgrade().is_some()));
++        drop(old);
++        assert!(tables[1..].iter().all(|t| t.upgrade().is_none()));
++        assert_eq!(*recording, 0);
++        drop(recording);
++        assert!(tables[0].upgrade().is_none());
++    }
++
++    #[test]
++    fn rebuild_between_sweeps_keeps_the_new_table() {
++        let cache = std::sync::RwLock::new(LiveCache::new());
++        let previous = std::sync::atomic::AtomicU64::new(0);
++        let sweep = |current| super::take_stale_tables(&cache, current, &previous);
++        cache.write().unwrap().put(5, None, Arc::new(50));
++        assert!(sweep(6).is_none());
++        let old = cache.write().unwrap().put(6, None, Arc::new(60));
++        assert_eq!(old.len(), 1);
++        assert!(sweep(7).is_none());
++        assert_eq!(cache.read().unwrap().get(6, 1).as_deref(), Some(&60));
++        assert!(sweep(7).is_some());
++        let mut kept = cache.write().unwrap();
++        kept.put(6, None, Arc::new(61));
++        assert!(kept.get(6, 1).is_none());
++        kept.put(7, None, Arc::new(70));
++        assert_eq!(kept.get(7, 1).as_deref(), Some(&70));
++    }
++
+     /// A record of a structure in `resource` at `gpu`, for [`MAP`](super::MAP).
+     fn structure(resource: &ID3D12Resource, gpu: u64, top: bool) -> Structure {
+         Structure {
 diff --git a/crates/larp-gpu/src/staging.rs b/crates/larp-gpu/src/staging.rs
 index 482f69b..41393f6 100644
 --- a/crates/larp-gpu/src/staging.rs
@@ -4168,10 +5305,69 @@ index 482f69b..41393f6 100644
          assert_eq!(staging.arenas.len(), 9);
          assert!(staging.arenas[0].is_none());
 diff --git a/crates/larp-gpu/src/texevents.rs b/crates/larp-gpu/src/texevents.rs
-index 44288a3..51435e5 100644
+index 44288a3..cedfff4 100644
 --- a/crates/larp-gpu/src/texevents.rs
 +++ b/crates/larp-gpu/src/texevents.rs
-@@ -6088,7 +6088,11 @@ mod registry_tests {
+@@ -1667,8 +1667,45 @@ fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
+ /// One event at a time: its registry decision, host texture and upload.
+ static EVENT: Mutex<()> = Mutex::new(());
+ 
++/// Keep a large allocation through a burst. Only retire it on the next
++/// small read after this many frames without using more than a quarter.
++const READ_REUSE_FRAMES: u64 = 120;
++
++#[derive(Default)]
++struct ReadBuffer {
++    bytes: Vec<u8>,
++    last_large: u64,
++}
++
++impl ReadBuffer {
++    fn prepare(&mut self, size: usize, frame: u64) -> &mut [u8] {
++        let capacity = self.bytes.capacity();
++        // Use the dedicated upload threshold for large CPU reads too. Only the
++        // current runs matter, so drop old storage before allocating more.
++        if size > capacity && size > OWN_UPLOAD as usize {
++            self.bytes = Vec::new();
++            // Keep geometric growth without copying the previous texture.
++            self.bytes.reserve_exact(size.max(capacity * 2));
++        } else if capacity > OWN_UPLOAD as usize
++            && size <= capacity / 4
++            && frame.saturating_sub(self.last_large) >= READ_REUSE_FRAMES
++        {
++            self.bytes = Vec::new();
++        }
++        if self.bytes.len() < size {
++            self.bytes.resize(size, 0);
++        }
++        if size > self.bytes.capacity() / 4 {
++            self.last_large = frame;
++        }
++        &mut self.bytes[..size]
++    }
++}
++
+ thread_local! {
+-    static READ: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
++    static READ: std::cell::RefCell<ReadBuffer> = const {
++        std::cell::RefCell::new(ReadBuffer { bytes: Vec::new(), last_large: 0 })
++    };
+ }
+ 
+ /// Who reads title memory through [`with_runs`] (counted apart where pages
+@@ -1694,10 +1731,7 @@ enum Reader {
+ fn with_runs<R>(address: u64, size: usize, runs: &[(u64, u64)], reader: Reader, f: impl FnOnce(&[u8]) -> R) -> (R, u64) {
+     READ.with(|read| {
+         let mut read = read.borrow_mut();
+-        if read.len() < size {
+-            read.resize(size, 0);
+-        }
+-        let bytes = &mut read[..size];
++        let bytes = read.prepare(size, crate::frame::current());
+         let mut missing = 0;
+         for &(at, len) in runs {
+             let (at, len) = (at as usize, len as usize);
+@@ -6088,7 +6122,11 @@ mod registry_tests {
      #[test]
      fn texture_reader_sizing_and_routing() {
          assert_eq!(texture_threads(12, None), 2);
@@ -4184,6 +5380,68 @@ index 44288a3..51435e5 100644
          assert_eq!(texture_threads(12, Some(" 1 ")), 1);
          assert_eq!(texture_threads(12, Some("8")), 8);
          for invalid in ["0", "9", "bogus"] {
+@@ -6403,6 +6441,61 @@ mod slots_showing_batch_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod read_buffer_tests {
++    use super::{OWN_UPLOAD, READ_REUSE_FRAMES, ReadBuffer};
++
++    #[test]
++    fn growing_a_large_read_does_not_copy_the_previous_texture() {
++        let mut read = ReadBuffer::default();
++        let size = OWN_UPLOAD as usize;
++        read.prepare(size, 0).fill(0xab);
++        let next = read.prepare(size + 1, 1);
++        assert_eq!(next.len(), size + 1);
++        assert!(next.iter().all(|&byte| byte == 0));
++        assert!(read.bytes.capacity() >= 2 * size);
++    }
++
++    #[test]
++    fn large_reads_refresh_the_window_and_small_reads_eventually_release_the_peak() {
++        let mut read = ReadBuffer::default();
++        let large = OWN_UPLOAD as usize + 4096;
++        let start = 17;
++        let again = start + READ_REUSE_FRAMES - 1;
++        let expires = again + READ_REUSE_FRAMES;
++        let peak = read.prepare(large, start).as_ptr();
++        let quarter = read.bytes.capacity() / 4;
++        assert_eq!(read.prepare(quarter, again).as_ptr(), peak);
++        assert_eq!(read.prepare(quarter + 1, again).as_ptr(), peak);
++        assert_eq!(read.prepare(64, expires - 1).as_ptr(), peak);
++        assert!(read.bytes.capacity() >= large);
++        assert_eq!(read.prepare(quarter, expires).len(), quarter);
++        assert!(read.bytes.capacity() <= OWN_UPLOAD as usize);
++    }
++
++    #[test]
++    fn a_smaller_replacement_can_itself_be_large() {
++        let mut read = ReadBuffer::default();
++        let next = OWN_UPLOAD as usize + 4096;
++        read.prepare(4 * next, 0);
++        let replacement = read.prepare(next, READ_REUSE_FRAMES).as_ptr();
++        assert!(read.bytes.capacity() < 4 * next);
++        assert_eq!(read.prepare(1, READ_REUSE_FRAMES + 1).as_ptr(), replacement);
++        assert!(read.bytes.capacity() >= next);
++    }
++
++    #[test]
++    fn ordinary_reads_reuse_storage_and_expose_only_the_requested_prefix() {
++        let mut read = ReadBuffer::default();
++        let size = OWN_UPLOAD as usize;
++        let first = read.prepare(size, 0).as_ptr();
++        assert!(read.prepare(0, READ_REUSE_FRAMES).is_empty());
++        assert_eq!(read.prepare(1, READ_REUSE_FRAMES * 2).as_ptr(), first);
++        assert_eq!(read.prepare(size, READ_REUSE_FRAMES * 3).len(), size);
++        assert_eq!(read.bytes.as_ptr(), first);
++    }
++}
++
+ #[cfg(test)]
+ mod filled_tests {
+     use super::shown_from_levels;
 diff --git a/crates/larp-hle/src/modules/audio.rs b/crates/larp-hle/src/modules/audio.rs
 index 7e0fe25..f9c7082 100644
 --- a/crates/larp-hle/src/modules/audio.rs
@@ -4241,6 +5499,546 @@ index 7e0fe25..f9c7082 100644
      #[test]
      fn mixer_defers_a_busy_mapping_without_consuming_pcm_and_decoder_retries() {
          let (ptr, apu) = heap_alloc(BLOCK_BYTES, 256).unwrap();
+diff --git a/crates/larp-hle/src/modules/dstorage.rs b/crates/larp-hle/src/modules/dstorage.rs
+index 83eb39d..6ebf37f 100644
+--- a/crates/larp-hle/src/modules/dstorage.rs
++++ b/crates/larp-hle/src/modules/dstorage.rs
+@@ -298,7 +298,6 @@ thread_local! {
+ }
+ 
+ struct File {
+-    generation: u64,
+     file: std::fs::File,
+     // FILE_SHARE_READ excludes writers for this open. Keep the length off
+     // the workers' hot path along with the store's file identity.
+@@ -313,13 +312,14 @@ struct File {
+     /// What the decoded-result store knows it by (`None`: its size and
+     /// time could not be read; nothing of it is stored).
+     id: Option<store::FileId>,
++    // Drop the handles before reclaiming decoded blocks for this open.
++    generation: inflate_cache::Generation,
+ }
+ 
+ impl File {
+     fn new(file: std::fs::File, id: Option<store::FileId>) -> Self {
+-        static NEXT_OPEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+         Self {
+-            generation: NEXT_OPEN.fetch_add(1, Ordering::Relaxed),
++            generation: inflate_cache::Generation::new(),
+             length: file.metadata().ok().map(|m| m.len()),
+             file,
+             slots: OnceLock::new(),
+@@ -1711,6 +1711,8 @@ fn inflate_libdeflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+     })
+ }
+ 
++const OUTPUT_TOO_LARGE: &str = "output exceeds destination";
++
+ fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
+     thread_local! {
+         static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
+@@ -1747,11 +1749,23 @@ fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
+         let written = state.total_out() as usize;
+         match status {
+             Ok(zlib_rs::Status::StreamEnd) if written <= out_len => Ok(written),
++            Ok(zlib_rs::Status::BufError) => {
++                // An exact fit with a missing checksum also fills the buffer.
++                // Prove overflow by decoding one more byte outside the destination.
++                if written == out_len {
++                    let remaining = &source[state.total_in() as usize..];
++                    let _ = state.decompress(remaining, &mut [0; 1], zlib_rs::InflateFlush::NoFlush);
++                }
++                if state.total_out() as usize > out_len {
++                    Err(OUTPUT_TOO_LARGE)
++                } else {
++                    Err(state.error_message().unwrap_or("incomplete zlib stream"))
++                }
++            }
+             other => {
+                 tracing::debug!(?other, "dstorage: zlib stream");
+                 Err(state.error_message().unwrap_or(match other {
+-                    Ok(zlib_rs::Status::BufError) => "incomplete stream or insufficient output space",
+-                    Ok(zlib_rs::Status::StreamEnd) => "output exceeds destination",
++                    Ok(zlib_rs::Status::StreamEnd) => OUTPUT_TOO_LARGE,
+                     Err(error) => error.as_str(),
+                     _ => "zlib stream did not end",
+                 }))
+diff --git a/crates/larp-hle/src/modules/dstorage/inflate_cache.rs b/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
+index b566bb4..4f8c419 100644
+--- a/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
++++ b/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
+@@ -3,10 +3,11 @@
+ //! already in the OS cache. BCPack uses the separate persistent store.
+ use super::{HRESULT, MEMORY_SOURCE, Request, Scratch, SourceBytes, ZLIB};
+ use std::collections::{HashMap, VecDeque};
+-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::sync::atomic::{AtomicU16, AtomicU64, Ordering::Relaxed};
+ use std::sync::{Arc, Mutex, OnceLock};
+ 
+ const SHARDS: usize = 16;
++const _: () = assert!(SHARDS == u16::BITS as usize);
+ const MIB: usize = 1 << 20;
+ const MAX_ENTRIES: usize = 4096;
+ const MAX_RECORD_BYTES: usize = 4 * MIB;
+@@ -27,6 +28,53 @@ struct Key {
+     size: u32,
+ }
+ 
++/// One open file. Queued reads keep it alive, so once it drops no request
++/// can use or insert a cache key with this generation again.
++pub(super) struct Generation {
++    id: u64,
++    touched: AtomicU16,
++}
++
++impl Generation {
++    pub(super) fn new() -> Self {
++        static NEXT_OPEN: AtomicU64 = AtomicU64::new(1);
++        Self {
++            id: NEXT_OPEN.fetch_add(1, Relaxed),
++            touched: AtomicU16::new(0),
++        }
++    }
++
++    fn remember(&self, index: usize) {
++        let bit = 1 << index;
++        if self.touched.load(Relaxed) & bit == 0 {
++            self.touched.fetch_or(bit, Relaxed);
++        }
++    }
++}
++
++impl Drop for Generation {
++    fn drop(&mut self) {
++        // The last file reference follows all worker accesses. No cache
++        // initialization or locking for files that never supplied a block.
++        let mask = *self.touched.get_mut();
++        if mask == 0 {
++            return;
++        }
++        let mut retired = Vec::new();
++        for (i, shard) in shards().iter().enumerate() {
++            if mask & (1 << i) != 0 {
++                let whole = shard
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner())
++                    .remove_file(self.id, &mut retired);
++                // Free the buffers outside the shard lock.
++                drop(whole);
++                retired.clear();
++            }
++        }
++    }
++}
++
+ #[derive(Default)]
+ struct Shard {
+     used: usize,
+@@ -35,6 +83,28 @@ struct Shard {
+ }
+ 
+ impl Shard {
++    /// Detach a whole shard when possible. Otherwise return just this file's
++    /// buffers in `retired` for the caller to drop after unlocking.
++    fn remove_file(&mut self, id: u64, retired: &mut Vec<Arc<Vec<u8>>>) -> Option<Self> {
++        let belongs =
++            |key: &Key| matches!(key.source, Source::File { generation, .. } if generation == id);
++        if self.order.iter().all(belongs) {
++            return Some(std::mem::take(self));
++        }
++        // Preserve the remaining clock order and second chances.
++        self.order.retain(|key| {
++            if !belongs(key) {
++                return true;
++            }
++            if let Some((value, _)) = self.data.remove(key) {
++                self.used -= value.capacity();
++                retired.push(value);
++            }
++            false
++        });
++        None
++    }
++
+     fn get(&mut self, key: &Key) -> Option<Arc<Vec<u8>>> {
+         let (value, used) = self.data.get_mut(key)?;
+         *used = true;
+@@ -94,16 +164,19 @@ fn budget() -> usize {
+     })
+ }
+ 
+-fn shard(key: &Key) -> &'static Mutex<Shard> {
++fn shards() -> &'static [Mutex<Shard>; SHARDS] {
+     static CACHE: OnceLock<[Mutex<Shard>; SHARDS]> = OnceLock::new();
+-    let shards = CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()));
++    CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::default()))
++}
++
++fn shard_index(key: &Key) -> usize {
+     let seed = match key.source {
+         Source::File {
+             generation, offset, ..
+         } => offset ^ generation.wrapping_mul(0x9e3779b97f4a7c15),
+         Source::Memory(bytes) => u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+     };
+-    &shards[(seed.wrapping_mul(0x9e3779b97f4a7c15) >> 60) as usize]
++    (seed.wrapping_mul(0x9e3779b97f4a7c15) >> 60) as usize
+ }
+ 
+ fn count(hit: bool, size: usize, memory: bool) {
+@@ -193,23 +266,26 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
+         })());
+     }
+     let memory = request.options & MEMORY_SOURCE != 0;
+-    let source = if memory {
++    let (source, generation) = if memory {
+         // SAFETY: request validation and lifetime are the same as read_source.
+         let bytes = unsafe {
+             std::slice::from_raw_parts(request.source.cast::<u8>(), request.source_size as usize)
+         };
+-        Source::Memory(*blake3::hash(bytes).as_bytes())
++        (Source::Memory(*blake3::hash(bytes).as_bytes()), None)
+     } else {
+         // SAFETY: file reference is held by this worker until completion.
+         let file = unsafe { &*request.source.cast::<super::Instance<super::File>>() };
+-        Source::File {
+-            generation: file.state.generation,
++        let generation = &file.state.generation;
++        let source = Source::File {
++            generation: generation.id,
+             offset: request.offset,
+             bytes: request.source_size,
+-        }
++        };
++        (source, Some(generation))
+     };
+     let key = Key { source, size };
+-    let bucket = shard(&key);
++    let index = shard_index(&key);
++    let bucket = &shards()[index];
+     let hit = bucket.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
+     count(hit.is_some(), size as usize, memory);
+     if let Some(data) = hit {
+@@ -229,6 +305,9 @@ fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>,
+         data.truncate(n);
+ 
+         let decoded = Arc::new(data);
++        if let Some(generation) = generation {
++            generation.remember(index);
++        }
+         bucket
+             .lock()
+             .unwrap_or_else(|e| e.into_inner())
+@@ -336,7 +415,10 @@ fn retry_archive(
+     let result = super::inflate_zlib(&fresh, &mut decoded).or_else(|why| {
+         // #827: some 64 KiB RPF records omit the end of the four-byte
+         // Adler-32 trailer from source_size. Never read beyond EOF.
+-        if output.len() != 65536 || !archive.is_some_and(|name| name.ends_with(".rpf")) {
++        if why == super::OUTPUT_TOO_LARGE
++            || output.len() != 65536
++            || !archive.is_some_and(|name| name.ends_with(".rpf"))
++        {
+             return Err(RetryError::Decode(why));
+         }
+         let at = offset.checked_add(source.len() as u64).ok_or("record offset overflow")?;
+@@ -379,6 +461,10 @@ pub(super) mod tests {
+         pub(super) static LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
+     }
+ 
++    fn shard(key: &Key) -> &'static Mutex<Shard> {
++        &shards()[shard_index(key)]
++    }
++
+     fn compressed(len: usize) -> Vec<u8> {
+         let mut output = vec![0; zlib_rs::compress_bound(len)];
+         let (stream, code) =
+@@ -484,13 +570,17 @@ pub(super) mod tests {
+         request.options = ZLIB;
+         request.source_size -= missing as u32;
+         key.source = Source::File {
+-            generation: file.state.generation,
++            generation: file.state.generation.id,
+             offset: 0,
+             bytes: request.source_size,
+         };
+         let cacheable = expected.is_ok() && missing == 0 && first_read.is_none();
+         let out = compare(request, key, expected, cacheable);
+         drop(file);
++        let bucket = shard(&key).lock().unwrap();
++        assert!(!bucket.data.contains_key(&key));
++        assert!(!bucket.order.contains(&key));
++        drop(bucket);
+         if first_read.is_some() {
+             std::fs::remove_file(alternate).unwrap();
+         }
+@@ -594,6 +684,72 @@ pub(super) mod tests {
+             size: 8,
+         }
+     }
++
++    #[test]
++    fn workers_remember_all_shards_for_the_same_file() {
++        let file = Generation::new();
++        std::thread::scope(|scope| {
++            scope.spawn(|| {
++                for i in (0..SHARDS).step_by(2) {
++                    file.remember(i);
++                }
++            });
++            for i in (1..SHARDS).step_by(2) {
++                file.remember(i);
++            }
++        });
++        assert_eq!(file.touched.load(Relaxed), u16::MAX);
++    }
++
++    #[test]
++    fn closing_the_only_file_detaches_the_whole_shard() {
++        let mut cache = Shard::default();
++        cache.insert(key(1), Arc::new(vec![3; 8]), 8);
++        let active = cache.get(&key(1)).unwrap();
++        let mut retired = Vec::new();
++        let whole = cache.remove_file(1, &mut retired).unwrap();
++        assert!(retired.is_empty());
++        assert_eq!(whole.used, 8);
++        assert_eq!(cache.used, 0);
++        assert!(cache.data.is_empty() && cache.order.is_empty());
++        drop(whole);
++        assert_eq!(Arc::strong_count(&active), 1);
++    }
++
++    #[test]
++    fn closing_one_file_preserves_other_files_and_memory_blocks() {
++        let mut cache = Shard::default();
++        let mut second = key(1);
++        if let Source::File { ref mut offset, .. } = second.source {
++            *offset = 4096;
++        }
++        let memory = Key {
++            source: Source::Memory([0; 32]),
++            size: 8,
++        };
++        for k in [key(1), key(2), second, memory, key(3)] {
++            let mut bytes = vec![7; 8];
++            if k == second {
++                bytes.truncate(3);
++            }
++            cache.insert(k, Arc::new(bytes), 40);
++        }
++        let active = cache.get(&key(1)).unwrap();
++        cache.get(&key(2)).unwrap();
++        let mut retired = Vec::new();
++        assert!(cache.remove_file(1, &mut retired).is_none());
++        assert_eq!(retired.len(), 2);
++        drop(retired);
++        assert_eq!(active.as_slice(), &[7; 8]);
++        assert_eq!(cache.used, 24);
++        assert_eq!(cache.order, [key(2), memory, key(3)]);
++        assert!(!cache.data.contains_key(&key(1)));
++        assert!(!cache.data.contains_key(&second));
++        cache.insert(key(4), Arc::new(vec![8; 8]), 24);
++        assert_eq!(cache.order, [key(3), key(2), key(4)]);
++        assert_eq!(cache.used, 24);
++    }
++
+     #[test]
+     fn clock_keeps_hot_entries_and_active_copies_survive_eviction() {
+         let mut cache = Shard::default();
+@@ -646,6 +802,45 @@ pub(super) mod tests {
+         }
+     }
+ 
++    #[test]
++    fn retry_distinguishes_overflow_from_a_missing_checksum() {
++        // #2878: 334,052 decoded bytes for a 327,680-byte destination.
++        let data = compressed(334_052);
++        let no_checksum = &data[..data.len() - 4];
++        for (input, size, reason) in [
++            (&data[..], 327_680, "output exceeds destination"),
++            (&data[..], 334_051, "output exceeds destination"),
++            (&data[..], 0, "output exceeds destination"),
++            (no_checksum, 334_052, "incomplete zlib stream"),
++            (&data[..2], 334_052, "incomplete zlib stream"),
++        ] {
++            let mut out = vec![0xa5; size];
++            let result = retry_archive(input, &mut out, Some("anim.rpf"), 0, None, |buf, _| {
++                buf.copy_from_slice(input);
++                Ok(())
++            });
++            assert_eq!(result, Err(reason));
++            assert!(out.iter().all(|&b| b == 0xa5));
++        }
++        let mut exact = vec![0; 334_052];
++        assert_eq!(super::super::inflate_zlib(&data, &mut exact), Ok(334_052));
++        assert!(exact.iter().all(|&b| b == 0x33));
++    }
++
++    #[test]
++    fn proven_overflow_does_not_read_an_unrelated_trailer() {
++        let data = compressed(65537);
++        let mut out = vec![0xa5; 65536];
++        let length = data.len() as u64 + 4;
++        let result = retry_archive(&data, &mut out, Some("test.rpf"), 0, Some(length), |buf, at| {
++            assert_eq!(at, 0, "a checksum cannot make the output fit");
++            buf.copy_from_slice(&data);
++            Ok(())
++        });
++        assert_eq!(result, Err("output exceeds destination"));
++        assert!(out.iter().all(|&b| b == 0xa5));
++    }
++
+     #[test]
+     fn oversized_retry_is_skipped_before_rereading_or_writing() {
+         let mut oversized = vec![0xa5; MAX_RECORD_BYTES + 1];
+diff --git a/crates/larp-hle/src/modules/dstorage/store.rs b/crates/larp-hle/src/modules/dstorage/store.rs
+index 1d91d62..b734db3 100644
+--- a/crates/larp-hle/src/modules/dstorage/store.rs
++++ b/crates/larp-hle/src/modules/dstorage/store.rs
+@@ -63,6 +63,9 @@ const QUEUE_BYTES: u64 = 256 << 20;
+ const DEFAULT_CAP_GB: u64 = 256;
+ /// Payloads up to this size are merged with their record header into one write.
+ const WRITE_MERGE_MAX: usize = 64 << 10;
++/// Target size for grouping adjacent records in the writer's scratch buffer.
++/// A single record header and its merged payload can exceed this.
++const WRITE_GROUP_BYTES: usize = 256 << 10;
+ /// Maximum entries and payload bytes coalesced into one index write.
+ const WRITE_BATCH_MAX: usize = 32;
+ const WRITE_BATCH_BYTES: usize = 16 << 20;
+@@ -450,6 +453,15 @@ fn append_entry(
+     })
+ }
+ 
++/// The buffered bytes are always the contiguous suffix ending at `end`.
++fn flush_data(file: &std::fs::File, buf: &mut Vec<u8>, end: u64) -> std::io::Result<()> {
++    if !buf.is_empty() {
++        write_all_at(file, buf, end - buf.len() as u64)?;
++        buf.clear();
++    }
++    Ok(())
++}
++
+ /// Appends a batch of entries to `files` and publishes them into `store.index`
+ /// with one `index.bin` write and one write lock per affected shard.
+ /// Data records always land before their index records for crash recovery.
+@@ -480,6 +492,7 @@ fn append_batch(
+         return Ok(());
+     }
+ 
++    write_buf.clear();
+     index_buf.clear();
+     index_buf.reserve(pending.len() * INDEX_RECORD);
+     let mut committed: Vec<(Key, Loc)> = Vec::with_capacity(pending.len());
+@@ -506,18 +519,26 @@ fn append_batch(
+             crc: store.payload_crc(bytes),
+         };
+         let merge = bytes.len() <= WRITE_MERGE_MAX;
+-        write_buf.clear();
+-        write_buf.reserve(if merge { head_len + bytes.len() } else { head_len });
++        let buffered = if merge {
++            head_len + bytes.len()
++        } else {
++            head_len
++        };
++        if write_buf.len() + buffered > WRITE_GROUP_BYTES {
++            flush_data(&files.data, write_buf, loc.offset)?;
++        }
++        write_buf.reserve(buffered);
+         write_buf.extend_from_slice(&RECORD_MAGIC.to_le_bytes());
+         write_buf.extend_from_slice(&loc.path_len.to_le_bytes());
+         write_buf.extend_from_slice(&entry.key.0);
+         write_buf.extend_from_slice(entry.path.as_bytes());
+         if merge {
+             write_buf.extend_from_slice(bytes);
+-            write_all_at(&files.data, write_buf, loc.offset)?;
+         } else {
+-            write_all_at(&files.data, write_buf, loc.offset)?;
+-            write_all_at(&files.data, bytes, loc.offset + head_len as u64)?;
++            // Flush through the header, then write the large payload without copying it.
++            let payload_at = loc.offset + head_len as u64;
++            flush_data(&files.data, write_buf, payload_at)?;
++            write_all_at(&files.data, bytes, payload_at)?;
+         }
+         let mut record = [0u8; INDEX_RECORD];
+         record[..KEY].copy_from_slice(&entry.key.0);
+@@ -533,6 +554,7 @@ fn append_batch(
+         committed.push((entry.key, loc));
+     }
+ 
++    flush_data(&files.data, write_buf, next_data_end)?;
+     if write_buf.capacity() > RETAIN_CAP {
+         *write_buf = Vec::new();
+     }
+@@ -1416,6 +1438,70 @@ mod tests {
+         assert!(queue.is_empty());
+     }
+ 
++    #[test]
++    fn grouped_records_match_single_writes_across_flushes() {
++        let dir = TempDir::new("grouped");
++        let single_dir = TempDir::new("single");
++        let store = Store::new(&dir.0, 64 << 20);
++        let single = Store::new(&single_dir.0, store.cap);
++        let mut files = load(&store, &dir.0).unwrap();
++        let mut single_files = load(&single, &single_dir.0).unwrap();
++        let file = fake_file("batch.rpf");
++        let small = WRITE_MERGE_MAX;
++        // Four headers put the fourth record over the group limit. Follow it with
++        // a direct payload, then leave two small records for the final flush.
++        let batch: Vec<_> = [small, small, small, small, small + 1, 17, 99]
++            .into_iter()
++            .enumerate()
++            .map(|(i, len)| make_entry(&file, i as u64, &vec![i as u8; len]))
++            .collect();
++        append_batch(&store, &mut files, &batch, &mut Vec::new(), &mut Vec::new()).unwrap();
++        let mut buf = Vec::new();
++        for entry in &batch {
++            append_entry(&single, &mut single_files, entry, &mut buf).unwrap();
++        }
++        drop(files);
++        drop(single_files);
++        for name in ["data.bin", "index.bin"] {
++            let grouped = std::fs::read(dir.0.join(name)).unwrap();
++            let individual = std::fs::read(single_dir.0.join(name)).unwrap();
++            assert!(grouped == individual, "{name} differs");
++        }
++
++        let reopened = Store::new(&dir.0, store.cap);
++        let _files = load(&reopened, &dir.0).unwrap();
++        for entry in &batch {
++            let hit = Wanted {
++                key: entry.key,
++                file: &file,
++            };
++            assert_eq!(
++                hit.get_from(&reopened).unwrap().bytes(),
++                &entry.bytes.data[..]
++            );
++        }
++    }
++
++    #[test]
++    fn failed_group_write_leaves_the_index_untouched() {
++        let dir = TempDir::new("group-error");
++        let store = Store::new(&dir.0, 64 << 20);
++        let mut files = load(&store, &dir.0).unwrap();
++        files.data = std::fs::File::open(&store.data).unwrap(); // read-only
++        let file = fake_file("batch.rpf");
++        let batch = [
++            make_entry(&file, 1, &[1; 17]),
++            make_entry(&file, 2, &[2; 99]),
++        ];
++        let mut buf = Vec::new();
++        assert!(append_batch(&store, &mut files, &batch, &mut buf, &mut Vec::new()).is_err());
++        // Both records reached the same failed write.
++        assert_eq!(buf.len(), 2 * (RECORD_HEAD + file.path.len()) + 17 + 99);
++        assert_eq!((files.data_end, files.index_end), (HEADER, HEADER));
++        assert_eq!(files.index.metadata().unwrap().len(), HEADER);
++        assert!(batch.iter().all(|entry| store.lookup(&entry.key).is_none()));
++    }
++
+     #[test]
+     fn batched_write_deduplicates_and_reloads_cleanly() {
+         let dir = TempDir::new("batch");
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
 index 21ae8a8..76cc171 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
