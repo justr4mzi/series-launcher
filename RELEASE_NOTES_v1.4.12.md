@@ -18,22 +18,20 @@ Le moteur Series passe à [VODKA 0.7.5](https://github.com/skuza-oss/vodka/relea
 
 Les deux moteurs libèrent les blocs décompressés à la fermeture des fichiers et réduisent les gros tampons temporaires après les pics de chargement. Sur GeForce, le moteur réutilise également les états graphiques identiques et regroupe les écritures voisines de l’index DirectStorage.
 
-### Mesures locales du premier candidat
+### Mesures locales de la version publiée
 
-Ces mesures et les captures concernent uniquement le premier candidat (`a8f6865`). La révision suivante des deux moteurs n’a pas été mesurée en jeu.
+Ryzen 5 5600, RX 6700 XT, profil Series S, 1080p natif, FSR 4.1.2 et XeFG 2×. Trois passages de 75 s par version, en ordre A–B–B–A–B–A, avec cinq rotations et deux copies de cache préchauffées. Les FPS rendus viennent du moteur. Les mesures d’affichage regroupent les intervalles des trois passages par version dans PresentMon.
 
-Ryzen 5 5600, RX 6700 XT, profil Series S, 1080p natif, FSR 4.1.2 et XeFG 2×. Trois passages de 75 s par version, en ordre A–B–B–A–B–A, avec cinq rotations et deux copies initialement identiques du cache. Les FPS rendus viennent du moteur, les autres mesures de cadence de PresentMon, hors images abandonnées.
-
-| Mesure | 1.4.11 | 1.4.12 initiale |
+| Mesure | 1.4.11 | 1.4.12 |
 |---|---:|---:|
-| FPS rendus | 24,33 | 24,73 |
-| FPS affichés | 48,65 | 49,45 |
-| 1 % low affiché | 25,60 | 25,69 |
-| 0,1 % low affiché | 20,60 | 17,06 |
-| 99e percentile | 34,90 ms | 34,86 ms |
-| Plus long intervalle | 69,44 ms | 98,41 ms |
-| Intervalles > 50 ms / images abandonnées | 2 / 0 | 6 / 1 |
-| Entrée dans le monde | 66,55 s | 66,59 s |
-| Pic de VRAM | 8 842 Mo | 8 731 Mo |
+| FPS rendus | 25,35 | 25,31 |
+| FPS affichés | 50,69 | 50,62 |
+| 1 % low affiché | 28,64 | 28,89 |
+| 0,1 % low affiché | 26,23 | 26,98 |
+| 99e percentile | 34,01 ms | 33,58 ms |
+| Intervalles > 50 ms / images abandonnées | 0 / 0 | 0 / 0 |
+| Préparation des pipelines à chaud | 11,51 s | 10,93 s |
+| Entrée dans le monde | 66,35 s | 66,32 s |
+| Pic de VRAM | 8 725 Mo | 8 729 Mo |
 
-Le gain moyen affiché est de 1,66 % sur ce scénario. Les six intervalles supérieurs à 50 ms sur la 1.4.12 se concentrent sur un seul passage autour d’un changement de mode de présentation. La cause reste incertaine. Les six paires de captures de jour ne montrent pas de différence visuelle notable. Elles ne permettent pas de vérifier les fenêtres de nuit. Aucune mesure de performances sur GeForce.
+Les FPS moyens restent proches. Les images les plus lentes s’améliorent légèrement sur ce parcours, mais trois essais par version ne suffisent pas à garantir ce gain. La compilation initiale est exclue des mesures à chaud. Aucun benchmark sur GeForce ni validation visuelle des fenêtres de nuit.
