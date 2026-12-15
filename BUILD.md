@@ -3,11 +3,11 @@
 Suivre les `BUILD.txt` des archives de sources de la version à compiler. Utiliser des chemins absolus pour les scripts d’empaquetage.
 
 - AMD : partir du commit `87f901788e88df0760a3dc486fed022a2755e2e5` de LarpCity, appliquer `changes.patch` de `larp-amd-sources.zip`, enregistrer les changements dans un commit puis compiler. Lancer `Package-Amd131.ps1 -Source <clone> -RuntimeZip <ancien-amd.zip> -SdlDirectory <runtimes>` avec les redistribuables de la v1.2.0 et les fichiers SDL 3.4.20 vérifiés à l’étape NVIDIA. Le script remplace le moteur et les shaders, et produit aussi l’archive des sources.
-- NVIDIA : compiler [VODKA v0.7.3](https://github.com/skuza-oss/vodka/releases/tag/v0.7.3) avec `git apply --index vodka-v0.7.3.patch` et `VODKA_BUILD_ID=v0.7.3-series-max`. Préparer les dépendances avec `.\scripts\get-runtimes.ps1 -Destination <runtimes> -Components D3D12,DLSS,Streamline,FSR,XeSS,SDL3`. Appeler `Package-Vodka.ps1` avec le clone (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Joindre `vodka-nvidia-sources.zip` avec les sources AMD et qBittorrent.
+- NVIDIA : compiler [VODKA v0.7.5](https://github.com/skuza-oss/vodka/releases/tag/v0.7.5) avec `git apply --index vodka-v0.7.5.patch` et `VODKA_BUILD_ID=v0.7.5-series-max`. Préparer les dépendances avec `.\scripts\get-runtimes.ps1 -Destination <runtimes> -Components D3D12,DLSS,Streamline,FSR,XeSS,SDL3`. Appeler `Package-Vodka.ps1` avec le clone (`-Source`), le dossier contenant `vodka-win64.zip` et ses runtimes installés dans `runtimes` (`-Upstream`) et le dossier redistribuable `x64/Microsoft.VC143.CRT` de Visual Studio (`-VisualCppRuntime`). Joindre `vodka-nvidia-sources.zip` avec les sources AMD et qBittorrent.
 
 Depuis la v1.4.5, `changes.patch` AMD comprend les adaptations de [LARP AMD 4.7.2](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.7.2) et de [LarpCity](https://github.com/larpcity/larp/tree/4be145aa9e9d46584297523860a56adea0e145de). L’inventaire figure dans `docs/kbm-port.md` après application du patch. Compiler dans un dossier de sortie propre avec DXC compatible avec les types 16 bits natifs. Distribuer tout `target/shader-replace` avec l’EXE issu de cette compilation, y compris les sous-dossiers de variantes.
 
-Le patch NVIDIA intègre le correctif [LarpCity #5365 de HolyRoses](https://github.com/larpcity/larp/commit/30f036e2a1d9263d3e7afdb8fedd99990ddf17ce) pour les icônes déjà affichées, adapté aux indications de conduite de VODKA 0.7.3. Ce correctif est déjà présent côté AMD.
+Le patch NVIDIA intègre le correctif [LarpCity #5365 de HolyRoses](https://github.com/larpcity/larp/commit/30f036e2a1d9263d3e7afdb8fedd99990ddf17ce) pour les icônes déjà affichées, adapté aux indications de conduite de VODKA 0.7.5. Ce correctif est déjà présent côté AMD.
 
 La v1.4.6 adapte aussi au moteur AMD la gestion des tampons temporaires, des transferts, des blocs de textures et des descripteurs de VODKA 0.7.0. Voir `docs/kbm-port.md` dans les sources AMD pour les références.
 
@@ -18,6 +18,13 @@ En v1.4.8, utiliser les sources AMD de cette version : le mode automatique Navi 
 En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir des fichiers `shaders/replace/*.compute.views` (64 dans cette version). Conserver le répertoire des sources de shaders pendant la compilation. Le test `navi31_second_failure_group_drains_after_ordinary_work` reproduit le groupe du rapport v1.4.8.
 
 La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
+
+## v1.4.12
+
+- AMD : même base 1.3.1, arbre `f80e50fa980b75cad9cccd718384c3ae5ee0b1ef`, SHA-256 de `changes.patch` : `d85ee6c0edcc2fae6206eb143b1f1918451c201c15e90a4abe03edab9151aa9d`. Les ports de LarpCity, LARP AMD, VODKA et VODKA RDNA sont détaillés dans `docs/kbm-port.md`. Ajouter `thread_exit_returns_only_unused_slots_after_the_last_mine_reference` aux tests matériels isolés de la v1.4.11.
+- Distribuer toutes les variantes AMD. Le lanceur utilise `LARP_NATIVE_SHADERS` pour les sept programmes de parcours de rayons concernés par [LARP AMD 4.7.4](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.7.4) sur `1002:73f0`, `744c`, `747e`, `7480`, `7550` et `7590`. Le moteur inclut la sélection dans la clé du cache.
+- NVIDIA : VODKA 0.7.5 `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf`, arbre `936ce35fa0626e4492b00636491044923172aaa4`, SHA-256 de `vodka-v0.7.5.patch` : `14401c700c97d3530e89e0d5ec9c2ed690a176e33370152ab80cedc5c8e0746e`. Le profil d’extraction devient `nvidia-vodka-075`. Les 182 fichiers de remplacement et métadonnées sont identiques à ceux de la v1.4.11.
+- [PR VODKA](https://github.com/skuza-oss/vodka/pulls) : #2701 (v8816), #2710 et #2712 (a8h), #2745, #2874, #2879, #2954 et #3020 (fantastic-candy). Garde sur les géométries sans indices : [LARP AMD #1403](https://github.com/iceboerg00/larp-amd/pull/1403), Triv89. Le composant facultatif DLSSLATEWARP ne fait pas partie du profil.
 
 ## v1.4.11
 

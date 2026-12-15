@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$OutputDirectory) { $OutputDirectory = $PSScriptRoot }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$commit = '8ae22b02f19c15bf0da60a8f0d4fb076004e88f7'
+$commit = '926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf'
 $archive = Join-Path $Upstream 'vodka-win64.zip'
 $runtimes = Join-Path $Upstream 'runtimes'
 $executable = Join-Path $Source 'target\x86_64-pc-windows-msvc\release\vodka.exe'
@@ -18,7 +18,7 @@ $sourceZip = Join-Path $OutputDirectory 'vodka-nvidia-sources.zip'
 
 git -C $Source merge-base --is-ancestor $commit HEAD
 if ($LASTEXITCODE) { throw 'Unexpected VODKA source revision.' }
-if ((Get-FileHash -LiteralPath $archive).Hash -ne '6fc2091e7f894448ae57934873c2848472aa63996b9678ff5eb25769fbb61047') { throw 'Unexpected VODKA release ZIP.' }
+if ((Get-FileHash -LiteralPath $archive).Hash -ne '7470b853d01d175240aa90221274b3f174489d6c28a905cfe10da053b3536607') { throw 'Unexpected VODKA release ZIP.' }
 foreach ($file in 'D3D12\D3D12Core.dll','dlss\nvngx_dlss.dll','streamline\sl.interposer.dll','streamline\sl.dlss_g.dll','streamline\nvngx_dlssg.dll','fsr\amd_fidelityfx_loader_dx12.dll','xess\libxell.dll','xess\libxess_fg.dll','SDL3.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $runtimes $file) -PathType Leaf)) { throw "Missing runtime: $file" }
 }
@@ -50,21 +50,21 @@ try {
     $patch = Join-Path $sources 'changes.patch'
     git -C $Source diff --binary "--output=$patch" $commit --
     if ($LASTEXITCODE -or (Get-Item -LiteralPath $patch).Length -eq 0) { throw 'Missing launcher patches.' }
-    $committedPatch = Join-Path $PSScriptRoot 'vodka-v0.7.3.patch'
+    $committedPatch = Join-Path $PSScriptRoot 'vodka-v0.7.5.patch'
     if ((Get-FileHash -LiteralPath $committedPatch).Hash -ne (Get-FileHash -LiteralPath $patch).Hash) {
-        throw 'VODKA source changes differ from vodka-v0.7.3.patch.'
+        throw 'VODKA source changes differ from vodka-v0.7.5.patch.'
     }
     @'
-VODKA v0.7.3, GPL-3.0-or-later
-https://github.com/skuza-oss/vodka/tree/8ae22b02f19c15bf0da60a8f0d4fb076004e88f7
+VODKA v0.7.5, GPL-3.0-or-later
+https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf
 
 Extract vodka-base.zip and run git apply changes.patch from the extracted root.
 From a Visual Studio x64 developer prompt with the Windows SDK and Rust installed:
-    set VODKA_BUILD_ID=v0.7.3-series-max
+    set VODKA_BUILD_ID=v0.7.5-series-max
     set CARGO_PROFILE_RELEASE_DEBUG=0
     cargo +1.98.1 build --release --locked -p larp --target x86_64-pc-windows-msvc
 Rename target\x86_64-pc-windows-msvc\release\vodka.exe to SeriesLauncher.Vodka.exe.
-Use the shader-replace directory from the official v0.7.3 ZIP and install the
+Use the shader-replace directory from the official v0.7.5 ZIP and install the
 runtimes with the same release's scripts/get-runtimes.ps1 (D3D12, DLSS,
 Streamline, FSR, XeSS, SDL3). Install the Microsoft Visual C++ x64 Redistributable
 or copy msvcp140.dll, vcruntime140.dll and vcruntime140_1.dll from the Visual

@@ -130,7 +130,7 @@ internal static class LauncherFiles
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine == "nvidia" ? "nvidia-vodka-073" : "amd-131";
+        string profile = engine == "nvidia" ? "nvidia-vodka-075" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
@@ -222,6 +222,10 @@ internal static class LauncherFiles
         if (!File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
         env["LARP_CACHE_DIR"] = cache;
+        // larp-amd 4.7.4: use the translated game programs on Navi 31–33 / 44 / 48.
+        // The engine also fingerprints this list for its shader cache.
+        if (gpu.Vendor == 0x1002 && gpu.Device is 0x73f0 or 0x744c or 0x747e or 0x7480 or 0x7550 or 0x7590)
+            env["LARP_NATIVE_SHADERS"] = "0873f80dd84a3c5c 32ed072b9f845048 3592426e3e9142d8 36f04a4ed0ad1d9b b58eb3ca6ee46427 f22a76fcb967ee59 f607780aa8e502d0";
         env["LARP_DATA_DIR"] = Data;
         if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
         env["LARP_CONTROLS_INI"] = controlsIni;
