@@ -161,7 +161,8 @@
             <Grid.RowDefinitions><RowDefinition Height="43" /><RowDefinition /><RowDefinition Height="64" /></Grid.RowDefinitions>
             <Grid Grid.Row="1">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="320" /><ColumnDefinition /><ColumnDefinition Width="344" /></Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
+                <Viewbox VerticalAlignment="Center" StretchDirection="DownOnly">
+                <StackPanel Width="320">
                      <Image x:Name="Logo" Width="280" RenderOptions.BitmapScalingMode="HighQuality"
                             HorizontalAlignment="Center" Margin="0,0,0,22" Visibility="Collapsed" />
                      <TextBlock x:Name="NeutralLogo" Text="Series Launcher" FontSize="35" FontWeight="SemiBold"
@@ -176,10 +177,16 @@
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                      <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
+                     <StackPanel x:Name="MemoryWarning" Visibility="Collapsed" Margin="10,4">
+                         <TextBlock x:Name="MemoryAdvice" Foreground="#FFE3AC" TextWrapping="Wrap" TextAlignment="Center" />
+                          <Button Content="Options de performances Windows" Click="OpenMemorySettings" Margin="0,8,0,0"
+                                 HorizontalAlignment="Center" ToolTip="Avancé → Mémoire virtuelle → Modifier → Gestion automatique" />
+                     </StackPanel>
                      <ProgressBar x:Name="LaunchProgress" Height="6" Margin="24,8,24,0" Visibility="Collapsed"
                                   IsIndeterminate="True" Foreground="#D579C4" Background="#452B46"
                                   AutomationProperties.Name="Progression du lancement du jeu" />
                 </StackPanel>
+                </Viewbox>
                 <Viewbox Grid.Column="2" VerticalAlignment="Center" StretchDirection="DownOnly">
                 <Border x:Name="SettingsCard" Width="344" Padding="20,16"
                         Background="#F019131F" BorderBrush="#784F74" BorderThickness="1" CornerRadius="14">

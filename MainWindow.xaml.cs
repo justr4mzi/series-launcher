@@ -98,6 +98,12 @@ public partial class MainWindow : Window
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
             var cards = Hardware.Cards();
+            if (Hardware.Memory() is { Warn: true, MaxPageMiB: ulong page } memory)
+            {
+                MemoryAdvice.Text = $"RAM + fichier d’échange : {(memory.RamMiB + page) / 1024.0:0.#} Gio. " +
+                    "Sous 56 Gio, le chargement peut échouer. Dans Avancé → Mémoire virtuelle, active la gestion automatique.";
+                MemoryWarning.Visibility = Visibility.Visible;
+            }
             var choices = new[]
             {
                 new GraphicsChoice("AMD", cards.FirstOrDefault(c => c.Engine == "amd")),
@@ -631,6 +637,16 @@ public partial class MainWindow : Window
         {
             Status.Text = "Impossible d’ouvrir le dossier de la sauvegarde active.";
         }
+    }
+
+    private void OpenMemorySettings(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "SystemPropertiesPerformance.exe"))
+                { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception) { Status.Text = "Ouvre les paramètres système avancés de Windows, puis Performances."; }
     }
 
     private void OpenLogsFolder(object sender, RoutedEventArgs e)

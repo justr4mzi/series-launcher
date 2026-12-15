@@ -113,6 +113,7 @@ internal static class LauncherFiles
         }
 
         Directory.CreateDirectory(Logs);
+        if (Hardware.Memory() is { } memory) report += $"\r\nMémoire au moment de l’export : {memory.Summary}\r\n";
         File.WriteAllText(Path.Combine(Logs, "crashes.log"), report);
         return true;
     }
@@ -129,7 +130,7 @@ internal static class LauncherFiles
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine == "nvidia" ? "nvidia-vodka-070" : "amd-131";
+        string profile = engine == "nvidia" ? "nvidia-vodka-073" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
@@ -248,7 +249,6 @@ internal static class LauncherFiles
         env["LARP_PERF_OVERLAY"] = "off";
         env["LARP_PIPELINE_PROGRESS_LOADING_ONLY"] = "1";
         env["LARP_LAUNCHER_SHADER_PROGRESS"] = ShaderProgress;
-        env["LARP_NO_SETTINGS_MENU"] = "1";
         env["LARP_FRAME_RATE"] = "30";
         env["LARP_GAMMA"] = "17";
         env["LARP_MOTION_BLUR"] = "off";
@@ -283,7 +283,6 @@ internal static class LauncherFiles
             env["LARP_XEFG_UI_COMPOSITION"] = config.XeFg ? "0" : "1";
             env["LARP_MENU_MOUSE"] = "1";
             env["LARP_MOUSE_RAW_THREAD"] = "1";
-            env.Remove("LARP_NO_SETTINGS_MENU");
             env["LARP_ASYNC_PIPELINES"] = "1";
             env["LARP_KEEP_WORLD_LOAD"] = "1";
             env["LARP_D3D12_DRED"] = "1";

@@ -44,8 +44,59 @@ internal sealed record SizeChoice(int Width, int Height)
     public override string ToString() => $"{Width} × {Height}";
 }
 
+internal sealed record MemoryInfo(ulong RamMiB, ulong CommitMiB, ulong LimitMiB, ulong? MaxPageMiB, bool Managed)
+{
+    public bool Warn => !Managed && MaxPageMiB is ulong max && RamMiB < 56 * 1024 && max < 56 * 1024 - RamMiB;
+
+    public static MemoryInfo FromSettings(ulong ram, ulong used, ulong limit, string[]? settings)
+    {
+        ulong maximum = 0;
+        if (settings is null) return new(ram, used, limit, null, false);
+        foreach (string entry in settings)
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            var parts = entry.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 3 || !uint.TryParse(parts[^2], out uint min) || !uint.TryParse(parts[^1], out uint max) || max < min)
+                return new(ram, used, limit, null, false);
+            // Windows can manage a specific volume even when global automatic management is off.
+            if (max == 0) return new(ram, used, limit, null, true);
+            maximum += max;
+        }
+        return new(ram, used, limit, maximum, false);
+    }
+
+    public string Summary => $"RAM={RamMiB} MiB; commit={CommitMiB}/{LimitMiB} MiB; pagefile max=" +
+        (Managed ? "Windows" : MaxPageMiB is ulong max ? $"{max} MiB" : "?");
+}
+
 internal static class Hardware
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PerformanceInfo
+    {
+        public uint Size;
+        public nuint CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache,
+            KernelTotal, KernelPaged, KernelNonpaged, PageSize;
+        public uint HandleCount, ProcessCount, ThreadCount;
+    }
+
+    [DllImport("psapi.dll")]
+    private static extern bool GetPerformanceInfo(out PerformanceInfo info, uint size);
+
+    public static MemoryInfo? Memory()
+    {
+        if (!GetPerformanceInfo(out var info, (uint)Marshal.SizeOf<PerformanceInfo>()) || info.PageSize == 0) return null;
+        ulong MiB(nuint pages) => (ulong)pages * info.PageSize >> 20;
+        string[]? settings = null;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management");
+            settings = key?.GetValue("PagingFiles") as string[];
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.IO.IOException or System.Security.SecurityException) { }
+        return MemoryInfo.FromSettings(MiB(info.PhysicalTotal), MiB(info.CommitTotal), MiB(info.CommitLimit), settings);
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct DisplayPath
     {
