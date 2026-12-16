@@ -1,3 +1,100 @@
+diff --git a/apps/larp/src/mips.rs b/apps/larp/src/mips.rs
+index 9285a9e..7c53a09 100644
+--- a/apps/larp/src/mips.rs
++++ b/apps/larp/src/mips.rs
+@@ -70,6 +70,7 @@ use std::sync::{LazyLock, Mutex, OnceLock};
+ 
+ use larp_game::hooks::Function;
+ use larp_hle::mips::{self as layer, Kind, Range};
++use larp_hle::modules::xmem::own_memory;
+ 
+ /// The table of the build and where the image is.
+ struct At {
+@@ -1780,25 +1781,27 @@ extern "system" fn release(texture: u64) -> u64 {
+         if get::<u8>(tex + 0xE) & 0x40 != 0 {
+             // 0x144FB04DD: a depth texture. Not owned: its attribute of kind
+             // 2 decides (0xFF at +0x11, or none: a private reservation).
+-            let private = flags & 4 != 0 || {
+-                // 0x144FB050E
+-                let mut node = get::<u64>(tex + 0x30);
+-                let mut private = true;
+-                while node != 0 {
+-                    let word = get::<u64>(node as usize);
+-                    if word & 7 == 2 {
+-                        private = get::<u8>(node as usize + 0x11) == 0xFF;
+-                        break;
+-                    }
+-                    node = word & !7;
+-                }
+-                private
+-            };
++            let private = flags & 4 != 0 || private_memory(tex);
+             // 0x144FB04E2
+             if private && get::<u8>(tex + 0x45) & 4 != 0 {
+                 // 0x144FB04F0, 0x144FB0500: VirtualFree(address, 0,
+                 // MEM_RELEASE) through the title's import.
+                 let at = t.call2(c.cpu_address_of, memory, get::<u64>(tex + 0x20));
++                let free: extern "system" fn(u64, u64, u32) -> i32 =
++                    std::mem::transmute(get::<usize>(t.g(t.m.globals.virtual_free)));
++                own_memory::take(at as usize);
++                free(at, 0, 0x8000);
++            }
++        }
++        // Not the title's: its own block from `tex_create_d3d_resource`'s
++        // call of XMemVirtualAlloc, when the lines above did not give it back
++        // (any texture but a private depth texture with +0x45 bit 4; the
++        // Ultrawide patch sends every texture there), by the depth lines'
++        // test and call. A texture over another's memory has the attribute
++        // of kind 2 and is left alone.
++        if flags & 4 == 0 && own_memory::any() && private_memory(tex) {
++            let at = t.call2(c.cpu_address_of, memory, get::<u64>(tex + 0x20));
++            if own_memory::take(at as usize) {
+                 let free: extern "system" fn(u64, u64, u32) -> i32 =
+                     std::mem::transmute(get::<usize>(t.g(t.m.globals.virtual_free)));
+                 free(at, 0, 0x8000);
+@@ -1816,6 +1819,26 @@ extern "system" fn release(texture: u64) -> u64 {
+     0
+ }
+ 
++/// Whether the texture's memory is its own by `tex_release`'s test
++/// (0x144FB050E): no attribute of kind 2, or one with 0xFF at +0x11.
++///
++/// # Safety
++/// `tex` is the title's texture.
++unsafe fn private_memory(tex: usize) -> bool {
++    // SAFETY: the texture's attribute list, as the caller says.
++    unsafe {
++        let mut node = get::<u64>(tex + 0x30);
++        while node != 0 {
++            let word = get::<u64>(node as usize);
++            if word & 7 == 2 {
++                return get::<u8>(node as usize + 0x11) == 0xFF;
++            }
++            node = word & !7;
++        }
++    }
++    true
++}
++
+ /// The texture's loaded handle: its address ([`texture_address`]) when
+ /// that is one.
+ fn loaded_handle(texture: usize) -> Option<u64> {
+@@ -2680,6 +2703,15 @@ pub fn install(blake3_hex: &str, base: usize) -> Result<(), String> {
+         ));
+     }
+     let _ = AT.set(At { m, base });
++    // The call whose blocks `release` gives back (a direct call, 0xE8).
++    let own = base + m.calls.own_memory_return;
++    // SAFETY: the image is mapped at `base`; one byte of it is read.
++    if unsafe { get::<u8>(own - 5) } == 0xE8 {
++        own_memory::watch(own);
++    } else {
++        tracing::warn!("tex_create_d3d_resource's call of XMemVirtualAlloc at title+{:#x} is not the code the table names: \
++                        its blocks are given back only as the title gives them back", m.calls.own_memory_return - 5);
++    }
+     for (name, site, hook) in sites {
+         // SAFETY: a direct call of this exact image, compared above; the
+         // hook has the called function's signature; no title code runs yet.
 diff --git a/apps/larp/src/pieces.rs b/apps/larp/src/pieces.rs
 index bb23c92..b88502c 100644
 --- a/apps/larp/src/pieces.rs
@@ -58,6 +155,302 @@ index bb23c92..b88502c 100644
 +        assert_eq!(bvh_index_count(0x1000, 0x2000, read), 15);
 +    }
 +}
+diff --git a/apps/larp/src/subrender.rs b/apps/larp/src/subrender.rs
+index c235c32..186b249 100644
+--- a/apps/larp/src/subrender.rs
++++ b/apps/larp/src/subrender.rs
+@@ -468,6 +468,121 @@ mod tests {
+         assert!(err.contains("0x50"), "unexpected error: {err}");
+     }
+ 
++    #[test]
++    fn mirror_helper_checks_reject_changed_entries_and_jump_targets() {
++        for helper in [MIRROR_UPLOAD, MIRROR_NOTIFY] {
++            let check = LIGHT_2WAY_TARGET_CHECKS.iter().find(|c| c.rva == helper.rva).unwrap();
++            let local = ByteCheck { rva: 0, ..*check };
++            let mut image = helper.expected.to_vec();
++            let verify = |bytes: &[u8]| {
++                assert_eq!(bytes.len(), local.expected.len());
++                // SAFETY: the fixture maps the entire wrapper at offset zero.
++                unsafe { verify_byte_checks(bytes.as_ptr() as usize, &[local]) }
++            };
++            verify(&image).unwrap();
++            for i in [0, image.len() - 1] {
++                image[i] ^= 1;
++                assert!(verify(&image).unwrap_err().contains(helper.name));
++                image[i] ^= 1;
++            }
++        }
++    }
++
++    #[test]
++    fn mirror_weights_are_copied_once_for_the_current_split() {
++        for role in [1, 4] {
++            let mut src = std::array::from_fn::<u8, MIRROR_BYTES, _>(|i| i as u8);
++            let original = src;
++            let mut pending = MirrorWeights::capture(role, 23, 9, &src);
++            src.fill(0);
++            let weights = MirrorWeights::take_for(&mut pending, 23).unwrap();
++            assert_eq!(weights.id, 9);
++            assert_eq!(weights.bytes, original);
++            assert!(MirrorWeights::take_for(&mut pending, 23).is_none());
++
++            // B skipped the mirror block last frame. Never reuse the old taps.
++            let mut skipped = Some(weights);
++            assert!(MirrorWeights::take_for(&mut skipped, 24).is_none());
++        }
++        let data = [0; MIRROR_BYTES];
++        for role in [0, 2, 3] {
++            assert!(MirrorWeights::capture(role, 23, 9, &data).is_none());
++        }
++        assert!(MirrorWeights::capture(1, 23, 0, &data).is_none());
++        assert!(MirrorWeights::capture(1, 23, u32::MAX, &data).is_none());
++        assert!(MirrorWeights::capture(1, 23, 9, &data[..47]).is_none());
++    }
++
++    // Both this test and the lighting injection fixture reset LIGHT_SYNC.
++    static LIGHT_SPLIT_TEST: Mutex<()> = Mutex::new(());
++
++    #[test]
++    fn mirror_weights_survive_an_unsplit_frame_while_b_is_pending() {
++        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
++        let in_flight = AtomicU32::new(0);
++        let two = LIGHT_PART_A | LIGHT_PART_B;
++        let three = two | LIGHT_PART_C;
++        for (role, mask) in [(1, two), (1, three), (4, three | LIGHT_PART_A2)] {
++            assert!(claim_split_set(&in_flight, mask));
++            let epoch = light_sync_reset();
++            TLS_LIGHT_EPOCH.set(epoch);
++            TLS_LIGHT_ROLE.set(role);
++            record_mirror_weights(role, 9, &[role; MIRROR_BYTES]);
++            light_signal_past_46();
++            assert!(take_mirror_weights().is_none(), "only B may consume the weights");
++            release_split_part(&in_flight, mask & !LIGHT_PART_B);
++
++            // Delay B until the next frame has tried to split and uploaded
++            // different weights on the unsplit path (role 0).
++            assert!(!claim_split_set(&in_flight, mask));
++            TLS_LIGHT_ROLE.set(0);
++            record_mirror_weights(0, 10, &[0xFF; MIRROR_BYTES]);
++            let b = std::thread::spawn(move || {
++                TLS_LIGHT_ROLE.set(2);
++                TLS_LIGHT_EPOCH.set(epoch);
++                let first = take_mirror_weights().unwrap();
++                assert!(take_mirror_weights().is_none());
++                first
++            });
++            let weights = b.join().unwrap();
++            assert_eq!(weights.id, 9);
++            assert_eq!(weights.bytes, [role; MIRROR_BYTES]);
++            release_split_part(&in_flight, LIGHT_PART_B);
++        }
++    }
++
++    #[test]
++    fn mirror_weights_reupload_and_notify_the_consuming_context() {
++        extern "system" fn upload(ctx: usize, id: u32, src: *const u8, size: usize) -> usize {
++            // SAFETY: the fixture reserves the first 64 bytes for the call trace.
++            unsafe {
++                (ctx as *mut u32).write(id);
++                if size == MIRROR_BYTES {
++                    std::ptr::copy_nonoverlapping(src, (ctx + 16) as *mut u8, size);
++                }
++            }
++            ctx + 16
++        }
++
++        extern "system" fn notify(ctx: usize, id: u32, data: usize) {
++            // SAFETY: as in upload, the trace is in the fixture's first 64 bytes.
++            unsafe {
++                ((ctx + 4) as *mut u32).write(id);
++                ((ctx + 8) as *mut usize).write(data);
++            }
++        }
++
++        let mut context = vec![u64::MAX; 0x7100 / 8];
++        let ctx = context.as_mut_ptr() as usize;
++        let weights = MirrorWeights::capture(4, 23, 9, &[0xAB; MIRROR_BYTES]).unwrap();
++        // SAFETY: context covers the slot flags and is live throughout both calls.
++        unsafe { weights.bind(ctx, upload, notify) };
++        assert_eq!(context[0], 9 | (9 << 32));
++        assert_eq!(context[1], (ctx + 16) as u64);
++        assert_eq!(&context[2..8], &[0xABAB_ABAB_ABAB_ABAB; 6]);
++        assert_eq!(context[0x70C0 / 8], 0xFFFF_0000_FFFF_FFFF);
++    }
++
+     #[test]
+     fn retail_call_site_displacements_resolve_to_expected_targets() {
+         let target_of = |site: CallSitePatch| -> usize {
+@@ -481,6 +596,7 @@ mod tests {
+         assert_eq!(target_of(SITE_EXEC), 0x043C_4370);
+         assert_eq!(target_of(SITE_LIGHT_3F), 0x0036_9A50);
+         assert_eq!(target_of(SITE_LIGHT_5120), 0x050C_CB70);
++        assert_eq!(target_of(SITE_MIRROR_WEIGHTS), MIRROR_UPLOAD.rva);
+         assert_eq!(target_of(SITE_LIGHT_47), 0x0036_9A50);
+         assert_eq!(target_of(SITE_LIGHT_48), 0x0036_9A50);
+         assert_eq!(target_of(SITE_LIGHT_49), 0x0036_9A50);
+@@ -853,6 +969,7 @@ mod tests {
+ 
+     #[test]
+     fn lighting_split_tracks_exact_source_instance_and_waits_for_drain() {
++        let _guard = LIGHT_SPLIT_TEST.lock().unwrap();
+         let base = 0x10_0000_0000usize;
+         let light_fn = base + 0x015B_4AA0;
+         let others: Vec<_> = (0..3).map(|n| fake_phase(0, base + 0x100 * n, 40 + n as u32)).collect();
+@@ -1420,6 +1537,8 @@ const FREE_PHASE_CHECKS: [ByteCheck; 2] = [
+ 
+ const SITE_LIGHT_3F: CallSitePatch = CallSitePatch { name: "light_at_3f", rva: 0x015B_4B71, expected: [0xE8, 0xDA, 0x4E, 0xDB, 0xFE] };
+ const SITE_LIGHT_5120: CallSitePatch = CallSitePatch { name: "light_at_5120", rva: 0x015B_5120, expected: [0xE8, 0x4B, 0x7A, 0xB1, 0x03] };
++const SITE_MIRROR_WEIGHTS: CallSitePatch =
++    CallSitePatch { name: "mirror_weights", rva: 0x025E_852E, expected: [0xE8, 0x2D, 0x4F, 0x85, 0x02] };
+ const SITE_LIGHT_47: CallSitePatch = CallSitePatch { name: "light_at_47", rva: 0x015B_58AE, expected: [0xE8, 0x9D, 0x41, 0xDB, 0xFE] };
+ const SITE_LIGHT_48: CallSitePatch = CallSitePatch { name: "light_at_48", rva: 0x015B_5C14, expected: [0xE8, 0x37, 0x3E, 0xDB, 0xFE] };
+ const SITE_LIGHT_49: CallSitePatch = CallSitePatch { name: "light_at_49", rva: 0x015B_5C66, expected: [0xE8, 0xE5, 0x3D, 0xDB, 0xFE] };
+@@ -1427,7 +1546,35 @@ const SITE_LIGHT_49B: CallSitePatch = CallSitePatch { name: "light_at_49b", rva:
+ const SITE_LIGHT_63B4: CallSitePatch = CallSitePatch { name: "light_at_63b4", rva: 0x015B_63B4, expected: [0xE8, 0x27, 0xBF, 0xD1, 0x03] };
+ const SITE_LIGHT_4E: CallSitePatch = CallSitePatch { name: "light_at_4e", rva: 0x015B_644A, expected: [0xE8, 0x01, 0x36, 0xDB, 0xFE] };
+ 
+-const LIGHT_2WAY_TARGET_CHECKS: [ByteCheck; 2] = [
++// Both mirror helpers are short wrappers. Check each entire entry, including
++// the final jump, before installing any part of the lighting split.
++const MIRROR_UPLOAD: ByteCheck = ByteCheck {
++    name: "mirror weights upload", rva: 0x04E3_D460,
++    expected: &[0x48, 0x81, 0xC1, 0x80, 0x27, 0x01, 0x00, 0xE9, 0x54, 0xA4, 0x1F, 0xFB],
++};
++const MIRROR_NOTIFY: ByteCheck = ByteCheck {
++    name: "mirror weights notify", rva: 0x04DA_8E20,
++    expected: &[0x0F, 0xB7, 0xD2, 0x41, 0xB1, 0x01, 0xC1, 0xEA, 0x02, 0xE9, 0xE2, 0xDC, 0x25, 0xFB],
++};
++const LIGHT_2WAY_TARGET_CHECKS: [ByteCheck; 6] = [
++    MIRROR_UPLOAD,
++    MIRROR_NOTIFY,
++    // The title uploads the 48-byte mirror constants from the stack, then
++    // notifies the context with the returned pointer and clears its slot flag.
++    ByteCheck {
++        name: "mirror weights upload arguments", rva: 0x025E_851B,
++        expected: &[
++            0x4C, 0x8D, 0x44, 0x24, 0x20, 0x41, 0xB9, 0x30, 0x00, 0x00, 0x00,
++            0x89, 0xF2, 0xC1, 0xEB, 0x02, 0x48, 0x89, 0xF9,
++        ],
++    },
++    ByteCheck {
++        name: "mirror weights notify and clear", rva: 0x025E_8533,
++        expected: &[
++            0x48, 0x89, 0xF9, 0x89, 0xF2, 0x49, 0x89, 0xC0, 0xE8, 0xE0, 0x08, 0x7C, 0x02,
++            0x66, 0xC7, 0x84, 0x5F, 0xC0, 0x70, 0x00, 0x00, 0x00, 0x00,
++        ],
++    },
+     ByteCheck { name: "lighting body", rva: 0x015B_4AB0, expected: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54] },
+     ByteCheck { name: "lighting epilog", rva: 0x015B_6D84, expected: &[0xE8, 0xF7, 0x65, 0xA7, 0x00, 0xE8, 0xD2, 0xD3, 0xA4, 0x03] },
+ ];
+@@ -3311,6 +3458,88 @@ extern "C" fn on_light_at_63b4() -> usize {
+     0
+ }
+ 
++// The mirror setup at 0x15b5532 uploads the temporal filter weights to
++// A's (four-way: A2's) context. The resolve at 0x15b621b runs on B.
++// Carry just the constants across the existing past-46 handoff. The upload
++// allocation and descriptor belong to their worker and cannot be shared.
++const MIRROR_BYTES: usize = 48;
++type UploadConstants = extern "system" fn(usize, u32, *const u8, usize) -> usize;
++type NotifyConstants = extern "system" fn(usize, u32, usize);
++
++#[derive(Clone, Copy)]
++struct MirrorWeights {
++    epoch: u64,
++    id: u32,
++    bytes: [u8; MIRROR_BYTES],
++}
++
++static MIRROR_WEIGHTS: Mutex<Option<MirrorWeights>> = Mutex::new(None);
++
++impl MirrorWeights {
++    fn capture(role: u8, epoch: u64, id: u32, data: &[u8]) -> Option<Self> {
++        // Same global CBV array as bind_static_cbv. Only A/A2 run this setup.
++        if !matches!(role, 1 | 4) || id == 0 || (id >> 2) >= (0x70C0 - 0x5540) / 8 {
++            return None;
++        }
++        Some(Self { epoch, id, bytes: data.try_into().ok()? })
++    }
++
++    fn take_for(pending: &mut Option<Self>, epoch: u64) -> Option<Self> {
++        pending.take().filter(|w| w.epoch == epoch)
++    }
++
++    /// SAFETY: gctx is B's active context. The two functions must implement
++    /// the title's upload and notification ABI checked at 0x25e851b..0x25e854a.
++    unsafe fn bind(&self, gctx: usize, upload: UploadConstants, notify: NotifyConstants) {
++        let slot = (self.id >> 2) as usize;
++        let data = upload(gctx, self.id, self.bytes.as_ptr(), MIRROR_BYTES);
++        notify(gctx, self.id, data);
++        // SAFETY: same global id and context layout as the original upload.
++        unsafe { ((gctx + 0x70C0 + slot * 2) as *mut u16).write(0) };
++    }
++}
++
++fn record_mirror_weights(role: u8, id: u32, data: &[u8]) {
++    if let Some(weights) = MirrorWeights::capture(role, TLS_LIGHT_EPOCH.with(Cell::get), id, data) {
++        *MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()) = Some(weights);
++    }
++}
++
++extern "system" fn light_mirror_weights(ctx: usize, id: u32, src: *const u8, len: usize) -> usize {
++    let base = LPT_BASE.load(Ordering::Relaxed);
++    // SAFETY: the original call and its stack source are checked before installation.
++    let upload: UploadConstants = unsafe { std::mem::transmute(base + MIRROR_UPLOAD.rva) };
++    let role = TLS_LIGHT_ROLE.with(Cell::get);
++    if role != 0 && len == MIRROR_BYTES && !src.is_null() {
++        // SAFETY: the checked caller initializes the entire block at rsp + 0x20.
++        let data = unsafe { std::slice::from_raw_parts(src, len) };
++        record_mirror_weights(role, id, data);
++    }
++    upload(ctx, id, src, len)
++}
++
++fn take_mirror_weights() -> Option<MirrorWeights> {
++    if TLS_LIGHT_ROLE.with(Cell::get) != 2 {
++        return None;
++    }
++    light_wait_past_46();
++    let epoch = TLS_LIGHT_EPOCH.with(Cell::get);
++    MirrorWeights::take_for(&mut MIRROR_WEIGHTS.lock().unwrap_or_else(|e| e.into_inner()), epoch)
++}
++
++fn bind_mirror_weights(weights: MirrorWeights) {
++    let base = LPT_BASE.load(Ordering::Relaxed);
++    // SAFETY: called on B's worker inside the mirror block with live TLS.
++    unsafe {
++        let gctx = *((read_tls_base() + 0x12A8) as *const usize);
++        if gctx != 0 {
++            let upload: UploadConstants = std::mem::transmute(base + MIRROR_UPLOAD.rva);
++            let notify: NotifyConstants = std::mem::transmute(base + MIRROR_NOTIFY.rva);
++            weights.bind(gctx, upload, notify);
++        }
++    }
++}
++
+ /// Replaces `0x15b58ae: call 0x369a50` (`Marker 0x47`). Part A / A2 signals `PAST_46`.
+ extern "system" fn light_at_47(ctx: usize, marker_id: u32) -> u64 {
+     let role = TLS_LIGHT_ROLE.with(Cell::get);
+@@ -3336,8 +3565,8 @@ extern "system" fn light_at_48(ctx: usize, marker_id: u32) -> u64 {
+ /// Replaces `0x15b6207: call 0x3298510` (`49b`). Part B waits for `PAST_46`
+ /// before `0x25eed00` could touch ping-pong history `0x076b9000`.
+ extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
+-    if TLS_LIGHT_ROLE.with(Cell::get) == 2 {
+-        light_wait_past_46();
++    if let Some(weights) = take_mirror_weights() {
++        bind_mirror_weights(weights);
+     }
+     // SAFETY: `base + 0x0329_8510` is the byte-verified `49b` target.
+     let f: extern "system" fn(usize, usize, usize, usize) -> u64 =
+@@ -3982,6 +4211,7 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads:
+                         base,
+                         &[
+                             (SITE_LIGHT_3F, jump(larp_light_at_3f as *const () as usize)),
++                            (SITE_MIRROR_WEIGHTS, call(light_mirror_weights as *const () as usize)),
+                             (SITE_LIGHT_47, call(light_at_47 as *const () as usize)),
+                             (SITE_LIGHT_49, jump(larp_light_at_49 as *const () as usize)),
+                             (SITE_LIGHT_49B, call(light_at_49b as *const () as usize)),
 diff --git a/crates/larp-formats/src/abc.rs b/crates/larp-formats/src/abc.rs
 index d89e5c9..f6c7bdc 100644
 --- a/crates/larp-formats/src/abc.rs
@@ -769,6 +1162,29 @@ index 69d91c0..6dbcba0 100644
      #[test]
      fn frame_scratch_crosses_a_skipped_packet_and_reuses_capacity() {
          let mut data = vec![0; 4 * PACKET_BYTES];
+diff --git a/crates/larp-game/src/mips.rs b/crates/larp-game/src/mips.rs
+index 3196f3a..91b4b50 100644
+--- a/crates/larp-game/src/mips.rs
++++ b/crates/larp-game/src/mips.rs
+@@ -185,6 +185,10 @@ pub struct Calls {
+     pub view_params_clamp: usize,
+     /// `tex_cpu_address_of_q(memory, resource) -> address`.
+     pub cpu_address_of: usize,
++    /// Where `tex_create_d3d_resource` returns from its call of
++    /// `XMemVirtualAlloc` for the texture's own memory (a 5-byte call just
++    /// before): each block it gets there is that one texture's.
++    pub own_memory_return: usize,
+     /// `tex_release_parts(parts)`.
+     pub release_parts: usize,
+     /// `gctx_texture_readback_sync_level_q(texture, level, copy out) -> item`.
+@@ -411,6 +415,7 @@ const MIPS: &[Mips] = &[Mips {
+         view_init: 0x4EC_5540,
+         view_params_clamp: 0x54D_BDA0,
+         cpu_address_of: 0x4FD_2940,
++        own_memory_return: 0x193_E225,
+         release_parts: 0x4FB_0540,
+         readback_sync_level: 0x97_9590,
+         new16: 0x4F9_7130,
 diff --git a/crates/larp-game/src/prompts.rs b/crates/larp-game/src/prompts.rs
 index 7d9a1b1..fb6fab2 100644
 --- a/crates/larp-game/src/prompts.rs
@@ -1206,8 +1622,46 @@ index d8ccca8..86979d7 100644
      },
      Setting {
          key: "sync_interval",
+diff --git a/crates/larp-gpu/d3d12ma/shim.cpp b/crates/larp-gpu/d3d12ma/shim.cpp
+index e50b651..2f9c4c5 100644
+--- a/crates/larp-gpu/d3d12ma/shim.cpp
++++ b/crates/larp-gpu/d3d12ma/shim.cpp
+@@ -531,9 +531,6 @@ extern "C" void larp_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, U
+                 }
+             }
+         }
+-        std::sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) {
+-            return a.taken < b.taken || (a.taken == b.taken && a.heap < b.heap);
+-        });
+         for (const auto& pool : pools) {
+             if (!pool.movable()) continue;
+             *free += pool.elsewhere;
+@@ -551,8 +548,21 @@ extern "C" void larp_d3d12ma_sparse(Heaps* heaps, UINT64 most, UINT64* sparse, U
+             const auto scan = heaps->sparse_scan.fetch_add(1, std::memory_order_relaxed);
+             last_sparse.page = larp_d3d12ma_sparse_page(scan, found.size(), cap);
+         }
+-        for (UINT64 i = last_sparse.page * cap; i < found.size() && *count < cap; ++i) {
+-            const auto& c = found[i];
++        const auto first = last_sparse.page * cap;
++        const auto size = (std::min)(cap, static_cast<UINT64>(found.size()) - first);
++        if (!size) return S_OK;
++        auto begin = found.begin() + first;
++        auto end = begin + size;
++        const auto order = [](const Candidate& a, const Candidate& b) {
++            return a.taken < b.taken || (a.taken == b.taken && a.heap < b.heap);
++        };
++        // Selection needs the same page as a full sort. Partition around its
++        // bounds and only sort the entries the caller will see.
++        if (begin != found.begin()) std::nth_element(found.begin(), begin, found.end(), order);
++        if (end != found.end()) std::nth_element(begin, end, found.end(), order);
++        std::sort(begin, end, order);
++        for (auto it = begin; it != end; ++it) {
++            const auto& c = *it;
+             if (*count < 64) last_sparse.revisions[*count] = pools[c.pool].revision;
+             sparse[(*count)++] = c.heap;
+         }
 diff --git a/crates/larp-gpu/src/cardmem.rs b/crates/larp-gpu/src/cardmem.rs
-index 9c015e2..32a569d 100644
+index 9c015e2..c5e3ef5 100644
 --- a/crates/larp-gpu/src/cardmem.rs
 +++ b/crates/larp-gpu/src/cardmem.rs
 @@ -197,7 +197,7 @@ fn refresh_look(l: &mut Look) {
@@ -1231,6 +1685,51 @@ index 9c015e2..32a569d 100644
      let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
      let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
      let shortage = shortage(refused, delta.space, budget, next_budget);
+@@ -696,10 +699,7 @@ pub(crate) fn share_pool() -> bool {
+     // By the first figures there are, and then for the run: the budget
+     // moves while the title runs, and a pool laid out is not taken apart.
+     static BY_BUDGET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    ASKED.unwrap_or_else(|| match BY_BUDGET.get() {
+-        Some(&share) => share,
+-        None => figures().is_some_and(|f| *BY_BUDGET.get_or_init(|| f.budget < SHARE_UNDER)),
+-    })
++    ASKED.unwrap_or_else(|| cached_tight_budget(&BY_BUDGET, figures))
+ }
+ 
+ /// Whether the card's budget is under [`SHARE_UNDER`] (e.g. 8 GB GPUs),
+@@ -707,9 +707,13 @@ pub(crate) fn share_pool() -> bool {
+ /// pool blocks to curb heap slack and WDDM paging near the VRAM budget.
+ pub(crate) fn tight_budget() -> bool {
+     static TIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    match TIGHT.get() {
++    cached_tight_budget(&TIGHT, figures)
++}
++
++fn cached_tight_budget(cache: &std::sync::OnceLock<bool>, sample: impl FnOnce() -> Option<Figures>) -> bool {
++    match cache.get() {
+         Some(&tight) => tight,
+-        None => figures().is_some_and(|f| *TIGHT.get_or_init(|| f.budget < SHARE_UNDER)),
++        None => sample().filter(|f| f.budget != 0).is_some_and(|f| *cache.get_or_init(|| f.budget < SHARE_UNDER)),
+     }
+ }
+ 
+@@ -804,6 +808,16 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn unknown_budget_does_not_lock_in_compact_heaps() {
++        let cache = std::sync::OnceLock::new();
++        let card = |budget| Some(Figures { budget, system: budget, used: 0 });
++        assert!(!cached_tight_budget(&cache, || card(0)));
++        assert!(cache.get().is_none());
++        assert!(cached_tight_budget(&cache, || card(8 << 30)));
++        assert!(cached_tight_budget(&cache, || unreachable!()));
++    }
++
+     const GIB: u64 = 1 << 30;
+     /// A Series S-like budget: what the system gives an 8 GB card.
+     const EIGHT_GB_BUDGET: u64 = 71 * GIB / 10;
 diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
 index 03f0fe2..292eca1 100644
 --- a/crates/larp-gpu/src/descriptor.rs
@@ -1880,6 +2379,39 @@ index 86380b6..c84027d 100644
      #[test]
      fn late_rr_creation_only_prepares_a_vacant_non_refused_sr_request() {
          let output = [1920, 1080];
+diff --git a/crates/larp-gpu/src/dlssfg.rs b/crates/larp-gpu/src/dlssfg.rs
+index 66d3209..d5dc5f0 100644
+--- a/crates/larp-gpu/src/dlssfg.rs
++++ b/crates/larp-gpu/src/dlssfg.rs
+@@ -75,7 +75,7 @@
+ 
+ use std::collections::VecDeque;
+ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
++use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use windows::Win32::Graphics::Direct3D12::{
+@@ -1545,11 +1545,15 @@ fn switch(
+                 give_up(generator, format_args!("no fence"));
+                 return 0;
+             };
+-            *presenting = Some(made);
+-            static PACER: Once = Once::new();
+-            PACER.call_once(|| {
+-                let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
++            static PACER: OnceLock<std::io::Result<()>> = OnceLock::new();
++            let started = PACER.get_or_init(|| {
++                std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer).map(drop)
+             });
++            if let Err(error) = started {
++                give_up(generator, format_args!("could not start the frame pacer: {error}"));
++                return 0;
++            }
++            *presenting = Some(made);
+         }
+     }
+     GENERATED_EACH.store(wanted, Relaxed);
 diff --git a/crates/larp-gpu/src/draw.rs b/crates/larp-gpu/src/draw.rs
 index aef12d8..ee95391 100644
 --- a/crates/larp-gpu/src/draw.rs
@@ -2334,6 +2866,77 @@ index aef12d8..ee95391 100644
      #[test]
      fn promoted_stage_cache_hit_ping_pong_and_root_invalidation() {
          let mut state = State::default();
+diff --git a/crates/larp-gpu/src/frame.rs b/crates/larp-gpu/src/frame.rs
+index 63f3bd2..490f987 100644
+--- a/crates/larp-gpu/src/frame.rs
++++ b/crates/larp-gpu/src/frame.rs
+@@ -125,6 +125,14 @@ impl FrameClock {
+         self.timer = Some(Clock { start: Instant::now(), interval, first });
+     }
+ 
++    fn apply_title_interval(&mut self, asked_us: u32, frame: u64) -> Duration {
++        let interval = self.effective_interval_us(asked_us, frame);
++        if self.timer.as_ref().is_none_or(|clock| clock.interval != interval) {
++            self.restart(interval);
++        }
++        interval
++    }
++
+     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
+         if let Some((interval, until)) = self.live && frame <= until {
+             return interval;
+@@ -154,10 +162,7 @@ pub(crate) extern "system" fn set_interval(
+     _flags: u32,
+ ) -> HRESULT {
+     let interval = {
+-        let mut clock = clock();
+-        let interval = clock.effective_interval_us(length, current());
+-        clock.restart(interval);
+-        interval
++        clock().apply_title_interval(length, current())
+     };
+     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+     S_OK
+@@ -205,6 +210,12 @@ pub fn current() -> u64 {
+     FRAME.load(Ordering::Relaxed)
+ }
+ 
++/// Tests only: frames begun, as the frames of frame waits that ended.
++#[cfg(test)]
++pub(crate) fn advance_frames(by: u64) {
++    FRAME.fetch_add(by, Ordering::Relaxed);
++}
++
+ /// Per event kind (origin, vblank, flip and later kinds): the last tick a
+ /// wait for it ended on.
+ static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+@@ -375,6 +386,26 @@ mod tests {
+         sleep_then_spin(Duration::MAX);
+     }
+ 
++    #[test]
++    fn repeated_title_requests_keep_the_effective_interval_anchored() {
++        let start = Instant::now() - Duration::from_secs(1);
++        let mut clock = FrameClock {
++            configured_fps: Some(40),
++            timer: Some(Clock { start, interval: Duration::from_millis(25), first: 12 }),
++            ..Default::default()
++        };
++        for asked in [16_667, 25_000] {
++            assert_eq!(clock.apply_title_interval(asked, 20), Duration::from_millis(25));
++            let timer = clock.timer.as_ref().unwrap();
++            assert_eq!(timer.start, start);
++            assert_eq!(timer.first, 12);
++        }
++        assert_eq!(clock.apply_title_interval(33_333, 21), Duration::from_micros(33_333));
++        let timer = clock.timer.as_ref().unwrap();
++        assert!(timer.start > start);
++        assert_eq!(timer.interval, Duration::from_micros(33_333));
++    }
++
+     #[test]
+     fn live_fps_override_absorbs_stale_title_set_interval_during_commit() {
+         let mut clock = FrameClock::default();
 diff --git a/crates/larp-gpu/src/framewarp.rs b/crates/larp-gpu/src/framewarp.rs
 index 3737677..ba10cd3 100644
 --- a/crates/larp-gpu/src/framewarp.rs
@@ -2348,10 +2951,49 @@ index 3737677..ba10cd3 100644
              WarpState::BlockedByFg if !self.with_fg => {
                  "Paused: frame generation is on and LARP_FRAME_WARP_WITH_FG=0".to_owned()
 diff --git a/crates/larp-gpu/src/heapfeed.rs b/crates/larp-gpu/src/heapfeed.rs
-index 4ab0d80..c92e83f 100644
+index 4ab0d80..a775267 100644
 --- a/crates/larp-gpu/src/heapfeed.rs
 +++ b/crates/larp-gpu/src/heapfeed.rs
-@@ -811,25 +811,52 @@ fn feed() -> std::sync::MutexGuard<'static, Feed> {
+@@ -60,6 +60,7 @@ use crate::host::{CopyClass, CopyUp};
+ use crate::shadow::Shadow;
+ use crate::staging::{Made, Piece, Staging, Want};
+ 
++mod compact;
+ /// `LARP_HEAP_DIRECT`: write announcements in place on supported hosts.
+ mod direct;
+ 
+@@ -388,6 +389,10 @@ trait SmallEntry: Copy {
+     fn at(&self) -> u64;
+     fn len(&self) -> u32;
+     fn order_key(&self) -> u64;
++
++    fn sort_by_address(writes: &mut [Self]) {
++        writes.sort_unstable_by_key(|w| (w.at(), w.order_key()));
++    }
+ }
+ 
+ /// A snapshotted small fed-heap write buffered in `Feed::scratch`.
+@@ -428,6 +433,10 @@ struct ShardedSmallWrite {
+ }
+ 
+ impl SmallEntry for ShardedSmallWrite {
++    fn sort_by_address(writes: &mut [Self]) {
++        compact::sort(writes);
++    }
++
+     #[inline]
+     fn at(&self) -> u64 {
+         self.at
+@@ -484,7 +493,7 @@ fn coalesce_spans_into<W: SmallEntry>(
+     if writes.is_empty() {
+         return;
+     }
+-    writes.sort_unstable_by_key(|w| (w.at(), w.order_key()));
++    W::sort_by_address(writes);
+     let mut bridged_gap_total: u64 = 0;
+     let large_gap_budget = (max_total_gap * 3) / 4;
+     for (idx, &w) in writes.iter().enumerate() {
+@@ -811,25 +820,52 @@ fn feed() -> std::sync::MutexGuard<'static, Feed> {
      FEED.lock().unwrap_or_else(|e| e.into_inner())
  }
  
@@ -2414,6 +3056,253 @@ index 4ab0d80..c92e83f 100644
  /// The heap's title range `[start, end)` once its card buffer is made (0, 0
  /// before): asked with no lock. Set once, under the feed's lock.
  static RANGE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+@@ -1412,7 +1448,7 @@ fn partition_overlapping_small_writes(
+         std::mem::swap(writes, overlap_out);
+         return;
+     }
+-    writes.sort_unstable_by_key(|w| (w.at, w.seq));
++    ShardedSmallWrite::sort_by_address(writes);
+     spans.sort_unstable_by_key(|s| s.0);
+     let mut queued = spans.iter().peekable();
+     let mut covered_to = 0;
+diff --git a/crates/larp-gpu/src/heapfeed/compact.rs b/crates/larp-gpu/src/heapfeed/compact.rs
+new file mode 100644
+index 0000000..d19721d
+--- /dev/null
++++ b/crates/larp-gpu/src/heapfeed/compact.rs
+@@ -0,0 +1,232 @@
++//! Sort sharded snapshots by (heap offset, sequence) before coalescing.
++//! Sort one u64 per write, then move each displaced 24-byte record once.
++
++use super::ShardedSmallWrite;
++use std::cell::RefCell;
++
++// From most to least significant: 28 offset bits, 20 sequence bits and
++// the original index. The omitted high sequence bits must all be equal.
++const INDEX_BITS: u32 = u16::BITS;
++const SEQ_BITS: u32 = 20;
++const SEQ_MASK: u64 = (1 << SEQ_BITS) - 1;
++const ADDR_SHIFT: u32 = SEQ_BITS + INDEX_BITS;
++const MAX_AT: u64 = u64::MAX >> ADDR_SHIFT;
++const MAX_WRITES: usize = 1 << INDEX_BITS;
++
++thread_local! {
++    static KEYS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
++}
++
++pub(super) fn sort(writes: &mut [ShardedSmallWrite]) {
++    if !try_sort(writes) {
++        writes.sort_unstable_by_key(|w| (w.at, w.seq));
++    }
++}
++
++/// Every fallback leaves the original slice untouched.
++fn try_sort(writes: &mut [ShardedSmallWrite]) -> bool {
++    if !(128..=MAX_WRITES).contains(&writes.len()) {
++        return false;
++    }
++    // Partitioning around large uploads can leave the clean writes sorted.
++    if writes.is_sorted_by_key(|w| (w.at, w.seq)) {
++        return true;
++    }
++    // Preserve the standard sort's linear path for strictly descending runs.
++    if writes.is_sorted_by(|a, b| (a.at, a.seq) > (b.at, b.seq)) {
++        writes.reverse();
++        return true;
++    }
++    // A sequence window boundary is often visible at the ends. Check both
++    // before growing the scratch vector, then validate every interior item.
++    let first = writes[0];
++    let last = writes[writes.len() - 1];
++    if (first.at | last.at) > MAX_AT || (first.seq ^ last.seq) > SEQ_MASK {
++        return false;
++    }
++    KEYS.try_with(|cell| {
++        let Ok(mut keys) = cell.try_borrow_mut() else {
++            return false;
++        };
++        keys.clear();
++        // Grow geometrically, requesting at most 512 KiB per submitting thread.
++        let capacity = writes.len().next_power_of_two();
++        if keys.try_reserve_exact(capacity).is_err() {
++            return false;
++        }
++        let high = first.seq >> SEQ_BITS;
++        for (i, w) in writes.iter().enumerate() {
++            if w.at > MAX_AT || w.seq >> SEQ_BITS != high {
++                return false;
++            }
++            keys.push((w.at << ADDR_SHIFT) | ((w.seq & SEQ_MASK) << INDEX_BITS) | i as u64);
++        }
++        keys.sort_unstable();
++        // Each low u16 is the source index for this destination. Follow
++        // each cycle in place, marking visited indices as fixed points.
++        for i in 0..keys.len() {
++            if keys[i] as u16 as usize == i {
++                continue;
++            }
++            let saved = writes[i];
++            let mut j = i;
++            loop {
++                let next = keys[j] as u16 as usize;
++                keys[j] = j as u64;
++                if next == i {
++                    writes[j] = saved;
++                    break;
++                }
++                writes[j] = writes[next];
++                j = next;
++            }
++        }
++        true
++    })
++    .unwrap_or(false)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn batch(n: usize) -> Vec<ShardedSmallWrite> {
++        let mut seed = 0xcafe_1234u32;
++        (0..n)
++            .map(|i| {
++                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++                ShardedSmallWrite {
++                    at: MAX_AT - u64::from(seed >> 22),
++                    seq: u64::MAX - i as u64,
++                    scratch_off: i as u32 * 127,
++                    len: (seed % 4096 + 1) as u16,
++                    shard: (i % 8) as u8,
++                }
++            })
++            .collect()
++    }
++
++    fn reference(writes: &[ShardedSmallWrite]) -> Vec<ShardedSmallWrite> {
++        let mut expected = writes.to_vec();
++        expected.sort_unstable_by_key(|w| (w.at, w.seq));
++        expected
++    }
++
++    fn check_fallback(mut writes: Vec<ShardedSmallWrite>) {
++        let original = writes.clone();
++        assert!(!try_sort(&mut writes));
++        assert_eq!(writes, original);
++        sort(&mut writes);
++        assert_eq!(writes, reference(&original));
++    }
++
++    #[test]
++    fn preserves_every_snapshot_field_across_shards_and_equal_addresses() {
++        for n in [128, 129, 511, 4096, 8191, MAX_WRITES] {
++            let mut writes = batch(n);
++            let expected = reference(&writes);
++            assert!(try_sort(&mut writes));
++            assert_eq!(writes, expected);
++        }
++        let mut writes = batch(257);
++        for w in &mut writes {
++            w.at = MAX_AT;
++        }
++        // Include both ends of a single sequence window at the highest offset.
++        writes.last_mut().unwrap().seq = u64::MAX - SEQ_MASK;
++        writes.swap(1, 2);
++        let expected = reference(&writes);
++        assert!(try_sort(&mut writes));
++        assert_eq!(writes, expected);
++    }
++
++    #[test]
++    fn follows_one_cycle_through_the_last_u16_index() {
++        let mut writes = batch(MAX_WRITES);
++        for (i, w) in writes.iter_mut().enumerate() {
++            w.at = ((i + 1) % MAX_WRITES) as u64;
++        }
++        let expected = reference(&writes);
++        assert!(try_sort(&mut writes));
++        assert_eq!(writes, expected);
++    }
++
++    #[test]
++    fn descending_run_needs_no_scratch() {
++        let expected = reference(&batch(8192));
++        let mut rows = expected.clone();
++        rows.reverse();
++        KEYS.with_borrow_mut(|_| assert!(try_sort(&mut rows)));
++        assert_eq!(rows, expected);
++    }
++
++    #[test]
++    fn size_offset_and_sequence_overflow_fall_back_without_reordering() {
++        for n in [0, 1, 127, MAX_WRITES + 1] {
++            check_fallback(batch(n));
++        }
++        for i in [0, 128, 255, 256] {
++            let mut writes = batch(257);
++            writes[i].at = MAX_AT + 1;
++            check_fallback(writes);
++            let mut writes = batch(257);
++            writes[i].seq -= 1 << SEQ_BITS;
++            check_fallback(writes);
++        }
++        // A late rejection can leave scratch keys behind for the next call.
++        let mut writes = batch(128);
++        let expected = reference(&writes);
++        assert!(try_sort(&mut writes));
++        assert_eq!(writes, expected);
++    }
++
++    #[test]
++    fn busy_scratch_uses_original_sort_and_sorted_input_needs_no_scratch() {
++        KEYS.with_borrow_mut(|_| {
++            let writes = batch(257);
++            let mut sorted = reference(&writes);
++            check_fallback(writes);
++            let expected = sorted.clone();
++            assert!(try_sort(&mut sorted));
++            assert_eq!(sorted, expected);
++        });
++    }
++
++    // Keep timing out of CI. Compare identical inputs and check the whole
++    // output with allocations, input reset and verification outside the timer.
++    #[test]
++    #[ignore = "manual release benchmark"]
++    fn benchmark_sharded_sort() {
++        use std::{hint::black_box, time::Instant};
++
++        for n in [128, 512, 2048, 8192, 32_768, MAX_WRITES] {
++            let input = batch(n);
++            let expected = reference(&input);
++            let mut rows = input.clone();
++            let mut times = [Vec::new(), Vec::new()];
++            for round in 0..53 {
++                for step in 0..2 {
++                    let mode = (round + step) % 2;
++                    rows.copy_from_slice(&input);
++                    let data = black_box(&mut rows[..]);
++                    let start = Instant::now();
++                    if mode == 0 {
++                        data.sort_unstable_by_key(|w| (w.at, w.seq));
++                    } else {
++                        sort(data);
++                    }
++                    let ns = start.elapsed().as_nanos();
++                    assert_eq!(rows, expected);
++                    if round >= 2 {
++                        times[mode].push(ns);
++                    }
++                }
++            }
++            let [old, new] = times.map(|mut t| {
++                t.sort_unstable();
++                t[t.len() / 2]
++            });
++            println!("{n} writes, median of 51 runs in ns, original={old} compact={new}");
++        }
++    }
++}
 diff --git a/crates/larp-gpu/src/heaps.rs b/crates/larp-gpu/src/heaps.rs
 index c1457e6..cd94c1e 100644
 --- a/crates/larp-gpu/src/heaps.rs
@@ -2999,9 +3888,18 @@ index 5551f51..1c4be4a 100644
      !this.is_null() && locked_recording(this).syncs != 0
  }
 diff --git a/crates/larp-gpu/src/list/thin.rs b/crates/larp-gpu/src/list/thin.rs
-index eb84c6d..9b10873 100644
+index eb84c6d..61a09a2 100644
 --- a/crates/larp-gpu/src/list/thin.rs
 +++ b/crates/larp-gpu/src/list/thin.rs
+@@ -130,7 +130,7 @@ pub(crate) fn frame(now: std::time::Instant) {
+             score_ours_over_titles = format_args!("{:.3}", v.ratio),
+             "deferred lists (auto): {} translate for the next {} s",
+             if v.defer { "threads of ours" } else { "the title's threads" },
+-            adapt::HOLD.as_secs(),
++            v.pause().as_secs(),
+         );
+     }
+ }
 @@ -1481,14 +1481,14 @@ fn promote_pending(
      pending: &mut [Arc<Recording>],
      queue: &Mutex<ReadyQueue>,
@@ -3094,6 +3992,143 @@ index eb84c6d..9b10873 100644
      #[test]
      fn submission_waits_for_close_but_external_calls_see_each_chunk() {
          let rec = job(false);
+diff --git a/crates/larp-gpu/src/list/thin/adapt.rs b/crates/larp-gpu/src/list/thin/adapt.rs
+index 5f67479..da27626 100644
+--- a/crates/larp-gpu/src/list/thin/adapt.rs
++++ b/crates/larp-gpu/src/list/thin/adapt.rs
+@@ -72,16 +72,17 @@ pub(super) struct Window {
+     draws: f64,
+     /// The longest frame, ms.
+     worst: f64,
++    last_ms: Option<f64>,
+ }
+ 
+ impl Window {
+-    fn add(&mut self, ms: f64, step: Option<f64>, draws: f64) {
++    fn add(&mut self, ms: f64, draws: f64) {
+         self.frames += 1;
+         self.ms += ms;
+         self.worst = self.worst.max(ms);
+         self.draws += draws;
+-        if let Some(step) = step {
+-            self.steps += step;
++        if let Some(last) = self.last_ms.replace(ms) {
++            self.steps += (ms - last).abs();
+             self.steps_n += 1;
+         }
+     }
+@@ -115,6 +116,12 @@ pub(super) struct Verdict {
+     pub(super) ratio: f64,
+ }
+ 
++impl Verdict {
++    pub(super) fn pause(self) -> Duration {
++        if self.pairs * 2 < PAIRS { RETRY } else { HOLD }
++    }
++}
++
+ /// Decides from pairs of (deferring, not) windows.
+ pub(super) fn verdict(pairs: &[(Window, Window)]) -> Verdict {
+     let mut ratios: Vec<f64> = pairs
+@@ -151,7 +158,6 @@ pub(super) struct Adapt {
+     defer: bool,
+     phase: Phase,
+     last: Option<Instant>,
+-    last_ms: Option<f64>,
+     drawn: Option<u64>,
+ }
+ 
+@@ -162,7 +168,6 @@ impl Adapt {
+             defer: true,
+             phase: Phase::Trying { since: now, defer: true, window: Window::default(), waiting: None, pairs: Vec::new() },
+             last: None,
+-            last_ms: None,
+             drawn: None,
+         }
+     }
+@@ -175,15 +180,8 @@ impl Adapt {
+     /// A frame presented at `now`, with `drawn` draws counted so far. A
+     /// verdict when a trial ends.
+     pub(super) fn frame(&mut self, now: Instant, drawn: u64) -> Option<Verdict> {
+-        let ms = self.last.map(|l| now.saturating_duration_since(l).as_secs_f64() * 1000.0);
+-        let draws = self.drawn.map(|d| drawn.saturating_sub(d) as f64);
+-        let step = match (ms, self.last_ms) {
+-            (Some(a), Some(b)) => Some((a - b).abs()),
+-            _ => None,
+-        };
+-        self.last = Some(now);
+-        self.last_ms = ms;
+-        self.drawn = Some(drawn);
++        let last = self.last.replace(now);
++        let draws = self.drawn.replace(drawn).map(|d| drawn.saturating_sub(d) as f64);
+         match &mut self.phase {
+             Phase::Keeping { until } => {
+                 if now >= *until {
+@@ -200,10 +198,11 @@ impl Adapt {
+             }
+             Phase::Trying { since, defer, window, waiting, pairs } => {
+                 let into = now.saturating_duration_since(*since);
+-                if let (Some(ms), Some(draws)) = (ms, draws)
+-                    && into >= SETTLE
++                if let (Some(last), Some(draws)) = (last, draws)
++                    && last.saturating_duration_since(*since) >= SETTLE
+                 {
+-                    window.add(ms, step, draws);
++                    // Score only intervals that started after settling.
++                    window.add(now.saturating_duration_since(last).as_secs_f64() * 1000.0, draws);
+                 }
+                 if into < WINDOW {
+                     return None;
+@@ -222,8 +221,7 @@ impl Adapt {
+                 }
+                 let v = verdict(pairs);
+                 self.defer = v.defer;
+-                let next = if v.pairs * 2 < PAIRS { RETRY } else { HOLD };
+-                self.phase = Phase::Keeping { until: now + next };
++                self.phase = Phase::Keeping { until: now + v.pause() };
+                 Some(v)
+             }
+         }
+@@ -250,6 +248,20 @@ mod tests {
+         out
+     }
+ 
++    #[test]
++    fn settling_frames_and_cross_boundary_changes_are_excluded() {
++        let start = Instant::now();
++        let mut a = Adapt::new(start);
++        for (i, ms) in [0, 150, 260, 280, 300].into_iter().enumerate() {
++            a.frame(start + Duration::from_millis(ms), 6000 * i as u64);
++        }
++        let Phase::Trying { window, .. } = &a.phase else { panic!("trial ended"); };
++        assert_eq!(window.frames, 2);
++        assert_eq!(window.worst, 20.0);
++        assert_eq!(window.steps_n, 1);
++        assert_eq!(window.steps, 0.0);
++    }
++
+     #[test]
+     fn deferring_is_kept_where_it_makes_frames_shorter() {
+         let (mut at, mut drawn) = (Instant::now(), 0);
+@@ -321,6 +333,7 @@ mod tests {
+         let mut a = Adapt::new(at);
+         let menus = run(&mut a, &mut at, &mut drawn, 14.0, |defer, _| (if defer { 10.0 } else { 16.0 }, 120));
+         assert_eq!(menus[0].pairs, 0, "{menus:?}");
++        assert_eq!(menus[0].pause(), RETRY);
+         // In the world, well inside HOLD: a real trial has decided already.
+         let world = run(&mut a, &mut at, &mut drawn, 20.0, |defer, _| (if defer { 25.0 } else { 33.0 }, 6000));
+         assert_eq!(world.len(), 1, "{world:?}");
+@@ -330,8 +343,8 @@ mod tests {
+ 
+     #[test]
+     fn windows_of_unlike_load_are_not_compared() {
+-        let on = Window { frames: 40, ms: 40.0 * 25.0, steps: 0.0, steps_n: 39, draws: 40.0 * 4000.0, worst: 25.0 };
+-        let off = Window { frames: 30, ms: 30.0 * 33.0, steps: 0.0, steps_n: 29, draws: 30.0 * 9000.0, worst: 33.0 };
++        let on = Window { frames: 40, ms: 40.0 * 25.0, steps: 0.0, steps_n: 39, draws: 40.0 * 4000.0, worst: 25.0, ..Window::default() };
++        let off = Window { frames: 30, ms: 30.0 * 33.0, steps: 0.0, steps_n: 29, draws: 30.0 * 9000.0, worst: 33.0, ..Window::default() };
+         let v = verdict(&[(on, off); PAIRS]);
+         assert_eq!(v.pairs, 0);
+         assert!(!v.defer);
 diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
 index 4d01a3f..24ce2d3 100644
 --- a/crates/larp-gpu/src/mips.rs
@@ -4938,7 +5973,7 @@ index 08b1d38..50abd62 100644
      fn graphics_state_describe_matches_legacy_format() {
          let default_state = GraphicsState::default();
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
-index 1085c9e..d391dc8 100644
+index 1085c9e..c581c7d 100644
 --- a/crates/larp-gpu/src/pipeline/make.rs
 +++ b/crates/larp-gpu/src/pipeline/make.rs
 @@ -362,6 +362,7 @@ pub(crate) struct Pending {
@@ -5064,14 +6099,14 @@ index 1085c9e..d391dc8 100644
 +    waiters: AtomicUsize,
 +    signal: (Mutex<()>, Condvar),
 +}
++
++struct DoneWaiter<'a>(&'a AtomicUsize);
  
 -struct DoneWaiter;
 -impl DoneWaiter {
 -    fn enter() -> Self {
 -        DONE_WAITERS.fetch_add(1, Ordering::SeqCst);
 -        Self
-+struct DoneWaiter<'a>(&'a AtomicUsize);
-+
 +impl Completion {
 +    fn enter(&self) -> DoneWaiter<'_> {
 +        self.waiters.fetch_add(1, Ordering::SeqCst);
@@ -5194,7 +6229,49 @@ index 1085c9e..d391dc8 100644
              // Read the actual admission decision, including its recovery
              // thresholds. Never poll Windows or hold QUEUE during rendering.
              let pressure = if visible && waiting != 0 && bulk_building() {
-@@ -3572,6 +3607,20 @@ mod tests {
+@@ -2578,6 +2613,29 @@ impl Queue {
+         Some(p)
+     }
+ 
++    // VODKA #3549: bounded lookahead only in the background compute lane.
++    fn pop_from_compute(lane: &mut VecDeque<Arc<Pending>>) -> Option<Arc<Pending>> {
++        while lane.front().is_some_and(|p| p.queue_state.load(Ordering::Relaxed) != QUEUED) {
++            lane.pop_front();
++        }
++        if lane.len() <= 1 {
++            return lane.pop_front();
++        }
++        let mut best_idx = 0usize;
++        let mut best_size = lane[0].shaders.iter().map(|s| s.container.len()).sum::<usize>();
++        for (i, p) in lane.iter().enumerate().take(GRAPHICS_SCAN).skip(1) {
++            if p.queue_state.load(Ordering::Relaxed) != QUEUED {
++                continue;
++            }
++            let size = p.shaders.iter().map(|s| s.container.len()).sum::<usize>();
++            if size > best_size {
++                best_size = size;
++                best_idx = i;
++            }
++        }
++        lane.remove(best_idx)
++    }
++
+     fn pop(&mut self, worker: usize) -> Option<Arc<Pending>> {
+         self.done(worker);
+         // A requested entry can have been claimed by a title thread ([`claim`]).
+@@ -2587,10 +2645,7 @@ impl Queue {
+         // -> other graphics_no_depth -> async depth-tested geometry), using
+         // lookahead to avoid compiling the same brand-new shader on two workers.
+         let p = requested
+-            .or_else(|| {
+-                std::iter::from_fn(|| self.compute_queued.pop_front())
+-                    .find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
+-            })
++            .or_else(|| Self::pop_from_compute(&mut self.compute_queued))
+             .or_else(|| Self::pop_from_graphics(&mut self.preload_drawn, &self.compiling))
+             .or_else(|| Self::pop_from_graphics(&mut self.preload_shadows, &self.compiling))
+             .or_else(|| Self::pop_from_graphics(&mut self.preload_other, &self.compiling))
+@@ -3572,6 +3627,20 @@ mod tests {
      const GIB: u64 = 1 << 30;
  
      #[cfg(panic = "unwind")]
@@ -5215,7 +6292,7 @@ index 1085c9e..d391dc8 100644
      #[test]
      fn a_make_that_panics_wakes_waiters_and_the_same_worker_runs_the_next_job() {
          let first = Arc::new(Pending::new(Vec::new(), None));
-@@ -3583,13 +3632,13 @@ mod tests {
+@@ -3583,13 +3652,13 @@ mod tests {
          let waiting = first.clone();
          let (ready, registered) = std::sync::mpsc::sync_channel(0);
          let waiter = std::thread::spawn(move || {
@@ -5232,7 +6309,7 @@ index 1085c9e..d391dc8 100644
                  // A late predicate check alone would pass if nobody notified us.
                  assert!(!timeout.timed_out(), "pipeline completion did not wake its waiter");
                  guard = next;
-@@ -3601,7 +3650,7 @@ mod tests {
+@@ -3601,7 +3670,7 @@ mod tests {
          });
          registered.recv_timeout(Duration::from_secs(5)).unwrap();
          // Ensure the waiter actually released the lock to sleep.
@@ -5241,7 +6318,32 @@ index 1085c9e..d391dc8 100644
          worker_makes(&first, Instant::now(), |_| {
              super::super::blobs::unless_on_disk(true, || panic!("index out of bounds in translation"));
          });
-@@ -3954,6 +4003,27 @@ mod tests {
+@@ -3846,6 +3915,24 @@ mod tests {
+         assert_eq!(effective_compile_slots(0, Some(0)), 1);
+     }
+ 
++    #[test]
++    fn compute_preload_largest_first_but_requests_still_win() {
++        let make = |name, size| {
++            let mut cs = test_shader("compute", name);
++            Arc::get_mut(&mut cs).unwrap().container = vec![0u8; size].into();
++            Arc::new(Pending::new(vec![cs], None))
++        };
++        let mut queue = Queue::new();
++        let jobs = [make("0000000000000001", 1), make("0000000000000002", 3),
++                    make("0000000000000003", 3), make("0000000000000004", 2)];
++        for p in &jobs { queue.push(p, QUEUED); }
++        queue.push(&jobs[3], REQUESTED);
++        for index in [3, 1, 2, 0] {
++            assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &jobs[index]));
++        }
++        assert!(queue.pop(0).is_none());
++    }
++
+     fn test_shader(stage: &'static str, hash: &str) -> Arc<Shader> {
+         Arc::new(Shader {
+             stage,
+@@ -3954,6 +4041,27 @@ mod tests {
          }
      }
  
@@ -5269,7 +6371,7 @@ index 1085c9e..d391dc8 100644
      #[test]
      fn refused_sibling_remains_requestable_without_claiming_a_warm_blob() {
          let p = Arc::new(Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None));
-@@ -4034,6 +4104,17 @@ mod tests {
+@@ -4034,6 +4142,17 @@ mod tests {
          assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
      }
  
@@ -5288,7 +6390,7 @@ index 1085c9e..d391dc8 100644
      fn selective_history_replays_only_exact_prior_bases_and_masks() {
          let drawn = HashSet::from(["base".to_owned(), quad_key("masked")]);
 diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
-index 4aa7873..4711faf 100644
+index 4aa7873..1ded045 100644
 --- a/crates/larp-gpu/src/pipeline/manifest.rs
 +++ b/crates/larp-gpu/src/pipeline/manifest.rs
 @@ -19,8 +19,8 @@
@@ -5311,7 +6413,15 @@ index 4aa7873..4711faf 100644
  
  use larp_shader::emit::Strips;
  
-@@ -295,7 +295,9 @@ struct Loaded {
+@@ -95,6 +95,7 @@ const RUNTIME_ONLY: &[&str] = &[
+     "LARP_PIPELINE_WORKERS",
+     "LARP_PIPELINE_RECOVERY",
+     "LARP_NV_COMPILER_PRIO",
++    "LARP_THROTTLE_NV_COMPILER",
+     "LARP_LAZY_PIPELINES",
+     "LARP_LAZY_DRAWN_REPLAY",
+     "LARP_CUT_PSO_PRELOAD",
+@@ -295,7 +296,9 @@ struct Loaded {
      mode: Mode,
      path: PathBuf,
      identity: [u8; IDENTITY],
@@ -5322,7 +6432,7 @@ index 4aa7873..4711faf 100644
      trimmed: Once,
  }
  
-@@ -309,8 +311,12 @@ static MANIFEST: OnceLock<Loaded> = OnceLock::new();
+@@ -309,8 +312,12 @@ static MANIFEST: OnceLock<Loaded> = OnceLock::new();
  /// One save at a time, in the order their contents were taken.
  static FLUSHING: Mutex<()> = Mutex::new(());
  
@@ -5337,7 +6447,7 @@ index 4aa7873..4711faf 100644
  }
  
  /// Reads the manifest of this build, if it is on (`make::listed`, before
-@@ -381,7 +387,7 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
+@@ -381,7 +388,7 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
          }
          Err(reason) => (Entries::new(), reason),
      };
@@ -5346,7 +6456,7 @@ index 4aa7873..4711faf 100644
      (Loaded { mode, path, identity, state, trimmed: Once::new() }, found)
  }
  
-@@ -392,10 +398,14 @@ pub(crate) fn mode() -> Mode {
+@@ -392,10 +399,14 @@ pub(crate) fn mode() -> Mode {
  
  /// The blob's name the manifest has for the title pipeline with `key`.
  pub(crate) fn expected(key: &str) -> Option<String> {
@@ -5363,7 +6473,7 @@ index 4aa7873..4711faf 100644
  }
  
  /// The title pipeline with `key` was made, loaded or passed over under the
-@@ -406,7 +416,7 @@ pub(crate) fn expected(key: &str) -> Option<String> {
+@@ -406,7 +417,7 @@ pub(crate) fn expected(key: &str) -> Option<String> {
  /// and would pass the pipeline over for an older one of another name.
  pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
      let Some(loaded) = MANIFEST.get() else { return };
@@ -5372,7 +6482,7 @@ index 4aa7873..4711faf 100644
      if described_into(&mut state.entries, key, name.as_deref(), run_own) {
          state.dirty = true;
      }
-@@ -429,7 +439,7 @@ fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
+@@ -429,7 +440,7 @@ fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
  /// Drops the entry of the title pipeline with `key`.
  pub(crate) fn forget(key: &str) {
      let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else { return };
@@ -5381,7 +6491,7 @@ index 4aa7873..4711faf 100644
      if state.entries.remove(&key).is_some() {
          state.dirty = true;
      }
-@@ -469,7 +479,7 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
+@@ -469,7 +480,7 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
  fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
      let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
      let (count, mut bytes) = {
@@ -5390,7 +6500,7 @@ index 4aa7873..4711faf 100644
          if !state.dirty {
              return None;
          }
-@@ -490,7 +500,7 @@ fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
+@@ -490,7 +501,7 @@ fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
              Some(Ok(count))
          }
          Err(e) => {
@@ -5399,7 +6509,7 @@ index 4aa7873..4711faf 100644
              Some(Err(e))
          }
      }
-@@ -626,12 +636,14 @@ fn hex16(text: &str) -> Option<[u8; 16]> {
+@@ -626,12 +637,14 @@ fn hex16(text: &str) -> Option<[u8; 16]> {
      Some(bytes)
  }
  
@@ -5420,7 +6530,16 @@ index 4aa7873..4711faf 100644
  }
  
  /// What a blob's name follows from, beyond the title pipeline's key.
-@@ -1023,7 +1035,7 @@ mod tests {
+@@ -943,7 +956,7 @@ mod tests {
+             "LARP_TITLE_PRIORITY_MAX", "LARP_AUDIO_LOGICAL_CAP", "LARP_AUDIO_TIMING",
+             "LARP_MIXER_CADENCE", "LARP_PIPELINE_RECOVERY", "LARP_RAIN_FIX",
+             "LARP_PIPELINE_WORKERS", "LARP_IN_WORLD_PIPELINE_WORKERS", "LARP_PRELOAD_THREADS", "LARP_PRELOAD_CPU",
+-            "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
++            "LARP_CONTROLS", "LARP_NV_COMPILER_PRIO", "LARP_THROTTLE_NV_COMPILER", "LARP_LAZY_PIPELINES", "LARP_LAZY_DRAWN_REPLAY",
+             "LARP_CUT_PSO_PRELOAD", "LARP_WARM_SIBLINGS",
+             "LARP_DATA_DIR", "LARP_TILES_AFTER_COPIES", "LARP_COMPILER_GUARD", "LARP_AMD_FAST_FP",
+             "LARP_SHADOW_SLABS", "LARP_COPY_SLAB", "LARP_DEFER_LISTS",
+@@ -1023,7 +1036,7 @@ mod tests {
              let (loaded, _) = load_from(&dir, id, Mode::On);
              assert!(state(&loaded).entries.is_empty());
              assert!(flush_loaded(&loaded).is_none());
@@ -5429,7 +6548,7 @@ index 4aa7873..4711faf 100644
              assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
          }
          for (id, blob) in [(a, name(2)), (b, name(3))] {
-@@ -1057,7 +1069,7 @@ mod tests {
+@@ -1057,7 +1070,7 @@ mod tests {
          assert_eq!(loaded.path, dir.join(format!("warm-manifest-v2-{hex}.bin")));
          assert!(state(&loaded).entries.is_empty());
          assert!(flush_loaded(&loaded).is_none());
@@ -5438,7 +6557,7 @@ index 4aa7873..4711faf 100644
          // Block the final rename after the temporary file was written.
          std::fs::create_dir(&loaded.path)?;
          assert!(flush_loaded(&loaded).unwrap().is_err());
-@@ -1101,7 +1113,7 @@ mod tests {
+@@ -1101,7 +1114,7 @@ mod tests {
              let listed = state(&loaded).entries.contains_key(&name(1));
              assert_eq!(warm_decision(loaded.mode, true, listed, true), Warm::Normal);
              assert!(flush_loaded(&loaded).is_none());
@@ -5447,7 +6566,7 @@ index 4aa7873..4711faf 100644
              assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
              let (recovered, _) = load_from(&dir, id, Mode::On);
              assert_eq!(state(&recovered).entries, Entries::from([(name(1), name(4))]));
-@@ -1137,7 +1149,7 @@ mod tests {
+@@ -1137,7 +1150,7 @@ mod tests {
          assert_eq!(found, "current");
          assert!(flush_loaded(&warm).is_none());
          let (loaded, _) = load_from(&dir, [99; IDENTITY], Mode::On);
@@ -5456,7 +6575,7 @@ index 4aa7873..4711faf 100644
          assert_eq!(flush_loaded(&loaded).unwrap()?, 0);
          assert!(loaded.path.is_file());
          for i in 1..=KEEP_MANIFESTS + 1 {
-@@ -1154,7 +1166,7 @@ mod tests {
+@@ -1154,7 +1167,7 @@ mod tests {
          let dir = std::env::temp_dir().join(format!("larp-checkpoint-{}-{nonce}", std::process::id()));
          let entries = Entries::from([(name(1), name(2))]);
          let (loaded, _) = load_from(&dir, [7; IDENTITY], Mode::On);
@@ -5465,7 +6584,7 @@ index 4aa7873..4711faf 100644
          // A file in the directory's place forces a real failed write.
          std::fs::write(&dir, b"occupied")?;
          assert!(flush_loaded(&loaded).unwrap().is_err());
-@@ -1231,6 +1243,17 @@ mod tests {
+@@ -1231,6 +1244,17 @@ mod tests {
          check_invalid(body);
      }
  
@@ -5539,6 +6658,75 @@ index 5be4776..c385dd5 100644
 +        assert_eq!(queues.capacity(), capacity);
 +    }
  }
+diff --git a/crates/larp-gpu/src/rootsize.rs b/crates/larp-gpu/src/rootsize.rs
+index d3a54bd..793edae 100644
+--- a/crates/larp-gpu/src/rootsize.rs
++++ b/crates/larp-gpu/src/rootsize.rs
+@@ -187,10 +187,18 @@ pub(crate) fn bound(compute: bool, uav: bool, slot: u32, address: u64) -> Option
+         SET.with(|set| {
+             let entry = &set[usize::from(compute)];
+             let (at, size, frame) = entry.get();
+-            (at == address && crate::frame::current().saturating_sub(frame) <= 1).then(|| {
++            if at != address {
++                // Another address: a carry for this one stays pending.
++                return None;
++            }
++            if crate::frame::current().saturating_sub(frame) > 1 {
++                // The window has passed: the carry is used up, cleared here
++                // so no later bind of this address takes it again.
+                 entry.set((0, 0, 0));
+-                size
+-            })
++                return None;
++            }
++            entry.set((0, 0, 0));
++            Some(size)
+         })
+         .filter(|&size| size > 0)
+     };
+@@ -322,3 +330,42 @@ pub(crate) fn report(frames: f64) {
+         None => tracing::debug!("  root view sizes past the end of our copy of the buffer: none"),
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A carried size is used up: once the frame window has passed it is
++    /// cleared, and a later bind of the same address takes nothing until a
++    /// setter stores again.
++    #[test]
++    fn a_carry_past_its_window_is_cleared_and_never_taken_again() {
++        hooked();
++        learned(false, 0x1000, 4096);
++
++        // Within the window the carry is taken, and used up.
++        assert_eq!(bound(false, false, 0, 0x1000), Some(4096));
++        assert_eq!(bound(false, false, 0, 0x1000), None);
++
++        // A carry stored now, then the window passes: the bind takes nothing.
++        learned(false, 0x1000, 4096);
++        crate::frame::advance_frames(2);
++        assert_eq!(bound(false, false, 0, 0x1000), None);
++        // And the cell is cleared, not left live for a later bind.
++        assert_eq!(SET.with(|set| set[0].get()), (0, 0, 0));
++
++        // The stale entry is gone: the same address binds again with no
++        // setter and takes nothing, however many times.
++        assert_eq!(bound(false, false, 0, 0x1000), None);
++        assert_eq!(bound(false, false, 0, 0x1000), None);
++
++        // A setter after that carries again, within the window.
++        learned(false, 0x1000, 8192);
++        assert_eq!(bound(false, false, 0, 0x1000), Some(8192));
++
++        // A bind of another address leaves a pending carry for this one.
++        learned(false, 0x2000, 512);
++        assert_eq!(bound(false, false, 0, 0x3000), None);
++        assert_eq!(bound(false, false, 0, 0x2000), Some(512));
++    }
++}
 diff --git a/crates/larp-gpu/src/rr.rs b/crates/larp-gpu/src/rr.rs
 index 4282489..8f9ed92 100644
 --- a/crates/larp-gpu/src/rr.rs
@@ -6528,6 +7716,27 @@ index 44288a3..91124c5 100644
  #[cfg(test)]
  mod filled_tests {
      use super::shown_from_levels;
+diff --git a/crates/larp-gpu/src/texheap.rs b/crates/larp-gpu/src/texheap.rs
+index 49723ad..dff9519 100644
+--- a/crates/larp-gpu/src/texheap.rs
++++ b/crates/larp-gpu/src/texheap.rs
+@@ -108,7 +108,7 @@ fn select_block_size(override_mb: Option<&str>, figures: Option<crate::cardmem::
+     {
+         return mb << 20;
+     }
+-    match figures {
++    match figures.filter(|f| f.budget != 0) {
+         Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
+             BLOCK_COMPACT
+         }
+@@ -497,6 +497,7 @@ mod tests {
+         const GIB: u64 = 1 << 30;
+         let card = |budget, used| Some(crate::cardmem::Figures { budget, used, system: 16 * GIB });
+         assert_eq!(select_block_size(None, None), BLOCK);
++        assert_eq!(select_block_size(None, card(0, GIB)), BLOCK);
+         assert_eq!(select_block_size(None, card(7 * GIB, GIB)), BLOCK_COMPACT);
+         assert_eq!(select_block_size(None, card(10 * GIB - 1, 0)), BLOCK_COMPACT);
+         assert_eq!(select_block_size(None, card(10 * GIB, 0)), BLOCK);
 diff --git a/crates/larp-gpu/src/watch.rs b/crates/larp-gpu/src/watch.rs
 index 1901e4b..b57819e 100644
 --- a/crates/larp-gpu/src/watch.rs
@@ -7164,7 +8373,7 @@ index 7e0fe25..f9c7082 100644
      fn mixer_defers_a_busy_mapping_without_consuming_pcm_and_decoder_retries() {
          let (ptr, apu) = heap_alloc(BLOCK_BYTES, 256).unwrap();
 diff --git a/crates/larp-hle/src/modules/dstorage.rs b/crates/larp-hle/src/modules/dstorage.rs
-index 83eb39d..6ebf37f 100644
+index 83eb39d..083ffbc 100644
 --- a/crates/larp-hle/src/modules/dstorage.rs
 +++ b/crates/larp-hle/src/modules/dstorage.rs
 @@ -298,7 +298,6 @@ thread_local! {
@@ -7192,6 +8401,15 @@ index 83eb39d..6ebf37f 100644
              length: file.metadata().ok().map(|m| m.len()),
              file,
              slots: OnceLock::new(),
+@@ -1206,7 +1206,7 @@ impl Request {
+     /// Our file object for a file-backed request (`None` for memory sources,
+     /// unsupported options that never dereference `source`, or null; larp #5461).
+     fn file_source(&self) -> Option<*mut Instance<File>> {
+-        (self.options & !(ZLIB | BCPACK) == 0 && !self.source.is_null())
++        (self.options & !(ZLIB | BCPACK) == 0 && self.options & MEMORY_SOURCE == 0 && !self.source.is_null())
+             .then(|| self.source.cast_mut().cast())
+     }
+ }
 @@ -1711,6 +1711,8 @@ fn inflate_libdeflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
      })
  }
@@ -7227,6 +8445,32 @@ index 83eb39d..6ebf37f 100644
                      Err(error) => error.as_str(),
                      _ => "zlib stream did not end",
                  }))
+@@ -2163,6 +2177,25 @@ mod queue_tests {
+         }
+     }
+ 
++    /// A `MEMORY_SOURCE` request's `source` is a title memory address, not a
++    /// file instance, so it is never refcounted (larp #5461).
++    #[test]
++    fn a_memory_source_is_not_refcounted_as_a_file() {
++        let source = 0x8c00_0000usize as *const c_void;
++        let memory = Request {
++            options: ZLIB | MEMORY_SOURCE,
++            source,
++            ..test_req(4, 0)
++        };
++        assert!(memory.file_source().is_none());
++        let file = Request {
++            options: ZLIB,
++            source,
++            ..test_req(4, 0)
++        };
++        assert_eq!(file.file_source(), Some(source.cast_mut().cast()));
++    }
++
+     fn push_read(lanes: &mut Lanes, id: u64, source_size: u32) {
+         lanes
+             .lanes
 diff --git a/crates/larp-hle/src/modules/dstorage/inflate_cache.rs b/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
 index b566bb4..4f8c419 100644
 --- a/crates/larp-hle/src/modules/dstorage/inflate_cache.rs
@@ -8025,6 +9269,114 @@ index 66954e5..ccde7d1 100644
      let mut area = RECT::default();
      // SAFETY: `area` receives the primary monitor's work area.
      let known =
+diff --git a/crates/larp-hle/src/modules/xmem.rs b/crates/larp-hle/src/modules/xmem.rs
+index 7a5c443..e44a237 100644
+--- a/crates/larp-hle/src/modules/xmem.rs
++++ b/crates/larp-hle/src/modules/xmem.rs
+@@ -305,9 +305,103 @@ pub extern "system" fn XMemVirtualAlloc(
+     if kind & MEM_RESERVE_PLACEHOLDER != 0 {
+         physical().reservations.insert(at as usize, size);
+     }
++    if constrained {
++        own_memory::handed_out(at as usize);
++    }
+     at
+ }
+ 
++/// The blocks `tex_create_d3d_resource` asked `XMemVirtualAlloc` for as a
++/// texture's own memory, by their address, until the texture is released.
++///
++/// The title gives such a block back only for a depth texture
++/// (`tex_release`). Unpatched, only depth textures get one; the Ultrawide
++/// patch of the target allocator (`larp-ultrawide`, not hosted) sends every
++/// texture there, and the blocks of all others were never given back: 64 a
++/// second in some saves. `apps/larp`'s `tex_release` gives back what is
++/// still here when its texture goes.
++pub mod own_memory {
++    use std::collections::HashSet;
++    use std::ffi::c_void;
++    use std::sync::Mutex;
++    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
++
++    use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
++
++    /// The return address of the title's call, 0 until told.
++    static SITE: AtomicUsize = AtomicUsize::new(0);
++    /// Whether any block was ever kept: until then a release asks nothing.
++    static EVER: AtomicBool = AtomicBool::new(false);
++    static LIVE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
++
++    /// Watches the call that returns to `site`.
++    pub fn watch(site: usize) {
++        SITE.store(site, Relaxed);
++    }
++
++    /// A block `XMemVirtualAlloc` handed out at `at`: kept when the title's
++    /// call returns to the watched site. The frames skipped are this
++    /// function's; the next is in `XMemVirtualAlloc`, then its caller (the
++    /// title's thunk jumps); a few more in case of a wrapper.
++    #[inline(never)]
++    pub(super) fn handed_out(at: usize) {
++        let site = SITE.load(Relaxed);
++        if site == 0 {
++            return;
++        }
++        let mut frames = [std::ptr::null_mut::<c_void>(); 8];
++        // SAFETY: fills at most `frames.len()` return addresses.
++        let n = unsafe { RtlCaptureStackBackTrace(1, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut()) };
++        if frames[..usize::from(n)].iter().any(|&f| f as usize == site) {
++            keep(at);
++        }
++    }
++
++    fn keep(at: usize) {
++        LIVE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(at);
++        EVER.store(true, Relaxed);
++    }
++
++    /// Whether any block was ever kept.
++    pub fn any() -> bool {
++        EVER.load(Relaxed)
++    }
++
++    /// Whether `at` is such a block; it is not kept after this.
++    pub fn take(at: usize) -> bool {
++        any() && LIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut().is_some_and(|live| live.remove(&at))
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++
++        #[test]
++        fn kept_until_taken() {
++            assert!(!take(0x1000_0000));
++            keep(0x1000_0000);
++            keep(0x2000_0000);
++            assert!(any());
++            assert!(take(0x1000_0000));
++            assert!(!take(0x1000_0000));
++            assert!(!take(0x3000_0000));
++            assert!(take(0x2000_0000));
++        }
++
++        #[test]
++        fn only_the_watched_call_is_kept() {
++            // No site watched: nothing kept.
++            handed_out(0x4000_0000);
++            assert!(!take(0x4000_0000));
++            // A site no frame returns to: nothing kept.
++            watch(1);
++            handed_out(0x5000_0000);
++            assert!(!take(0x5000_0000));
++            watch(0);
++        }
++    }
++}
++
+ /// `MEMORY_BASIC_INFORMATION` (the console's first 0x30 bytes are the
+ /// same), then the XMem flags and tag.
+ #[repr(C)]
 diff --git a/crates/larp-hle/src/mouselook.rs b/crates/larp-hle/src/mouselook.rs
 index a7e085f..23730e5 100644
 --- a/crates/larp-hle/src/mouselook.rs

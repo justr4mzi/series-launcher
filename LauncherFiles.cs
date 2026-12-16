@@ -290,6 +290,8 @@ internal static class LauncherFiles
                     env["LARP_DEFER_LISTS"] = "1";
                     env["LARP_THIN_THREADS"] = "6";
                     env["LARP_THIN_PRIORITY"] = "demand";
+                    if (Hardware.Memory() is { RamMiB: >= 32768 } mem && mem.LimitMiB >= mem.CommitMiB + 8192)
+                        env["LARP_DSTORAGE_STAGING_MB"] = "256";
                 }
             }
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
