@@ -289,6 +289,7 @@ internal static class LauncherFiles
                 {
                     env["LARP_DEFER_LISTS"] = "1";
                     env["LARP_THIN_THREADS"] = "6";
+                    env["LARP_THIN_PRIORITY"] = "demand";
                 }
             }
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
