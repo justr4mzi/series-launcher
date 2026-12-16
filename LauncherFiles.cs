@@ -18,7 +18,8 @@ internal sealed record Preferences(
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
-    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false)
+    bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
+    bool DrawDistance150 = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -125,13 +126,14 @@ internal static class LauncherFiles
             if (Assembly.GetExecutingAssembly().GetManifestResourceInfo(engine + ".zip") is not null) EnginePath(engine);
     }
 
-    public static string EnginePath(string engine, bool menyooEnabled = false)
+    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-075" : "amd-131";
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
+        if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
@@ -245,6 +247,7 @@ internal static class LauncherFiles
         env["LARP_RESOLUTION"] = size.Key;
         env["LARP_DISPLAY_MODE"] = config.Fullscreen ? "borderless" : "windowed";
         env["LARP_MAX_GRAPHICS"] = config.MaxGraphics ? "1" : "0";
+        if (config.MaxGraphics || config.DrawDistance150) env["LARP_DRAW_SCALE"] = "150%";
         if (config.MaxGraphics) env["LARP_TEXTURE_DETAIL"] = "full";
         env["LARP_BORDERLESS_EXACT"] = "1";
         env["LARP_WINDOW_CENTER"] = FormattableString.Invariant($"{display.Screen.Bounds.Left + display.Width / 2},{display.Screen.Bounds.Top + display.Height / 2}");

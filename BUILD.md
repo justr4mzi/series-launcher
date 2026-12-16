@@ -19,6 +19,11 @@ En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir 
 
 La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
 
+## v1.4.13
+
+- Mêmes bases AMD et NVIDIA qu’en 1.4.12. Arbres reconstitués attendus : AMD `3ba27a7d1ea7381e1e375a0ec160c8cec2f8bbe6`, NVIDIA `4ada467c1e7999dc71ab949203e423bcd4c00e8f`. SHA-256 du patch NVIDIA : `bc4c3b96c26860d4ba29ec83cfd684b6f1f1e6f9e74b0d0d26380c13a2490127`.
+- Vérifier les tests `settings::maximum` des deux moteurs, `secondary_lod_bias_respects_the_console_range` sur AMD et les profils du menu ⋯ avec et sans Graphismes PS5 Pro. Les modules facultatifs ne sont pas nécessaires à la compilation. Les versions, chemins et empreintes des archives sont définis dans `Menyoo.cs` et `ViEmotes.cs`.
+
 ## v1.4.12
 
 - AMD : même base 1.3.1, arbre `ad777903dcbba31b86c11aee7f48e3933f16f4be`, SHA-256 de `changes.patch` : `fc655a9c276c474ce3a0dc708716ea305383110bdc68581bdcca0a71f74bfef4`. Les ports de LarpCity, LARP AMD, VODKA et VODKA RDNA sont détaillés dans `docs/kbm-port.md`. Ajouter `thread_exit_returns_only_unused_slots_after_the_last_mine_reference` aux tests matériels isolés de la v1.4.11. Vérifier également `cargo +1.98.1 test --release --locked -p larp-shader --features host --lib -- --test-threads=1`. Cache : FULL (traduction et manifeste).

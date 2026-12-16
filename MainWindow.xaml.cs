@@ -260,7 +260,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
             if (IsLoaded && result is not null) SettingsError.Text = result;
@@ -605,26 +605,57 @@ public partial class MainWindow : Window
         button.ContextMenu.PlacementTarget = button;
         button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         foreach (var item in button.ContextMenu.Items.OfType<MenuItem>())
-            if (item.IsCheckable) item.IsChecked = saved.MenyooEnabled;
+        {
+            if (!item.IsCheckable) continue;
+            if (item.Tag is "Distance")
+            {
+                bool forced = MaxGraphics.IsChecked == true;
+                item.IsChecked = forced || saved.DrawDistance150;
+                item.IsEnabled = !forced;
+                item.Header = forced ? "Distance d’affichage 150 % (PS5 Pro)" : "Distance d’affichage 150 %";
+            }
+            else item.IsChecked = item.Tag is "ViEmotes" ? saved.ViEmotesEnabled : saved.MenyooEnabled;
+        }
         button.ContextMenu.IsOpen = true;
     }
 
-    private void ToggleMenyoo(object sender, RoutedEventArgs e)
+    private void ToggleDistance(object sender, RoutedEventArgs e)
     {
+        if (MaxGraphics.IsChecked == true) return;
         var item = (MenuItem)sender;
-        var config = saved with { MenyooEnabled = item.IsChecked };
+        var config = saved with { DrawDistance150 = item.IsChecked };
         try
         {
             LauncherFiles.Save(config);
             saved = config;
-            Status.Text = saved.MenyooEnabled
-                ? "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
-                : "Menyoo DX12 désactivé pour le prochain lancement.";
+            Status.Text = item.IsChecked ? "Distance d’affichage à 150 % au prochain lancement."
+                : "Distance d’affichage personnalisée désactivée.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            item.IsChecked = saved.MenyooEnabled;
-            Status.Text = "Impossible d’enregistrer le réglage de Menyoo DX12.";
+            item.IsChecked = saved.DrawDistance150;
+            Status.Text = "Impossible d’enregistrer la distance d’affichage.";
+        }
+    }
+
+    private void ToggleMod(object sender, RoutedEventArgs e)
+    {
+        var item = (MenuItem)sender;
+        bool emotes = item.Tag is "ViEmotes";
+        string mod = emotes ? "VI Emotes" : "Menyoo DX12";
+        var config = emotes ? saved with { ViEmotesEnabled = item.IsChecked } : saved with { MenyooEnabled = item.IsChecked };
+        try
+        {
+            LauncherFiles.Save(config);
+            saved = config;
+            Status.Text = !item.IsChecked ? $"{mod} désactivé pour le prochain lancement."
+                : emotes ? "VI Emotes et VISE au prochain lancement (489 Mo). Maintiens B ou la croix gauche."
+                : "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item.IsChecked = emotes ? saved.ViEmotesEnabled : saved.MenyooEnabled;
+            Status.Text = $"Impossible d’enregistrer le réglage de {mod}.";
         }
     }
 
@@ -806,14 +837,28 @@ public partial class MainWindow : Window
         try
         {
             var config = saved;
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled));
-            if (config.MenyooEnabled)
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled));
+            if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
-                Status.Text = "Préparation de Menyoo DX12 (F7)…";
-                try { await Task.Run(() => Menyoo.PrepareAsync(bin)); }
+                string mod = "Menyoo DX12";
+                try
+                {
+                    if (config.MenyooEnabled)
+                    {
+                        Status.Text = "Préparation de Menyoo DX12 (F7)…";
+                        await Task.Run(() => Menyoo.PrepareAsync(bin));
+                    }
+                    if (config.ViEmotesEnabled)
+                    {
+                        mod = "VI Emotes et VISE";
+                        Status.Text = "Préparation de VI Emotes et VISE…";
+                        var progress = new Progress<string>(text => Status.Text = text);
+                        await Task.Run(() => ViEmotes.PrepareAsync(bin, progress));
+                    }
+                }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    Status.Text = $"Impossible de préparer Menyoo DX12 : {ex.Message}\nTu peux réessayer ou le désactiver dans ⋯.";
+                    Status.Text = $"Impossible de préparer {mod} : {ex.Message}\nTu peux réessayer ou désactiver le mod dans ⋯.";
                     return;
                 }
             }

@@ -6394,7 +6394,7 @@ index 1935a60..b281d18 100644
  
      /// The layer's settings file for the title (`crate::settings`): beside
 diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
-index 1fc30a8..5d85b40 100644
+index 1fc30a8..fe16c43 100644
 --- a/crates/larp-hle/src/settings.rs
 +++ b/crates/larp-hle/src/settings.rs
 @@ -23,6 +23,7 @@
@@ -6431,10 +6431,25 @@ index 1fc30a8..5d85b40 100644
          })
          .collect();
      println!(
-@@ -920,6 +922,11 @@ pub unsafe fn applying(block: *mut u8) {
+@@ -914,12 +916,26 @@ pub unsafe fn applying(block: *mut u8) {
+     let first = !s.applied;
+     s.applied = true;
+     let draw_scale = draw_scale_value(&s.opts);
++    let forced_distance = first && s.opts.iter().any(|o|
++        o.def.target == Target::DrawScale && o.env.as_ref().is_some_and(|(_, v)| *v == 1.5));
+     let mut ours = Vec::new();
+     for o in &mut s.opts {
+         // SAFETY: the caller's block.
          let Some(was) = (unsafe { get(block, o.def.target) }) else {
              continue;
          };
++        // A fixed field is skipped by apply_draw_scale. Scale it once, even
++        // if a saved F10 selection would otherwise override the launcher.
++        if forced_distance && matches!(o.def.key, "lod_scale" | "grass_lod") && was > 0.0 {
++            let min = if o.def.key == "lod_scale" { 0.15 } else { 0.10 };
++            let value = (was * 1.5).clamp(min, 4.0);
++            o.env = Some((o.number(value), value));
++        }
 +        if first && o.env.is_some()
 +            && let Some(value) = maximum::retain_higher(o.def.key, was, o.running.map(|i| o.def.choices[i].value))
 +        {
@@ -6445,10 +6460,10 @@ index 1fc30a8..5d85b40 100644
                  if first
 diff --git a/crates/larp-hle/src/settings/maximum.rs b/crates/larp-hle/src/settings/maximum.rs
 new file mode 100644
-index 0000000..f05c77d
+index 0000000..3f50eba
 --- /dev/null
 +++ b/crates/larp-hle/src/settings/maximum.rs
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,55 @@
 +use super::Setting;
 +
 +fn quality_floor(key: &str) -> bool {
@@ -6478,8 +6493,7 @@ index 0000000..f05c77d
 +fn choice(key: &str) -> Option<&'static str> {
 +    Some(match key {
 +        "texture_detail" => "full",
-+        "lod_scale" => "1.5",
-+        "grass_lod" => "1",
++        "draw_scale" => "150%",
 +        "decoration_resolution_shift" => "0",
 +        "texture_streaming_quality" | "ped_max_texture_quality" | "ped_prop_max_texture_quality"
 +        | "vehicle_max_texture_quality" | "tree_quality" | "imposter_quality" | "decal_quality" => "ultra",
@@ -6499,7 +6513,10 @@ index 0000000..f05c77d
 +#[test]
 +fn maximum_is_supported_and_leaves_ray_tracing_and_scaling_alone() {
 +    let keys: Vec<_> = super::SETTINGS.iter().filter(|s| preset(s).is_some()).map(|s| s.key).collect();
-+    assert_eq!(keys.len(), 23, "{keys:?}");
++    assert_eq!(keys.len(), 22, "{keys:?}");
++    assert_eq!(choice("draw_scale"), Some("150%"));
++    assert_eq!(choice("grass_lod"), None);
++    assert_eq!(choice("lod_scale"), None);
 +    assert!(!keys.iter().any(|k| k.starts_with("rt_") || k.starts_with("upscaler")));
 +}
 diff --git a/crates/larp-pipeline/src/cache.rs b/crates/larp-pipeline/src/cache.rs

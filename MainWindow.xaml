@@ -210,7 +210,7 @@
                                        ToolTip="Rendu interne à 2560 × 1440. Nécessite le mode Xbox Series X ci-dessous. S’applique au prochain lancement." />
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
                               <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes PS5 Pro" Margin="0,2,0,10"
-                                        ToolTip="Profil communautaire pour Series S et X : textures, détails à distance, éclairage et eau améliorés. Peut réduire les FPS et augmenter la mémoire vidéo utilisée. Au prochain lancement." />
+                                        ToolTip="Profil communautaire pour Series S et X : distance d’affichage à 150 %, textures, éclairage et eau améliorés. Peut réduire les FPS et augmenter la mémoire vidéo utilisée. Au prochain lancement." />
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />
@@ -305,7 +305,11 @@
                                    <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
                                    <MenuItem Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
                                    <MenuItem Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
-                                  <MenuItem Header="Menyoo DX12 (F7)" IsCheckable="True" Click="ToggleMenyoo" />
+                                  <MenuItem Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
+                                            ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro." />
+                                  <MenuItem Header="Menyoo DX12 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
+                                  <MenuItem Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
+                                            ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Premier lancement : téléchargement de VI Emotes et VISE (489 Mo)." />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
