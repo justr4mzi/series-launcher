@@ -209,8 +209,8 @@
                                        IsEnabled="{Binding IsChecked, ElementName=SeriesX}" ToolTipService.ShowOnDisabled="True"
                                        ToolTip="Rendu interne à 2560 × 1440. Nécessite le mode Xbox Series X ci-dessous. S’applique au prochain lancement." />
                              <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
-                              <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes maximaux" Margin="0,2,0,10"
-                                        ToolTip="Série S ou X · Textures pleine résolution, objets plus détaillés au loin et reflets d’eau améliorés. Demande plus de mémoire vidéo. Au prochain lancement." />
+                              <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes PS5 Pro" Margin="0,2,0,10"
+                                        ToolTip="Profil communautaire pour Series S et X : textures, détails à distance, éclairage et eau améliorés. Peut réduire les FPS et augmenter la mémoire vidéo utilisée. Au prochain lancement." />
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
                               <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="Génération d’images XeFG 2×" Margin="0,2,0,12" />

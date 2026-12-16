@@ -6394,7 +6394,7 @@ index 1935a60..b281d18 100644
  
      /// The layer's settings file for the title (`crate::settings`): beside
 diff --git a/crates/larp-hle/src/settings.rs b/crates/larp-hle/src/settings.rs
-index 1fc30a8..2f4ab8b 100644
+index 1fc30a8..5d85b40 100644
 --- a/crates/larp-hle/src/settings.rs
 +++ b/crates/larp-hle/src/settings.rs
 @@ -23,6 +23,7 @@
@@ -6431,13 +6431,48 @@ index 1fc30a8..2f4ab8b 100644
          })
          .collect();
      println!(
+@@ -920,6 +922,11 @@ pub unsafe fn applying(block: *mut u8) {
+         let Some(was) = (unsafe { get(block, o.def.target) }) else {
+             continue;
+         };
++        if first && o.env.is_some()
++            && let Some(value) = maximum::retain_higher(o.def.key, was, o.running.map(|i| o.def.choices[i].value))
++        {
++            o.env = Some((o.number(value), value));
++        }
+         match o.written() {
+             None => {
+                 if first
 diff --git a/crates/larp-hle/src/settings/maximum.rs b/crates/larp-hle/src/settings/maximum.rs
 new file mode 100644
-index 0000000..0549e26
+index 0000000..f05c77d
 --- /dev/null
 +++ b/crates/larp-hle/src/settings/maximum.rs
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,53 @@
 +use super::Setting;
++
++fn quality_floor(key: &str) -> bool {
++    matches!(
++        key,
++        "lighting_quality" | "particle_quality" | "subsurface_scatter_quality"
++        | "tessellation" | "fur_display_quality" | "hair_simulation_quality"
++        | "water_lighting_quality" | "water_simulation_quality"
++        | "water_surface_wave_sim_quality" | "water_quality"
++    )
++}
++
++// Preserve Ultra and title-only values (e.g. custom water on Series S).
++pub(super) fn retain_higher(key: &str, title: f64, saved: Option<f64>) -> Option<f64> {
++    quality_floor(key).then(|| title.max(saved.unwrap_or(2.0)).max(2.0))
++}
++
++#[test]
++fn high_is_a_floor_not_a_cap() {
++    assert_eq!(retain_higher("water_quality", 4.0, None), Some(4.0));
++    assert_eq!(retain_higher("lighting_quality", 1.0, Some(3.0)), Some(3.0));
++    assert_eq!(retain_higher("tessellation", 0.0, None), Some(2.0));
++    assert_eq!(retain_higher("rt_dynamic_shadows", 0.0, None), None);
++}
 +
 +// Run-only overrides: leave the console, RT, upscaler and saved picks alone.
 +fn choice(key: &str) -> Option<&'static str> {
@@ -6450,6 +6485,7 @@ index 0000000..0549e26
 +        | "vehicle_max_texture_quality" | "tree_quality" | "imposter_quality" | "decal_quality" => "ultra",
 +        "water_reflection_res_x" => "1024",
 +        "water_reflection_res_y" => "512",
++        key if quality_floor(key) => "high",
 +        _ => return None,
 +    })
 +}
@@ -6463,7 +6499,7 @@ index 0000000..0549e26
 +#[test]
 +fn maximum_is_supported_and_leaves_ray_tracing_and_scaling_alone() {
 +    let keys: Vec<_> = super::SETTINGS.iter().filter(|s| preset(s).is_some()).map(|s| s.key).collect();
-+    assert_eq!(keys.len(), 13, "{keys:?}");
++    assert_eq!(keys.len(), 23, "{keys:?}");
 +    assert!(!keys.iter().any(|k| k.starts_with("rt_") || k.starts_with("upscaler")));
 +}
 diff --git a/crates/larp-pipeline/src/cache.rs b/crates/larp-pipeline/src/cache.rs
