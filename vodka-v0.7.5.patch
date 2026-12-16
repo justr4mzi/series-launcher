@@ -1232,7 +1232,7 @@ index 9c015e2..32a569d 100644
      let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
      let shortage = shortage(refused, delta.space, budget, next_budget);
 diff --git a/crates/larp-gpu/src/descriptor.rs b/crates/larp-gpu/src/descriptor.rs
-index 03f0fe2..d4ea3db 100644
+index 03f0fe2..292eca1 100644
 --- a/crates/larp-gpu/src/descriptor.rs
 +++ b/crates/larp-gpu/src/descriptor.rs
 @@ -46,6 +46,12 @@ pub(crate) struct HeapDesc {
@@ -1393,7 +1393,55 @@ index 03f0fe2..d4ea3db 100644
          // Both caches are keyed by the HostHeap's address, which a later
          // Box<Heap> may reuse. Drop them before this heap's fields go.
          if let Some(Some(host)) = self.host.get() {
-@@ -2048,7 +2101,7 @@ pub(crate) extern "system" fn create_heap(
+@@ -1263,9 +1316,17 @@ fn write_words_in_table(handle: u64, i: u32, generation: u32, carried: Option<[u
+ /// A reader reads the stripe's word, the record, and the word again, and
+ /// keeps what it read only if no write was under way and none finished
+ /// meanwhile; else it reads again. The reader pays two loads and takes no
+-/// lock; writers in a stripe count with no lock either, and the stripes
+-/// are a line of memory each, so writers of slots apart do not share one
+-/// (slots in a row lie in stripes in a row).
++/// lock; writers in a stripe count with no lock either, and writers of
++/// slots apart do not share a count (slots in a row lie in stripes in a
++/// row).
++///
++/// The counts are packed: eight stripes share a 64-byte cache line (the
++/// array is aligned to 128 bytes as a whole), so the slots of a table in a
++/// row count in a few lines. A draw reads a table's records in a row on a
++/// recording thread; with 128 bytes per stripe the 512 KiB of stripes did
++/// not stay in the core's cache and every record cost a second miss.
++/// Writers of slots side by side now share a cache line (not a count),
++/// which only moves the line between cores.
+ ///
+ /// The title's own stores into records are not counted: the pool's push
+ /// of a freed slot (`crate::slotfree`) stores one word, the free list's
+@@ -1275,13 +1336,15 @@ fn write_words_in_table(handle: u64, i: u32, generation: u32, carried: Option<[u
+ /// generation, as one aligned 16-byte load ([`read_words`]), which the
+ /// processors with AVX the title needs carry out whole; against those
+ /// stores it reads the record before or after, never a mix.
+-#[repr(align(128))]
++#[repr(transparent)]
+ struct Stripe(std::sync::atomic::AtomicU64);
+ // A 64-slot stride made unrelated descriptors 2 KiB apart contend on
+ // the same writer. Mix in the page of slots too, so equal offsets in
+ // different heaps do not systematically collide.
+ const STRIPES: usize = 4096;
+-static STRIPE: [Stripe; STRIPES] = [const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES];
++#[repr(C, align(128))]
++struct Stripes([Stripe; STRIPES]);
++static STRIPE: Stripes = Stripes([const { Stripe(std::sync::atomic::AtomicU64::new(0)) }; STRIPES]);
+ // Low 16 bits count writers. Bit 16 asks the last writer to wake all
+ // parked readers. Higher bits advance on each completed write.
+ const STRIPE_PARKED: u64 = 1 << 16;
+@@ -1291,7 +1354,7 @@ const STRIPE_DONE: u64 = STRIPE_PARKED << 1;
+ /// The stripe of the record at `handle`: by its 32-byte slot.
+ fn stripe(handle: u64) -> &'static std::sync::atomic::AtomicU64 {
+     let slot = (handle >> 5) as usize;
+-    &STRIPE[(slot ^ (slot >> 12) ^ (slot >> 24)) % STRIPES].0
++    &STRIPE.0[(slot ^ (slot >> 12) ^ (slot >> 24)) % STRIPES].0
+ }
+ 
+ /// A write of the record at a handle under way ([`writing`]).
+@@ -2048,7 +2111,7 @@ pub(crate) extern "system" fn create_heap(
              Err(hr) => return hr,
          }
      };
@@ -1402,7 +1450,7 @@ index 03f0fe2..d4ea3db 100644
      let heap = Box::new(Heap {
          object: Object::new(&FUNCTIONS),
          desc,
-@@ -2059,7 +2112,7 @@ pub(crate) extern "system" fn create_heap(
+@@ -2059,7 +2122,7 @@ pub(crate) extern "system" fn create_heap(
      });
      if visible {
          let at = std::ptr::from_ref::<Heap>(&heap) as usize;
@@ -1411,7 +1459,7 @@ index 03f0fe2..d4ea3db 100644
      }
      object::hand_out(DESCRIPTOR_HEAP, heap, iid, &HEAP_IIDS, out)
  }
-@@ -2094,6 +2147,65 @@ static FUNCTIONS: Table<24> = {
+@@ -2094,6 +2157,65 @@ static FUNCTIONS: Table<24> = {
      Table(f)
  };
  
@@ -1477,6 +1525,158 @@ index 03f0fe2..d4ea3db 100644
  #[cfg(test)]
  mod placed_view_tests {
      use super::*;
+@@ -2267,3 +2389,151 @@ mod placed_view_tests {
+         });
+     }
+ }
++
++#[cfg(test)]
++mod stripe_line_tests {
++    use super::*;
++    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
++
++    /// A slot of a heap: 32 bytes, as the title's are.
++    #[repr(C, align(32))]
++    struct Slot([AtomicU32; 8]);
++
++    fn heap(slots: usize) -> Vec<Slot> {
++        (0..slots).map(|_| Slot(std::array::from_fn(|i| AtomicU32::new(if i == 0 { VIEW_TAG } else { 0 })))).collect()
++    }
++
++    /// The 64-byte cache line of the count of the record at `handle`.
++    fn line_of(handle: u64) -> usize {
++        std::ptr::from_ref(stripe(handle)) as usize / 64
++    }
++
++    #[test]
++    fn a_table_of_records_in_a_row_reads_its_counts_from_few_lines() {
++        // A table a shader binds is slots in a row; a draw reads them in a
++        // row. Their counts lie in a few cache lines, not one each.
++        let base = 0x7a5a_0001_0000u64;
++        let lines: std::collections::HashSet<usize> = (0..32).map(|k| line_of(base + 32 * k)).collect();
++        // 32 counts of 8 bytes: 4 lines (5 if they do not start a line).
++        assert!(lines.len() <= 5, "32 slots in a row count in {} lines", lines.len());
++        // Every slot still has a count of its own within its line.
++        let counts: std::collections::HashSet<usize> =
++            (0..32).map(|k| std::ptr::from_ref(stripe(base + 32 * k)) as usize).collect();
++        assert_eq!(counts.len(), 32);
++    }
++
++    #[test]
++    fn writers_of_neighbouring_slots_never_let_a_torn_record_through() {
++        // Writers of slots side by side now count in one line of memory:
++        // each record a reader keeps is still all one write's.
++        const SLOTS: usize = 16;
++        let slots = heap(SLOTS);
++        let stop = AtomicBool::new(false);
++        let kept = AtomicU32::new(0);
++        std::thread::scope(|scope| {
++            for w in 0..4 {
++                let (slots, stop) = (&slots, &stop);
++                scope.spawn(move || {
++                    let mut v = 1u32;
++                    while !stop.load(Relaxed) {
++                        for k in (w..SLOTS).step_by(4) {
++                            let _guard = writing(slots[k].0.as_ptr() as u64);
++                            for word in &slots[k].0[1..] {
++                                word.store(v, Relaxed);
++                            }
++                        }
++                        v = v.wrapping_add(1).max(1);
++                    }
++                });
++            }
++            for _ in 0..4 {
++                let (slots, stop, kept) = (&slots, &stop, &kept);
++                scope.spawn(move || {
++                    let mut n = 0;
++                    while !stop.load(Relaxed) {
++                        for k in 0..SLOTS {
++                            let handle = slots[k].0.as_ptr() as u64;
++                            let words = read_striped::<8>(handle, || std::array::from_fn(|i| slots[k].0[i].load(Relaxed)));
++                            assert_eq!(words[0], VIEW_TAG);
++                            assert!(words[1..].iter().all(|&x| x == words[1]), "torn record {words:?}");
++                            n += 1;
++                        }
++                    }
++                    kept.fetch_add(n, Relaxed);
++                });
++            }
++            std::thread::sleep(std::time::Duration::from_secs(2));
++            stop.store(true, Relaxed);
++        });
++        assert!(kept.load(Relaxed) > 10_000);
++    }
++
++    /// cargo test bench_table_reads -- --ignored --nocapture: records read
++    /// in runs of 24 (`BENCH_RUN`) from tables spread over a 64 MiB heap,
++    /// as draws do, on 8 threads while one thread writes records elsewhere
++    /// as fast as it can (its writes are counted too).
++    #[test]
++    #[ignore]
++    fn bench_table_reads() {
++        // BENCH_SLOTS: heap size in slots (64 MiB by default; 65536 is 2 MiB, held in the L3 cache).
++        let slots_n: usize = std::env::var("BENCH_SLOTS").ok().and_then(|v| v.parse().ok()).unwrap_or(2 << 20);
++        let run: usize = std::env::var("BENCH_RUN").ok().and_then(|v| v.parse().ok()).unwrap_or(24);
++        let slots = heap(slots_n);
++        let stop = AtomicBool::new(false);
++        let total = std::sync::atomic::AtomicU64::new(0);
++        let writes = std::sync::atomic::AtomicU64::new(0);
++        let secs = 3.0;
++        std::thread::scope(|scope| {
++            {
++                let (slots, stop, writes) = (&slots, &stop, &writes);
++                scope.spawn(move || {
++                    let mut x = 0x9e37_79b9_7f4a_7c15u64;
++                    let mut n = 0u64;
++                    while !stop.load(Relaxed) {
++                        x ^= x << 13;
++                        x ^= x >> 7;
++                        x ^= x << 17;
++                        let k = x as usize % slots_n;
++                        let _guard = writing(slots[k].0.as_ptr() as u64);
++                        slots[k].0[1].store(x as u32, Relaxed);
++                        n += 1;
++                    }
++                    writes.store(n, Relaxed);
++                });
++            }
++            for t in 0..8u64 {
++                let (slots, stop, total) = (&slots, &stop, &total);
++                scope.spawn(move || {
++                    let mut x = 0x2545_f491_4f6c_dd1du64 ^ (t + 1).wrapping_mul(0x9e37_79b9);
++                    let (mut n, mut sum) = (0u64, 0u64);
++                    while !stop.load(Relaxed) {
++                        x ^= x << 13;
++                        x ^= x >> 7;
++                        x ^= x << 17;
++                        let first = x as usize % (slots_n - run);
++                        for k in first..first + run {
++                            let words = read_record::<8>(slots[k].0.as_ptr() as u64);
++                            sum = sum.wrapping_add(u64::from(words[1]));
++                        }
++                        n += run as u64;
++                    }
++                    std::hint::black_box(sum);
++                    total.fetch_add(n, Relaxed);
++                });
++            }
++            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
++            stop.store(true, Relaxed);
++        });
++        let n = total.load(Relaxed) as f64;
++        let w = writes.load(Relaxed) as f64;
++        println!(
++            "table reads: {:.1} M records/s on 8 threads, writes {:.2} M/s, run {}, {} slots (stripe {} bytes, {} stripes)",
++            n / secs / 1e6,
++            w / secs / 1e6,
++            run,
++            slots_n,
++            std::mem::size_of::<Stripe>(),
++            STRIPES
++        );
++    }
++}
 diff --git a/crates/larp-gpu/src/descriptor/stage.rs b/crates/larp-gpu/src/descriptor/stage.rs
 index c8574ba..741dabb 100644
 --- a/crates/larp-gpu/src/descriptor/stage.rs
@@ -2214,8 +2414,20 @@ index 4ab0d80..c92e83f 100644
  /// The heap's title range `[start, end)` once its card buffer is made (0, 0
  /// before): asked with no lock. Set once, under the feed's lock.
  static RANGE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+diff --git a/crates/larp-gpu/src/heaps.rs b/crates/larp-gpu/src/heaps.rs
+index c1457e6..cd94c1e 100644
+--- a/crates/larp-gpu/src/heaps.rs
++++ b/crates/larp-gpu/src/heaps.rs
+@@ -382,6 +382,7 @@ pub(crate) fn second() {
+     LOW_RAM.store(ram, Ordering::Relaxed);
+     if ram {
+         crate::pager::reclaim_kept();
++        crate::mips::trim_read_pool();
+     }
+     let video = crate::host::host().and_then(|h| h.video_memory());
+     let limit = upload_spares(ram, headroom, video, UPLOAD_SPARES.load(Ordering::Relaxed));
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index d5abe93..4141a0a 100644
+index d5abe93..a392dd7 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
 @@ -784,6 +784,7 @@ fn sweep() {
@@ -2244,7 +2456,36 @@ index d5abe93..4141a0a 100644
      let preferred = factory.cast::<IDXGIFactory6>().ok();
      let enumerate = |high: bool| {
          (0..)
-@@ -16063,6 +16075,10 @@ impl Meter {
+@@ -6314,6 +6326,8 @@ struct RefreshSpan {
+ 
+ #[derive(Default)]
+ struct SubmitCopies {
++    // Scratch only. Never keep a flight alive beyond prepare_copies.
++    owner_storage: FastMap<usize, std::sync::Arc<crate::shadow::Shadow>>,
+     items: Vec<CardStep>,
+     has_run: bool,
+     // (list, from, to) for each shadow. Keep disjoint shader writes separate.
+@@ -6393,7 +6407,7 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
+     use std::sync::Arc;
+     PLANNED.with(|p| p.borrow_mut().reuse());
+     let planning = late && (copy_late() || refresh_late() || fill_late());
+-    let mut owners = FastMap::default();
++    let mut owners = std::mem::take(&mut copies.owner_storage);
+     if late {
+         let line = line();
+         copies.snapshot(&line);
+@@ -6414,6 +6428,10 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
+     if planning && !copies.has_run && !copies.items.is_empty() {
+         plan_card_order(runs, copies, &owners);
+     }
++    // Drop every Arc outside the line lock, at the same point that the
++    // local map used to drop. Reuse applies the usual KEEP_BYTES limit.
++    owners.reuse();
++    copies.owner_storage = owners;
+ }
+ 
+ /// Repeated lists share one step address and one upload destination. If
+@@ -16063,6 +16081,10 @@ impl Meter {
                  }
              }
          }
@@ -2255,7 +2496,7 @@ index d5abe93..4141a0a 100644
          if self.caption.is_none() {
              // The window's own text, read without a message.
              let mut buffer = vec![0u16; 512];
-@@ -17805,6 +17821,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
+@@ -17805,6 +17827,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
      const ALT: isize = 1 << 29;
      // The key was already down: a repeat.
      const REPEAT: isize = 1 << 30;
@@ -2269,7 +2510,7 @@ index d5abe93..4141a0a 100644
      const VK_RETURN: usize = 0x0D;
      let enter = match message {
          WM_SYSKEYDOWN => wparam == VK_RETURN,
-@@ -18209,12 +18232,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18209,12 +18238,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
      // SAFETY: registers our class once and creates a window of it.
      unsafe {
          let instance = GetModuleHandleW(None)?;
@@ -2290,7 +2531,7 @@ index d5abe93..4141a0a 100644
              ..Default::default()
          };
          RegisterClassExW(&class);
-@@ -18225,13 +18256,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18225,13 +18262,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
              bottom: height as i32,
          };
          AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
@@ -2312,6 +2553,37 @@ index d5abe93..4141a0a 100644
              rect.right - rect.left,
              rect.bottom - rect.top,
              None,
+@@ -18890,6 +18932,30 @@ mod lazy_touch_and_submit_tests {
+         assert!(matches!(plan.get(&copies.items[0].at), Some(Planned::Wait(1, 12, 20))));
+     }
+ 
++    #[test]
++    fn copy_planner_recycles_only_bounded_owner_storage() {
++        let mut copies = SubmitCopies::default();
++        copies.owner_storage.reserve(8);
++        let capacity = copies.owner_storage.capacity();
++        prepare_copies(&[], false, &mut copies);
++        assert!(copies.owner_storage.is_empty());
++        assert_eq!(copies.owner_storage.capacity(), capacity);
++
++        // A late submission snapshots the line even without new lists.
++        // The previous submission's ranges must not survive that snapshot.
++        copies.written.push((17, 29));
++        copies.by_copy.push((3, 17, 29));
++        prepare_copies(&[], true, &mut copies);
++        assert!(copies.written.is_empty());
++        assert!(copies.by_copy.is_empty());
++        assert!(copies.owner_storage.is_empty());
++        assert_eq!(copies.owner_storage.capacity(), capacity);
++
++        copies.owner_storage.reserve(KEEP_BYTES / std::mem::size_of::<usize>() + 1);
++        prepare_copies(&[], false, &mut copies);
++        assert_eq!(copies.owner_storage.capacity(), 0);
++    }
++
+     #[test]
+     fn gathered_steps_match_recorded_order_and_blocking_across_repeated_lists() {
+         let first = [
 diff --git a/crates/larp-gpu/src/host/sendprep.rs b/crates/larp-gpu/src/host/sendprep.rs
 index f1280a6..6b0cf24 100644
 --- a/crates/larp-gpu/src/host/sendprep.rs
@@ -2823,10 +3095,114 @@ index eb84c6d..9b10873 100644
      fn submission_waits_for_close_but_external_calls_see_each_chunk() {
          let rec = job(false);
 diff --git a/crates/larp-gpu/src/mips.rs b/crates/larp-gpu/src/mips.rs
-index 4d01a3f..25991e5 100644
+index 4d01a3f..24ce2d3 100644
 --- a/crates/larp-gpu/src/mips.rs
 +++ b/crates/larp-gpu/src/mips.rs
-@@ -2305,15 +2305,15 @@ fn complete(
+@@ -487,17 +487,32 @@ fn class_of(len: usize) -> Option<(usize, usize)> {
+ /// Blocks given back, by class (their addresses), and their bytes.
+ struct Pool {
+     free: [Vec<usize>; POOL_CLASSES],
++    /// Prefix that has stayed free throughout the current sampling window.
++    /// A take pops from the end. Returns never extend this prefix.
++    untouched: [usize; POOL_CLASSES],
++    /// Prefix that also survived the previous window, before any takes
++    /// this window. Only the intersection of both prefixes can be freed.
++    idle: [usize; POOL_CLASSES],
++    ticks_left: u8,
+     bytes: usize,
+ }
+ 
+ impl Pool {
+     const fn new() -> Pool {
+-        Pool { free: [const { Vec::new() }; POOL_CLASSES], bytes: 0 }
++        Pool {
++            free: [const { Vec::new() }; POOL_CLASSES],
++            untouched: [0; POOL_CLASSES],
++            idle: [0; POOL_CLASSES],
++            ticks_left: 0,
++            bytes: 0,
++        }
+     }
+ 
+     /// A block of `class` given back before.
+     fn take(&mut self, class: usize, cap: usize) -> Option<usize> {
+-        let at = self.free.get_mut(class)?.pop()?;
++        let free = self.free.get_mut(class)?;
++        let at = free.pop()?;
++        self.untouched[class] = self.untouched[class].min(free.len());
+         self.bytes -= cap;
+         Some(at)
+     }
+@@ -513,9 +528,68 @@ impl Pool {
+         self.bytes += cap;
+         true
+     }
++
++    fn retire_idle(&mut self, retired: &mut [usize]) -> Option<(usize, usize)> {
++        // Allow three pressure ticks for a burst to recur. The first tick
++        // only records the free lists. A busy pool skips the tick entirely.
++        if self.ticks_left == 0 {
++            self.idle = self.untouched;
++            self.untouched = self.free.each_ref().map(Vec::len);
++            self.ticks_left = 3;
++        }
++        self.ticks_left -= 1;
++        for i in (0..POOL_CLASSES).rev() {
++            let available = self.idle[i].min(self.untouched[i]);
++            if available == 0 {
++                continue;
++            }
++            let cap = 1usize << (POOL_MIN_SHIFT as usize + i);
++            let limit = ((16 << 20) / cap).max(1);
++            let count = available.min(retired.len()).min(limit);
++            retired[..count].copy_from_slice(&self.free[i][..count]);
++            self.free[i].drain(..count);
++            self.idle[i] -= count;
++            self.untouched[i] -= count;
++            self.bytes -= count * cap;
++            return Some((count, cap));
++        }
++        None
++    }
+ }
+ 
+ static POOL: Mutex<Pool> = Mutex::new(Pool::new());
++
++/// Under host RAM pressure, retire idle read blocks from the largest
++/// eligible class. Bound work on the present thread to 64 frees and
++/// 16 MiB per tick, or one block if that block alone exceeds 16 MiB.
++pub(crate) fn trim_read_pool() {
++    trim_read_pool_in(&POOL, |at, cap| {
++        let layout =
++            std::alloc::Layout::from_size_align(cap, MEMORY_ALIGN).expect("a class's layout");
++        // SAFETY: for_read allocated this class with exactly this layout.
++        // Only the last Memory owner returns it, and it is out of POOL now.
++        unsafe { std::alloc::dealloc(at as *mut u8, layout) };
++    });
++}
++
++fn trim_read_pool_in(pool: &Mutex<Pool>, mut release: impl FnMut(usize, usize)) {
++    let mut retired = [0; 64];
++    let (count, cap) = {
++        let mut pool = match pool.try_lock() {
++            Ok(pool) => pool,
++            Err(std::sync::TryLockError::WouldBlock) => return,
++            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
++        };
++        let Some(batch) = pool.retire_idle(&mut retired) else {
++            return;
++        };
++        batch
++    };
++    for &at in &retired[..count] {
++        release(at, cap);
++    }
++}
++
+ /// Buffers given a block from the pool, and given one of their own
+ /// (diagnostics).
+ static POOL_HITS: AtomicU64 = AtomicU64::new(0);
+@@ -2305,15 +2379,15 @@ fn complete(
      let mut whole = missing == 0;
      let mut hashes = c.hashes;
      let mut copy = None;
@@ -2845,7 +3221,7 @@ index 4d01a3f..25991e5 100644
                      for slice in 0..slices {
                          match (subresource(old_shape, old, level, slice), subresource(&shape, &hosted, level, slice)) {
                              (Some(from), Some(to)) => {
-@@ -2338,6 +2338,7 @@ fn complete(
+@@ -2338,6 +2412,7 @@ fn complete(
              None => {
                  whole = false;
                  premise(PLACE, || {
@@ -2853,7 +3229,7 @@ index 4d01a3f..25991e5 100644
                      format!("handle {handle:#x} keeps levels {kept:?} it never held (its first change brought none): not uploaded")
                  });
              }
-@@ -2467,9 +2468,17 @@ fn dropped_mips_share_only_matching_retirement_points() {
+@@ -2467,9 +2542,17 @@ fn dropped_mips_share_only_matching_retirement_points() {
              .map(|entry| entry.2).sum();
          assert_eq!(pending, expected);
      }
@@ -2871,7 +3247,7 @@ index 4d01a3f..25991e5 100644
      // trim only needs the total bytes for each retirement point.
      fn note_drop(&mut self, started: u64, frame: u64, bytes: u64) {
          if let Some((last, at, total)) = self.going.back_mut()
-@@ -2579,16 +2588,16 @@ impl Store {
+@@ -2579,16 +2662,16 @@ impl Store {
          };
          self.limit = kept_limit(f.target(), kept_cap());
          self.trim_to_limit(frame);
@@ -2891,7 +3267,7 @@ index 4d01a3f..25991e5 100644
          }
      }
  
-@@ -2647,6 +2656,19 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
+@@ -2647,6 +2730,19 @@ fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
      cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
  }
  
@@ -2911,7 +3287,7 @@ index 4d01a3f..25991e5 100644
  /// `LARP_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
  fn kept_cap() -> Option<u64> {
      static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-@@ -2654,7 +2676,7 @@ fn kept_cap() -> Option<u64> {
+@@ -2654,7 +2750,7 @@ fn kept_cap() -> Option<u64> {
          std::env::var("LARP_KEPT_MIPS_MB")
              .ok()
              .and_then(|v| v.trim().parse::<u64>().ok())
@@ -2920,7 +3296,7 @@ index 4d01a3f..25991e5 100644
      })
  }
  
-@@ -2861,7 +2883,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
+@@ -2861,7 +2957,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
      let pressure = Pressure {
          level: crate::cardmem::pressure_level(),
          over_target: card_over,
@@ -2929,7 +3305,7 @@ index 4d01a3f..25991e5 100644
      };
      Some(SparseHeaps { ids, page: page as usize, revisions, pressure })
  }
-@@ -2870,7 +2892,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
+@@ -2870,7 +2966,7 @@ fn sparse_heaps() -> Option<SparseHeaps> {
  /// target relaxes the allocator's fragmentation requirement.
  fn compaction_pressure(figures: Option<(crate::cardmem::Figures, u64)>, always: bool) -> Option<bool> {
      match figures {
@@ -2938,7 +3314,7 @@ index 4d01a3f..25991e5 100644
          _ if always => Some(false),
          _ => None,
      }
-@@ -3594,7 +3616,7 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
+@@ -3594,7 +3690,7 @@ fn read_level(handle: u64, level: u32, detail: bool) -> Result<CpuImage, String>
                  }
                  // SAFETY: the upload memory's mapping holds each footprint
                  // (the buffer is kept under the lock held here).
@@ -2947,7 +3323,7 @@ index 4d01a3f..25991e5 100644
                  add(IMAGES_UPLOAD, 1);
                  Ok(Got::Image(plan.image(bytes)))
              }
-@@ -3780,6 +3802,76 @@ fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
+@@ -3780,6 +3876,76 @@ fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
      })
  }
  
@@ -3024,7 +3400,7 @@ index 4d01a3f..25991e5 100644
  /// The pieces `parts` (footprints from `base`) as one plain image: per
  /// piece, per depth slice, `rows` rows of `row_bytes`.
  ///
-@@ -4331,6 +4423,9 @@ mod kept_limit_tests {
+@@ -4331,6 +4497,9 @@ mod kept_limit_tests {
          assert_eq!(compaction_mode(Some(" Always ")), CompactionMode::Always);
          assert_eq!(compaction_pressure(None, false), None);
          assert_eq!(compaction_pressure(None, true), Some(false));
@@ -3034,7 +3410,96 @@ index 4d01a3f..25991e5 100644
          let f = Figures { budget: 16 << 30, system: 16 << 30, used: 8 << 30 };
          let threshold = compaction_threshold_for(f, false);
          assert_eq!(compaction_pressure(Some((f, threshold)), false), None);
-@@ -4436,3 +4531,59 @@ mod read_pool_tests {
+@@ -4418,6 +4587,88 @@ mod read_pool_tests {
+         assert_eq!(pool.bytes, POOL_BYTES);
+     }
+ 
++    #[test]
++    fn pressure_keeps_checked_out_and_recently_reused_blocks() {
++        let pool = std::sync::Mutex::new(Pool::new());
++        let (class, cap) = class_of(8192).unwrap();
++        for at in 1..=4 {
++            assert!(pool.lock().unwrap().give(class, cap, at));
++        }
++        super::trim_read_pool_in(&pool, |_, _| panic!("first sample"));
++        {
++            let mut p = pool.lock().unwrap();
++            assert_eq!(p.take(class, cap), Some(4));
++            assert_eq!(p.take(class, cap), Some(3));
++            assert!(p.give(class, cap, 3));
++            assert!(p.give(class, cap, 5));
++            super::trim_read_pool_in(&pool, |_, _| panic!("pool busy"));
++        }
++        for _ in 0..2 {
++            super::trim_read_pool_in(&pool, |_, _| panic!("too early"));
++        }
++        let mut released = Vec::new();
++        super::trim_read_pool_in(&pool, |at, size| {
++            assert_eq!(pool.try_lock().unwrap().bytes, 2 * cap);
++            released.push((at, size));
++        });
++        assert_eq!(released, [(1, cap), (2, cap)]);
++        let mut p = pool.lock().unwrap();
++        assert_eq!(p.take(class, cap), Some(5));
++        assert_eq!(p.take(class, cap), Some(3));
++        assert_eq!(p.bytes, 0);
++    }
++
++    #[test]
++    fn pressure_keeps_a_burst_that_recurs_every_third_tick() {
++        let pool = std::sync::Mutex::new(Pool::new());
++        assert!(pool.lock().unwrap().give(0, 4096, 1));
++        for tick in 1..=12 {
++            if tick % 3 == 0 {
++                let mut p = pool.lock().unwrap();
++                assert_eq!(p.take(0, 4096), Some(1));
++                assert!(p.give(0, 4096, 1));
++            }
++            super::trim_read_pool_in(&pool, |_, _| panic!("reused block"));
++        }
++    }
++
++    #[test]
++    fn pressure_bounds_frees_and_reopens_space_for_other_classes() {
++        let pool = std::sync::Mutex::new(Pool::new());
++        let mut p = pool.lock().unwrap();
++        for at in 1..=128 {
++            assert!(p.give(0, 4096, at));
++        }
++        for at in 513..=516 {
++            assert!(p.give(11, 8 << 20, at));
++        }
++        assert!(p.give(14, 64 << 20, 517));
++        assert!(!p.give(13, 32 << 20, 518));
++        drop(p);
++
++        for (blocks, cap) in [
++            (0, 0),
++            (0, 0),
++            (0, 0),
++            (1, 64 << 20),
++            (2, 8 << 20),
++            (2, 8 << 20),
++            (64, 4096),
++            (64, 4096),
++            (0, 0),
++        ] {
++            let mut count = 0;
++            super::trim_read_pool_in(&pool, |_, size| {
++                assert_eq!(size, cap);
++                count += 1;
++            });
++            assert_eq!(count, blocks);
++        }
++        let mut p = pool.lock().unwrap();
++        assert_eq!(p.bytes, 0);
++        assert!(p.give(13, 32 << 20, 518));
++    }
++
+     /// A buffer's bytes outlive the map's reference while a request holds
+     /// them, and go back to the pool only with the last.
+     #[test]
+@@ -4436,3 +4687,59 @@ mod read_pool_tests {
          assert!(next.cap >= next.len);
      }
  }
@@ -3094,6 +3559,36 @@ index 4d01a3f..25991e5 100644
 +        }
 +    }
 +}
+diff --git a/crates/larp-gpu/src/pager.rs b/crates/larp-gpu/src/pager.rs
+index 064cff1..aa862ea 100644
+--- a/crates/larp-gpu/src/pager.rs
++++ b/crates/larp-gpu/src/pager.rs
+@@ -1957,7 +1957,12 @@ fn elastic_next(
+     if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && budget < most {
+         return (budget + ELASTIC_STEP).min(most);
+     }
+-    if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
++    // Past the target the raise must come back even while the title is
++    // still refused: refusals go on there by design (pressure holds the
++    // card over target), so waiting for them to stop kept a raised budget
++    // for the rest of the run (#3360, #3157). The floor below still never
++    // goes under the pool's use, so only new loads are refused.
++    if budget > base && ((refused == 0 && calm >= ELASTIC_CALM) || card > target) {
+         // Never under the pool's use, rounded up to a step.
+         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
+         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
+@@ -2168,6 +2173,11 @@ mod tests {
+         assert_eq!(elastic_next(raised, base, most, 1500 * MB, 0, 10, 4000 * MB, 0, target), raised);
+         // At the lowered budget nothing goes lower.
+         assert_eq!(elastic_next(base, base, most, 100 * MB, 0, ELASTIC_CALM, 6000 * MB, 0, target), base);
++        // Past the target and still refused: it goes down anyway, not under the use.
++        assert_eq!(elastic_next(raised, base, most, 1500 * MB, 500, 0, 6000 * MB, 0, target), raised - ELASTIC_STEP);
++        assert_eq!(elastic_next(raised, base, most, 2990 * MB, 500, 0, 6000 * MB, 0, target), raised);
++        // Refused at or under the target without room: it stays raised.
++        assert_eq!(elastic_next(raised, base, most, 1500 * MB, 500, 0, target, 0, target), raised);
+     }
+ 
+     #[test]
 diff --git a/crates/larp-gpu/src/pieces.rs b/crates/larp-gpu/src/pieces.rs
 index ef08b56..3fccb9c 100644
 --- a/crates/larp-gpu/src/pieces.rs
@@ -3842,10 +4337,32 @@ index 2349fb2..9c7f8c0 100644
  
  extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
 diff --git a/crates/larp-gpu/src/pipeline/blobs.rs b/crates/larp-gpu/src/pipeline/blobs.rs
-index 6c80f80..8050659 100644
+index 6c80f80..ecdd11c 100644
 --- a/crates/larp-gpu/src/pipeline/blobs.rs
 +++ b/crates/larp-gpu/src/pipeline/blobs.rs
-@@ -527,10 +527,31 @@ pub(crate) fn on_disk(name: &str) -> bool {
+@@ -514,6 +514,21 @@ fn pass_over_if_on_disk(kind: &str, name: &str) -> bool {
+     false
+ }
+ 
++/// A positive index hit already satisfies the warm check. On a miss
++/// keep the normal queue-first lookup, including its second index check:
++/// a writer can publish the blob and remove it from the queue in between.
++pub(super) fn manifest_on_disk(id: &[u8; 16]) -> bool {
++    manifest_lookup(DISK_INDEX.get(), id, on_disk)
++}
++
++fn manifest_lookup(
++    index: Option<&DiskIndex>,
++    id: &[u8; 16],
++    probe: impl FnOnce(&str) -> bool,
++) -> bool {
++    index.is_some_and(|index| index.contains(id)) || probe(&super::manifest::to_hex(id))
++}
++
+ /// Whether the entry named `name` is queued for the writer or on disk at
+ /// its full header's length (a damaged one is found when it is read).
+ pub(crate) fn on_disk(name: &str) -> bool {
+@@ -527,10 +542,31 @@ pub(crate) fn on_disk(name: &str) -> bool {
      std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
  }
  
@@ -3878,7 +4395,7 @@ index 6c80f80..8050659 100644
      /// No entry.
      Absent,
      /// An entry that is short, of another tag or whose hash does not match.
-@@ -540,7 +561,7 @@ enum Found {
+@@ -540,7 +576,7 @@ enum Found {
  /// The entry named `name`: still in the writer's queue, or on disk.
  fn read(name: &str) -> Found {
      if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
@@ -3887,7 +4404,7 @@ index 6c80f80..8050659 100644
      }
      let Some(dir) = entries() else { return Found::Absent };
      let _zone = larp_tracy::zone!("pipeline blob: read");
-@@ -549,8 +570,7 @@ fn read(name: &str) -> Found {
+@@ -549,8 +585,7 @@ fn read(name: &str) -> Found {
      let found = match bytes {
          Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
          Err(_) => Found::Damaged,
@@ -3897,7 +4414,7 @@ index 6c80f80..8050659 100644
      };
      COUNTS.read.add(began.elapsed());
      found
-@@ -734,10 +754,11 @@ pub(super) fn pipeline(
+@@ -734,10 +769,11 @@ pub(super) fn pipeline(
      let began = Instant::now();
      let (found, replace) = match read(name) {
          Found::Blob(blob) => {
@@ -3910,7 +4427,7 @@ index 6c80f80..8050659 100644
              };
              match made {
                  Ok(pso) => {
-@@ -1399,6 +1420,37 @@ mod tests {
+@@ -1399,6 +1435,54 @@ mod tests {
          }
      }
  
@@ -3945,9 +4462,34 @@ index 6c80f80..8050659 100644
 +        }
 +    }
 +
++    #[test]
++    fn manifest_hits_skip_the_queue_and_misses_still_probe_by_name() {
++        let name = "0123456789abcdeffedcba9876543210";
++        let id = parse_hex(name).unwrap();
++        let index = DiskIndex(std::array::from_fn(|_| RwLock::new(HashSet::new())));
++        let queued = |key: &str| key == name;
++        assert!(!manifest_lookup(None, &id, |_| false));
++        assert!(manifest_lookup(None, &id, queued));
++        assert!(manifest_lookup(Some(&index), &id, queued));
++        assert!(!manifest_lookup(Some(&index), &id, |_| false));
++
++        index.insert(id);
++        assert!(manifest_lookup(Some(&index), &id, |_| panic!("index hit")));
++        index.remove(&id);
++        assert!(!manifest_lookup(Some(&index), &id, |_| false));
++    }
++
      #[test]
      fn scan_uses_metadata_and_load_validates_payload() -> std::io::Result<()> {
          let root = std::env::temp_dir().join(format!("larp-blob-scan-{}", std::process::id()));
+@@ -1467,6 +1551,7 @@ mod tests {
+             };
+             assert_eq!(validated_payload(&bytes), Some(expected));
+             assert!(on_disk(name));
++            assert!(manifest_on_disk(&parse_hex(name).unwrap()));
+             assert!(valid_payload(name));
+             if name == last {
+                 // A stale index entry or a file with the right length is not enough.
 diff --git a/crates/larp-gpu/src/pipeline/created.rs b/crates/larp-gpu/src/pipeline/created.rs
 index 72e57ab..b7069ac 100644
 --- a/crates/larp-gpu/src/pipeline/created.rs
@@ -4396,7 +4938,7 @@ index 08b1d38..50abd62 100644
      fn graphics_state_describe_matches_legacy_format() {
          let default_state = GraphicsState::default();
 diff --git a/crates/larp-gpu/src/pipeline/make.rs b/crates/larp-gpu/src/pipeline/make.rs
-index 1085c9e..08974b6 100644
+index 1085c9e..d391dc8 100644
 --- a/crates/larp-gpu/src/pipeline/make.rs
 +++ b/crates/larp-gpu/src/pipeline/make.rs
 @@ -362,6 +362,7 @@ pub(crate) struct Pending {
@@ -4423,7 +4965,7 @@ index 1085c9e..08974b6 100644
              key: quad_key(&base.key),
              asked: AtomicU64::new(u64::MAX),
              warmed: AtomicBool::new(false),
-@@ -533,7 +536,7 @@ impl Pending {
+@@ -533,19 +536,25 @@ impl Pending {
              && self.release_unasked(false)
          {
              PREDICTIONS_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -4432,7 +4974,44 @@ index 1085c9e..08974b6 100644
              return;
          }
          let is_compute = self.computes();
-@@ -587,7 +590,7 @@ impl Pending {
+         let warming = !is_compute && !keep_preload && self.asked.load(Ordering::Relaxed) == u64::MAX;
+         #[cfg(feature = "diagnostics")]
+         self.evidence.record_make(is_compute, keep_preload, warming, self.first_request_frame().is_some());
+-        let expected = if warming { super::manifest::expected(&self.key) } else { None };
++        let expected = if warming {
++            super::manifest::expected_id(&self.key)
++        } else {
++            None
++        };
+         let decision = super::manifest::warm_decision(
+             super::manifest::mode(),
+             warming,
+             expected.is_some(),
+-            expected.as_deref().is_some_and(super::blobs::on_disk),
++            expected
++                .as_ref()
++                .is_some_and(super::blobs::manifest_on_disk),
+         );
+         let skip = decision == super::manifest::Warm::Skip;
+         let warmed = warm_or_make(
+@@ -554,10 +563,12 @@ impl Pending {
+                 forget_described();
+                 let (made, passed) = super::blobs::unless_on_disk(warming, host);
+                 let name = super::blobs::take_last_name();
+-                let checked = match (decision, expected.as_deref()) {
+-                    (super::manifest::Warm::Verify, Some(expected)) => {
+-                        super::manifest::verified(&self.key, expected, name.as_deref())
+-                    }
++                let checked = match (decision, expected.as_ref()) {
++                    (super::manifest::Warm::Verify, Some(id)) => super::manifest::verified(
++                        &self.key,
++                        &super::manifest::to_hex(id),
++                        name.as_deref(),
++                    ),
+                     _ => true,
+                 };
+                 // Only graphics and mesh pipelines can ever use a manifest entry.
+@@ -587,7 +598,7 @@ impl Pending {
              super::manifest::SKIPPED.fetch_add(1, Ordering::Relaxed);
          }
          let Some(mut made) = warmed else {
@@ -4441,7 +5020,7 @@ index 1085c9e..08974b6 100644
              return;
          };
          let compute = made.is_some() && is_compute;
-@@ -617,15 +620,15 @@ impl Pending {
+@@ -617,15 +628,15 @@ impl Pending {
              };
              kept.fetch_add(u64::from(made.is_some()), Ordering::Relaxed);
              let _ = self.made.set(made);
@@ -4460,7 +5039,7 @@ index 1085c9e..08974b6 100644
          // After release, a fresh request can already be recording drops
          // for the next make. Only publication completes those draws.
          #[cfg(feature = "diagnostics")]
-@@ -669,7 +672,7 @@ impl Pending {
+@@ -669,7 +680,7 @@ impl Pending {
          if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(self))) {
              let _ = self.made.set(None);
              std::sync::atomic::fence(Ordering::SeqCst);
@@ -4469,7 +5048,7 @@ index 1085c9e..08974b6 100644
              #[cfg(feature = "diagnostics")]
              self.report_drops();
  
-@@ -895,30 +898,34 @@ static KEPT_PRELOADED: AtomicU64 = AtomicU64::new(0);
+@@ -895,30 +906,34 @@ static KEPT_PRELOADED: AtomicU64 = AtomicU64::new(0);
  static KEPT_COMPUTE: AtomicU64 = AtomicU64::new(0);
  static RELEASED: AtomicU64 = AtomicU64::new(0);
  
@@ -4485,14 +5064,14 @@ index 1085c9e..08974b6 100644
 +    waiters: AtomicUsize,
 +    signal: (Mutex<()>, Condvar),
 +}
-+
-+struct DoneWaiter<'a>(&'a AtomicUsize);
  
 -struct DoneWaiter;
 -impl DoneWaiter {
 -    fn enter() -> Self {
 -        DONE_WAITERS.fetch_add(1, Ordering::SeqCst);
 -        Self
++struct DoneWaiter<'a>(&'a AtomicUsize);
++
 +impl Completion {
 +    fn enter(&self) -> DoneWaiter<'_> {
 +        self.waiters.fetch_add(1, Ordering::SeqCst);
@@ -4523,7 +5102,7 @@ index 1085c9e..08974b6 100644
      }
  }
  
-@@ -1154,8 +1161,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
+@@ -1154,8 +1169,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
          make_here(p);
      } else if p.made.get().is_none() {
          let _noted = crate::stall::doing(crate::stall::Doing::PipelineWait, frame);
@@ -4534,7 +5113,7 @@ index 1085c9e..08974b6 100644
          let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
          let mut said = Duration::from_secs(60);
          while p.made.get().is_none() {
-@@ -1198,7 +1205,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
+@@ -1198,7 +1213,8 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
              being_made = waiting(),
              shaders = ?p.shaders,
              key = %p.key(),
@@ -4544,7 +5123,7 @@ index 1085c9e..08974b6 100644
              tier = p.preload_tier(),
              warmed = p.warmed.load(Ordering::Relaxed),
              "pipeline: stall on draw/dispatch"
-@@ -1499,8 +1507,8 @@ fn until_made(p: &Pending, left: Duration) {
+@@ -1499,8 +1515,8 @@ fn until_made(p: &Pending, left: Duration) {
          return;
      }
      let started = Instant::now();
@@ -4555,7 +5134,7 @@ index 1085c9e..08974b6 100644
      let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
      while p.made.get().is_none() {
          let rest = left.saturating_sub(started.elapsed());
-@@ -1549,12 +1557,19 @@ fn lazy_pipelines() -> bool {
+@@ -1549,12 +1565,19 @@ fn lazy_pipelines() -> bool {
      })
  }
  
@@ -4577,7 +5156,18 @@ index 1085c9e..08974b6 100644
  }
  
  fn prior_quads() -> &'static HashSet<String> {
-@@ -2186,6 +2201,9 @@ fn progress() {
+@@ -1664,7 +1687,9 @@ fn mark_prediction(p: &Pending, lazy: bool, cuts: bool, sibling: bool, count: &A
+         if count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < limit).then_some(n + 1)).is_err() {
+             return;
+         }
+-    } else if !sibling || !matches!(tier, TIER_NONE | TIER_NO_DEPTH_OTHER) {
++    } else if !sibling || !matches!(tier, TIER_NONE | TIER_NO_DEPTH_OTHER | TIER_NO_DEPTH_SHADOW) {
++        // Non-lazy shadow PSOs already returned above. Lazy ones need
++        // promotion or preload_on_creation discards the selected sibling.
+         return;
+     }
+     if p.preload_tier.compare_exchange(tier, TIER_PREDICTED, Ordering::Relaxed, Ordering::Relaxed).is_err()
+@@ -2186,6 +2211,9 @@ fn progress() {
      let banner = std::env::var("LARP_PIPELINE_BANNER").unwrap_or_default().trim().to_ascii_lowercase();
      let hide_banner = hide_pipeline_banner();
      let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(move || {
@@ -4587,7 +5177,7 @@ index 1085c9e..08974b6 100644
          // What was finished when the batch began, and since when the queue is empty.
          let mut batch_from = FINISHED.load(Ordering::Relaxed);
          let mut empty_since: Option<Instant> = None;
-@@ -2227,8 +2245,15 @@ fn progress() {
+@@ -2227,8 +2255,15 @@ fn progress() {
              } else {
                  empty_since = None;
              }
@@ -4604,7 +5194,7 @@ index 1085c9e..08974b6 100644
              // Read the actual admission decision, including its recovery
              // thresholds. Never poll Windows or hold QUEUE during rendering.
              let pressure = if visible && waiting != 0 && bulk_building() {
-@@ -3572,6 +3597,20 @@ mod tests {
+@@ -3572,6 +3607,20 @@ mod tests {
      const GIB: u64 = 1 << 30;
  
      #[cfg(panic = "unwind")]
@@ -4625,7 +5215,7 @@ index 1085c9e..08974b6 100644
      #[test]
      fn a_make_that_panics_wakes_waiters_and_the_same_worker_runs_the_next_job() {
          let first = Arc::new(Pending::new(Vec::new(), None));
-@@ -3583,13 +3622,13 @@ mod tests {
+@@ -3583,13 +3632,13 @@ mod tests {
          let waiting = first.clone();
          let (ready, registered) = std::sync::mpsc::sync_channel(0);
          let waiter = std::thread::spawn(move || {
@@ -4642,7 +5232,7 @@ index 1085c9e..08974b6 100644
                  // A late predicate check alone would pass if nobody notified us.
                  assert!(!timeout.timed_out(), "pipeline completion did not wake its waiter");
                  guard = next;
-@@ -3601,7 +3640,7 @@ mod tests {
+@@ -3601,7 +3650,7 @@ mod tests {
          });
          registered.recv_timeout(Duration::from_secs(5)).unwrap();
          // Ensure the waiter actually released the lock to sleep.
@@ -4651,7 +5241,35 @@ index 1085c9e..08974b6 100644
          worker_makes(&first, Instant::now(), |_| {
              super::super::blobs::unless_on_disk(true, || panic!("index out of bounds in translation"));
          });
-@@ -4034,6 +4073,17 @@ mod tests {
+@@ -3954,6 +4003,27 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn only_selected_lazy_shadow_siblings_need_promotion() {
++        let p = Pending::new(
++            vec![test_shader("mesh", "3580bc948bfb4cf2"), test_shader("pixel", "f606efd1e77b56fa")],
++            Some(Arc::new(GraphicsState::default())),
++        );
++        let count = AtomicUsize::new(0);
++        assert_eq!(p.preload_tier(), TIER_NO_DEPTH_SHADOW);
++        mark_prediction(&p, false, false, true, &count);
++        assert_eq!(p.preload_tier(), TIER_NO_DEPTH_SHADOW);
++        mark_prediction(&p, true, false, false, &count);
++        assert!(!preload_on_creation(true, false, p.preload_tier()));
++        mark_prediction(&p, true, false, true, &count);
++        assert_eq!(p.preload_tier(), TIER_PREDICTED);
++        assert!(preload_on_creation(true, false, p.preload_tier()));
++        assert_eq!(count.load(Ordering::Relaxed), 0);
++        p.mark_preload_drawn();
++        mark_prediction(&p, true, false, true, &count);
++        assert_eq!(p.preload_tier(), TIER_DRAWN);
++    }
++
+     #[test]
+     fn refused_sibling_remains_requestable_without_claiming_a_warm_blob() {
+         let p = Arc::new(Pending::new(vec![test_shader("pixel", "0123456789abcdef")], None));
+@@ -4034,6 +4104,17 @@ mod tests {
          assert!(Arc::ptr_eq(&variant, &shared(Pending::quad_of(&live))));
      }
  
@@ -4669,6 +5287,258 @@ index 1085c9e..08974b6 100644
      #[test]
      fn selective_history_replays_only_exact_prior_bases_and_masks() {
          let drawn = HashSet::from(["base".to_owned(), quad_key("masked")]);
+diff --git a/crates/larp-gpu/src/pipeline/manifest.rs b/crates/larp-gpu/src/pipeline/manifest.rs
+index 4aa7873..4711faf 100644
+--- a/crates/larp-gpu/src/pipeline/manifest.rs
++++ b/crates/larp-gpu/src/pipeline/manifest.rs
+@@ -19,8 +19,8 @@
+ //! of all of them ([`Parts`]); each identity has its own file and its header
+ //! must still match. A name with this run's own sampler places is never
+ //! kept ([`note`]). A pipeline passed over by the manifest still has its blob
+-//! checked on disk (`super::blobs::on_disk`), so a missing or deleted blob is
+-//! made as before.
++//! checked against the disk index (`super::blobs::manifest_on_disk`) or the
++//! writer queue. A miss still goes through normal pipeline creation.
+ //!
+ //! Each `warm-manifest-v2-<identity>.bin` beside the blobs holds [`MAGIC`], the
+ //! identity (32 bytes), then records in strictly increasing key order. Each
+@@ -41,7 +41,7 @@ use std::fs::File;
+ use std::io::{self, Read, Write};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicU64, Ordering};
+-use std::sync::{Mutex, Once, OnceLock};
++use std::sync::{Mutex, Once, OnceLock, RwLock};
+ 
+ use larp_shader::emit::Strips;
+ 
+@@ -295,7 +295,9 @@ struct Loaded {
+     mode: Mode,
+     path: PathBuf,
+     identity: [u8; IDENTITY],
+-    state: Mutex<State>,
++    // Startup workers probe the same manifest concurrently. Updates and
++    // checkpoint snapshots still hold an exclusive lock.
++    state: RwLock<State>,
+     trimmed: Once,
+ }
+ 
+@@ -309,8 +311,12 @@ static MANIFEST: OnceLock<Loaded> = OnceLock::new();
+ /// One save at a time, in the order their contents were taken.
+ static FLUSHING: Mutex<()> = Mutex::new(());
+ 
+-fn state(loaded: &Loaded) -> std::sync::MutexGuard<'_, State> {
+-    loaded.state.lock().unwrap_or_else(|e| e.into_inner())
++fn state(loaded: &Loaded) -> std::sync::RwLockReadGuard<'_, State> {
++    loaded.state.read().unwrap_or_else(|e| e.into_inner())
++}
++
++fn state_mut(loaded: &Loaded) -> std::sync::RwLockWriteGuard<'_, State> {
++    loaded.state.write().unwrap_or_else(|e| e.into_inner())
+ }
+ 
+ /// Reads the manifest of this build, if it is on (`make::listed`, before
+@@ -381,7 +387,7 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
+         }
+         Err(reason) => (Entries::new(), reason),
+     };
+-    let state = Mutex::new(State { entries, dirty: false });
++    let state = RwLock::new(State { entries, dirty: false });
+     (Loaded { mode, path, identity, state, trimmed: Once::new() }, found)
+ }
+ 
+@@ -392,10 +398,14 @@ pub(crate) fn mode() -> Mode {
+ 
+ /// The blob's name the manifest has for the title pipeline with `key`.
+ pub(crate) fn expected(key: &str) -> Option<String> {
++    expected_id(key).map(|id| to_hex(&id))
++}
++
++/// Keep the manifest's binary name for the in-memory blob index.
++pub(super) fn expected_id(key: &str) -> Option<[u8; 16]> {
+     let loaded = MANIFEST.get()?;
+     let key = hex16(key)?;
+-    let name = *state(loaded).entries.get(&key)?;
+-    Some(to_hex(&name))
++    state(loaded).entries.get(&key).copied()
+ }
+ 
+ /// The title pipeline with `key` was made, loaded or passed over under the
+@@ -406,7 +416,7 @@ pub(crate) fn expected(key: &str) -> Option<String> {
+ /// and would pass the pipeline over for an older one of another name.
+ pub(crate) fn note(key: &str, name: Option<String>, run_own: bool) {
+     let Some(loaded) = MANIFEST.get() else { return };
+-    let mut state = state(loaded);
++    let mut state = state_mut(loaded);
+     if described_into(&mut state.entries, key, name.as_deref(), run_own) {
+         state.dirty = true;
+     }
+@@ -429,7 +439,7 @@ fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
+ /// Drops the entry of the title pipeline with `key`.
+ pub(crate) fn forget(key: &str) {
+     let (Some(loaded), Some(key)) = (MANIFEST.get(), hex16(key)) else { return };
+-    let mut state = state(loaded);
++    let mut state = state_mut(loaded);
+     if state.entries.remove(&key).is_some() {
+         state.dirty = true;
+     }
+@@ -469,7 +479,7 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
+ fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
+     let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
+     let (count, mut bytes) = {
+-        let mut state = state(loaded);
++        let mut state = state_mut(loaded);
+         if !state.dirty {
+             return None;
+         }
+@@ -490,7 +500,7 @@ fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
+             Some(Ok(count))
+         }
+         Err(e) => {
+-            state(loaded).dirty = true;
++            state_mut(loaded).dirty = true;
+             Some(Err(e))
+         }
+     }
+@@ -626,12 +636,14 @@ fn hex16(text: &str) -> Option<[u8; 16]> {
+     Some(bytes)
+ }
+ 
+-fn to_hex(bytes: &[u8; 16]) -> String {
+-    use std::fmt::Write;
+-    bytes.iter().fold(String::with_capacity(32), |mut text, b| {
+-        let _ = write!(text, "{b:02x}");
+-        text
+-    })
++pub(super) fn to_hex(bytes: &[u8; 16]) -> String {
++    const HEX: &[u8; 16] = b"0123456789abcdef";
++    let mut name = String::with_capacity(32);
++    for &byte in bytes {
++        name.push(HEX[usize::from(byte >> 4)] as char);
++        name.push(HEX[usize::from(byte & 15)] as char);
++    }
++    name
+ }
+ 
+ /// What a blob's name follows from, beyond the title pipeline's key.
+@@ -1023,7 +1035,7 @@ mod tests {
+             let (loaded, _) = load_from(&dir, id, Mode::On);
+             assert!(state(&loaded).entries.is_empty());
+             assert!(flush_loaded(&loaded).is_none());
+-            *state(&loaded) = State { entries: Entries::from([(name(1), blob)]), dirty: true };
++            *state_mut(&loaded) = State { entries: Entries::from([(name(1), blob)]), dirty: true };
+             assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+         }
+         for (id, blob) in [(a, name(2)), (b, name(3))] {
+@@ -1057,7 +1069,7 @@ mod tests {
+         assert_eq!(loaded.path, dir.join(format!("warm-manifest-v2-{hex}.bin")));
+         assert!(state(&loaded).entries.is_empty());
+         assert!(flush_loaded(&loaded).is_none());
+-        *state(&loaded) = State { entries: Entries::from([(name(1), name(3))]), dirty: true };
++        *state_mut(&loaded) = State { entries: Entries::from([(name(1), name(3))]), dirty: true };
+         // Block the final rename after the temporary file was written.
+         std::fs::create_dir(&loaded.path)?;
+         assert!(flush_loaded(&loaded).unwrap().is_err());
+@@ -1101,7 +1113,7 @@ mod tests {
+             let listed = state(&loaded).entries.contains_key(&name(1));
+             assert_eq!(warm_decision(loaded.mode, true, listed, true), Warm::Normal);
+             assert!(flush_loaded(&loaded).is_none());
+-            *state(&loaded) = State { entries: Entries::from([(name(1), name(4))]), dirty: true };
++            *state_mut(&loaded) = State { entries: Entries::from([(name(1), name(4))]), dirty: true };
+             assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+             let (recovered, _) = load_from(&dir, id, Mode::On);
+             assert_eq!(state(&recovered).entries, Entries::from([(name(1), name(4))]));
+@@ -1137,7 +1149,7 @@ mod tests {
+         assert_eq!(found, "current");
+         assert!(flush_loaded(&warm).is_none());
+         let (loaded, _) = load_from(&dir, [99; IDENTITY], Mode::On);
+-        state(&loaded).dirty = true;
++        state_mut(&loaded).dirty = true;
+         assert_eq!(flush_loaded(&loaded).unwrap()?, 0);
+         assert!(loaded.path.is_file());
+         for i in 1..=KEEP_MANIFESTS + 1 {
+@@ -1154,7 +1166,7 @@ mod tests {
+         let dir = std::env::temp_dir().join(format!("larp-checkpoint-{}-{nonce}", std::process::id()));
+         let entries = Entries::from([(name(1), name(2))]);
+         let (loaded, _) = load_from(&dir, [7; IDENTITY], Mode::On);
+-        *state(&loaded) = State { entries: entries.clone(), dirty: true };
++        *state_mut(&loaded) = State { entries: entries.clone(), dirty: true };
+         // A file in the directory's place forces a real failed write.
+         std::fs::write(&dir, b"occupied")?;
+         assert!(flush_loaded(&loaded).unwrap().is_err());
+@@ -1231,6 +1243,17 @@ mod tests {
+         check_invalid(body);
+     }
+ 
++    #[test]
++    fn blob_names_keep_leading_zeros_and_lowercase_hex() {
++        let mut bytes = [0; 16];
++        for value in 0..=u8::MAX {
++            bytes[15] = value;
++            let text = to_hex(&bytes);
++            assert_eq!(text, format!("{value:032x}"));
++            assert_eq!(hex16(&text), Some(bytes));
++        }
++    }
++
+     #[test]
+     fn only_32_hex_digit_keys_and_names_are_kept() {
+         let key = "0123456789abcdef0123456789abcdef";
+diff --git a/crates/larp-gpu/src/queue.rs b/crates/larp-gpu/src/queue.rs
+index 5be4776..c385dd5 100644
+--- a/crates/larp-gpu/src/queue.rs
++++ b/crates/larp-gpu/src/queue.rs
+@@ -487,16 +487,26 @@ fn release_held_flagged(all: bool, by: Releaser) {
+     }
+ }
+ 
++// Own the addresses so WAITING can be unlocked before taking any queue
++// lock. Reuse spill storage if a pass has to revisit many queues.
++type WaitingSnapshot = smallvec::SmallVec<[usize; 4]>;
++
++fn snapshot_waiting(queues: &mut WaitingSnapshot, waiting: &[usize]) {
++    queues.clear();
++    queues.extend_from_slice(waiting);
++}
++
+ /// One pass over the waiting queues, [`RELEASING`] held by the caller.
+ fn drain_held(all: bool) {
+     // Whether a queue is left standing at a memory value: the last pass
+     // over the queues says (it moves nothing).
+     let mut at_value;
++    let mut queues = WaitingSnapshot::new();
+     loop {
+         at_value = false;
+-        let queues = lock(&WAITING).clone();
++        snapshot_waiting(&mut queues, &lock(&WAITING));
+         let mut moved = false;
+-        for q in queues {
++        for &q in &queues {
+             // SAFETY: a live queue: one is freed and taken off the list
+             // only with `RELEASING` held, which this pass holds
+             // ([`release`]).
+@@ -1377,4 +1387,22 @@ mod tests {
+         assert_eq!(refs(gate), 1, "releasing the queue drops held fence references");
+         assert_eq!(release_com(gate), 0);
+     }
++
++    #[test]
++    fn waiting_snapshot_replaces_stale_queues_and_reuses_overflow() {
++        let mut queues = WaitingSnapshot::new();
++        let mut waiting = vec![3, 1, 4, 2];
++        snapshot_waiting(&mut queues, &waiting);
++        waiting.clear();
++        assert_eq!(&queues[..], &[3, 1, 4, 2]);
++        assert!(!queues.spilled());
++        snapshot_waiting(&mut queues, &[9, 8, 7, 6, 5]);
++        assert_eq!(&queues[..], &[9, 8, 7, 6, 5]);
++        let capacity = queues.capacity();
++        snapshot_waiting(&mut queues, &[7]);
++        assert_eq!(&queues[..], &[7]);
++        snapshot_waiting(&mut queues, &[]);
++        assert!(queues.is_empty());
++        assert_eq!(queues.capacity(), capacity);
++    }
+ }
 diff --git a/crates/larp-gpu/src/rr.rs b/crates/larp-gpu/src/rr.rs
 index 4282489..8f9ed92 100644
 --- a/crates/larp-gpu/src/rr.rs
@@ -5023,6 +5893,97 @@ index c96dfe8..40feb72 100644
      /// A record of a structure in `resource` at `gpu`, for [`MAP`](super::MAP).
      fn structure(resource: &ID3D12Resource, gpu: u64, top: bool) -> Structure {
          Structure {
+diff --git a/crates/larp-gpu/src/shadow.rs b/crates/larp-gpu/src/shadow.rs
+index 3194414..bf3e8e3 100644
+--- a/crates/larp-gpu/src/shadow.rs
++++ b/crates/larp-gpu/src/shadow.rs
+@@ -752,13 +752,15 @@ impl Flights {
+ /// that write. Each caller sets the reference itself. (The merge of a
+ /// waited-for submission stores the merged stretch back into the copy.)
+ fn merge_piece(now: &[u8], was: &[u8], title: &mut [u8], at: usize, runs: &mut Vec<(usize, usize)>) {
+-    for (a, n) in changed_runs(now, was) {
++    // Filter directly into the caller's runs. A fragmented 64 KiB piece
++    // could otherwise need 32,768 temporary (offset, length) pairs.
++    for_each_changed_run(now, was, |a, n| {
+         let (card, title) = (&now[a..a + n], &mut title[a..a + n]);
+         if title != card {
+             title.copy_from_slice(card);
+             runs.push((at + a, n));
+         }
+-    }
++    });
+ }
+ 
+ /// Stores the runs of a merge ([`merge_piece`]) into title memory: `runs`
+@@ -1838,9 +1840,8 @@ pub(crate) fn merged_stats() -> [u64; 3] {
+ /// The runs of bytes where `now` differs from `was` (of one length), as
+ /// (offset, bytes) in order: every differing byte is in a run and no equal
+ /// byte is.
+-fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
++fn for_each_changed_run(now: &[u8], was: &[u8], mut visit: impl FnMut(usize, usize)) {
+     let n = now.len().min(was.len());
+-    let mut runs = Vec::new();
+     let mut i = 0;
+     while i < n {
+         // Equal bytes, eight at a time while they last.
+@@ -1857,11 +1858,56 @@ fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+         while i < n && now[i] != was[i] {
+             i += 1;
+         }
+-        runs.push((first, i - first));
++        visit(first, i - first);
+     }
++}
++
++// merge_under_writes needs the complete list before it changes the
++// reference bytes or charges the page against the remaining run budget.
++fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
++    let mut runs = Vec::new();
++    for_each_changed_run(now, was, |at, len| runs.push((at, len)));
+     runs
+ }
+ 
++#[cfg(test)]
++mod changed_run_tests {
++    use super::{changed_runs, merge_piece};
++
++    #[test]
++    fn merge_appends_only_runs_the_title_still_needs() {
++        let now = [1, 2, 0, 3, 4, 0, 5];
++        let was = [0; 7];
++        let mut title = [1, 2, 9, 3, 0, 8, 0];
++        let mut runs = vec![(0, 2)];
++
++        merge_piece(&now, &was, &mut title, 10, &mut runs);
++
++        // The first run already matches. Keep the whole second run,
++        // including its matching prefix, and leave title-only writes alone.
++        assert_eq!(title, [1, 2, 9, 3, 4, 8, 5]);
++        assert_eq!(runs, [(0, 2), (13, 2), (16, 1)]);
++        assert_eq!(changed_runs(&now, &was), [(0, 2), (3, 2), (6, 1)]);
++    }
++
++    #[test]
++    fn fragmented_piece_keeps_the_gaps_between_writes() {
++        let was = vec![0; super::PIECE];
++        let mut now = was.clone();
++        let mut title = vec![2; now.len()];
++        for byte in now.iter_mut().step_by(2) {
++            *byte = 1;
++        }
++        let mut runs = Vec::new();
++        merge_piece(&now, &was, &mut title, 0, &mut runs);
++        assert_eq!(runs.len(), now.len() / 2);
++        for (i, run) in runs.into_iter().enumerate() {
++            assert_eq!(run, (2 * i, 1));
++            assert_eq!(title[2 * i..2 * i + 2], [1, 2]);
++        }
++    }
++}
++
+ /// Host copies alive (also those only a list, a descriptor pass or a
+ /// snapshot still holds) and the bytes of title memory they copy.
+ pub(crate) static LIVE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 diff --git a/crates/larp-gpu/src/staging.rs b/crates/larp-gpu/src/staging.rs
 index 482f69b..41393f6 100644
 --- a/crates/larp-gpu/src/staging.rs
@@ -5305,7 +6266,7 @@ index 482f69b..41393f6 100644
          assert_eq!(staging.arenas.len(), 9);
          assert!(staging.arenas[0].is_none());
 diff --git a/crates/larp-gpu/src/texevents.rs b/crates/larp-gpu/src/texevents.rs
-index 44288a3..cedfff4 100644
+index 44288a3..91124c5 100644
 --- a/crates/larp-gpu/src/texevents.rs
 +++ b/crates/larp-gpu/src/texevents.rs
 @@ -1667,8 +1667,45 @@ fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
@@ -5367,7 +6328,132 @@ index 44288a3..cedfff4 100644
          let mut missing = 0;
          for &(at, len) in runs {
              let (at, len) = (at as usize, len as usize);
-@@ -6088,7 +6122,11 @@ mod registry_tests {
+@@ -2876,7 +2910,51 @@ pub(crate) fn due() -> Vec<u64> {
+ /// Slots that show a texture whose memory the title released: the
+ /// submission whose lists were the last sent when the drain heard of it,
+ /// the frame then, the slot and the texture.
+-static LINGER: Mutex<Vec<(u64, u64, u64, Arc<Hosted>)>> = Mutex::new(Vec::new());
++static LINGER: Mutex<LingerQueue<Arc<Hosted>>> = Mutex::new(LingerQueue::new());
++
++struct LingerQueue<T> {
++    entries: Vec<(u64, u64, u64, T)>,
++    earliest_frame: u64,
++    earliest_submission: u64,
++}
++
++impl<T> LingerQueue<T> {
++    const fn new() -> Self {
++        Self { entries: Vec::new(), earliest_frame: u64::MAX, earliest_submission: u64::MAX }
++    }
++
++    fn push(&mut self, number: u64, since: u64, handle: u64, value: T) {
++        self.entries.push((number, since, handle, value));
++        self.earliest_frame = self.earliest_frame.min(since + LINGER_FRAMES);
++        self.earliest_submission = self.earliest_submission.min(number);
++    }
++
++    // The minima can belong to different entries. They can rule out a
++    // scan, never authorize a release. Holds may change within one frame.
++    fn ready(&self, finished: u64, frame: u64) -> bool {
++        finished >= self.earliest_submission && frame >= self.earliest_frame
++    }
++
++    fn drain_ready(&mut self, finished: u64, frame: u64, mut held: impl FnMut(&u64) -> bool) -> Vec<(u64, T)> {
++        let mut over = Vec::new();
++        self.earliest_submission = u64::MAX;
++        self.earliest_frame = u64::MAX;
++        let mut i = 0;
++        while i < self.entries.len() {
++            let (number, since, handle, _) = &self.entries[i];
++            let due = since + LINGER_FRAMES;
++            if *number <= finished && due <= frame && !held(handle) {
++                let (_, _, handle, value) = self.entries.swap_remove(i);
++                over.push((handle, value));
++            } else {
++                self.earliest_frame = self.earliest_frame.min(due);
++                self.earliest_submission = self.earliest_submission.min(*number);
++                i += 1;
++            }
++        }
++        over
++    }
++}
+ static LINGERING: AtomicU64 = AtomicU64::new(0);
+ 
+ /// Frames a slot keeps a released texture: the title's own wait between a
+@@ -2895,7 +2973,7 @@ const LINGER_FRAMES: u64 = 2;
+ /// [`LINGER_FRAMES`] frames have gone by ([`lingered`]).
+ pub(crate) fn linger(handle: u64, hosted: Arc<Hosted>, number: u64) {
+     add(LINGER_BEGUN, 1);
+-    LINGER.lock().unwrap_or_else(|e| e.into_inner()).push((number, crate::frame::current(), handle, hosted));
++    LINGER.lock().unwrap_or_else(|e| e.into_inner()).push(number, crate::frame::current(), handle, hosted);
+     LINGERING.fetch_add(1, Relaxed);
+ }
+ 
+@@ -2912,27 +2990,17 @@ pub(crate) fn lingered(finished: u64) -> Vec<(u64, Arc<Hosted>)> {
+     }
+     let frame = crate::frame::current();
+     let holding = (HOLDING.load(Relaxed) > 0).then(held);
+-    let mut over = Vec::new();
+-    {
++    let mut over = {
+         let mut all = LINGER.lock().unwrap_or_else(|e| e.into_inner());
+-        // A freed slot held on it stays until its hold ends ([`freed_held`]).
+-        let freed_holding = (FREED_COUNT.load(Relaxed) > 0).then(freed);
+-        let freed_held = |handle: &u64| freed_holding.as_ref().is_some_and(|f| f.contains_key(handle));
+-        let mut i = 0;
+-        while i < all.len() {
+-            let (number, since, handle, _) = &all[i];
+-            if *number <= finished
+-                && since + LINGER_FRAMES <= frame
+-                && !holding.as_ref().is_some_and(|h| h.contains_key(handle))
+-                && !freed_held(handle)
+-            {
+-                let (_, _, handle, hosted) = all.swap_remove(i);
+-                over.push((handle, hosted));
+-            } else {
+-                i += 1;
+-            }
++        if !all.ready(finished, frame) {
++            return Vec::new();
+         }
+-    }
++        let freed_holding = (FREED_COUNT.load(Relaxed) > 0).then(freed);
++        all.drain_ready(finished, frame, |handle| {
++            holding.as_ref().is_some_and(|h| h.contains_key(handle))
++                || freed_holding.as_ref().is_some_and(|f| f.contains_key(handle))
++        })
++    };
+     drop(holding);
+     if over.is_empty() {
+         return over;
+@@ -6081,6 +6149,25 @@ pub mod mips {
+     }
+ }
+ 
++#[test]
++fn linger_bounds_never_release_early_or_hide_a_changed_hold() {
++    let mut q = LingerQueue::new();
++    q.push(9, 2, 1, 'a');
++    q.push(4, 8, 2, 'b');
++    assert!(!q.ready(3, 10));
++    assert!(!q.ready(9, 3));
++    assert!(q.ready(4, 4));
++    assert!(q.drain_ready(4, 4, |_| panic!("neither entry is due")).is_empty());
++    assert!(q.drain_ready(9, 4, |h| *h == 1).is_empty());
++    assert!(q.ready(9, 4));
++    assert_eq!(q.drain_ready(9, 4, |_| false), [(1, 'a')]);
++    assert!(!q.ready(9, 9));
++    assert_eq!(q.drain_ready(9, 10, |_| false), [(2, 'b')]);
++    assert!(!q.ready(9, 10));
++    q.push(10, 10, 3, 'c');
++    assert!(q.ready(10, 12));
++}
++
+ #[cfg(test)]
+ mod registry_tests {
+     use super::*;
+@@ -6088,7 +6175,11 @@ mod registry_tests {
      #[test]
      fn texture_reader_sizing_and_routing() {
          assert_eq!(texture_threads(12, None), 2);
@@ -5380,7 +6466,7 @@ index 44288a3..cedfff4 100644
          assert_eq!(texture_threads(12, Some(" 1 ")), 1);
          assert_eq!(texture_threads(12, Some("8")), 8);
          for invalid in ["0", "9", "bogus"] {
-@@ -6403,6 +6441,61 @@ mod slots_showing_batch_tests {
+@@ -6403,6 +6494,61 @@ mod slots_showing_batch_tests {
      }
  }
  
@@ -5442,6 +6528,584 @@ index 44288a3..cedfff4 100644
  #[cfg(test)]
  mod filled_tests {
      use super::shown_from_levels;
+diff --git a/crates/larp-gpu/src/watch.rs b/crates/larp-gpu/src/watch.rs
+index 1901e4b..b57819e 100644
+--- a/crates/larp-gpu/src/watch.rs
++++ b/crates/larp-gpu/src/watch.rs
+@@ -573,21 +573,29 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
+     calls::covering(&ahead.ranges, ranges);
+ }
+ 
+-fn ask_ahead_ranges(ranges: &[(usize, usize)], allow_singletons: bool) -> Vec<(usize, usize)> {
+-    let mut pieces: Vec<(usize, usize)> = ranges
+-        .iter()
+-        .filter(|r| r.0 < r.1)
+-        .map(|&(start, end)| (start / PAGE, end.div_ceil(PAGE)))
+-        .collect();
+-    // Known views would fail the asking of every run they are in: left to
+-    // `writes`, which guards them.
+-    {
+-        let before = pieces.len();
+-        pieces.retain(|p| !known_view(p.0 * PAGE));
+-        for _ in pieces.len()..before {
++// Physical views fall back to guarded reads. Filter them before allocating
++// page intervals, retaining duplicates for the batch and retry logic.
++fn watchable_pages(
++    ranges: &[(usize, usize)],
++    mut is_view: impl FnMut(usize) -> bool,
++) -> Vec<(usize, usize)> {
++    let mut pieces = Vec::new();
++    for &(start, end) in ranges {
++        if start >= end {
++            continue;
++        }
++        let first = start / PAGE;
++        if is_view(first * PAGE) {
+             crate::vmcalls::spared();
++        } else {
++            pieces.push((first, end.div_ceil(PAGE)));
+         }
+     }
++    pieces
++}
++
++fn ask_ahead_ranges(ranges: &[(usize, usize)], allow_singletons: bool) -> Vec<(usize, usize)> {
++    let mut pieces = watchable_pages(ranges, known_view);
+     if pieces.is_empty() || (!allow_singletons && pieces.len() < 2) {
+         return Vec::new();
+     }
+@@ -1877,8 +1885,9 @@ pub(crate) fn locks_state() -> (bool, bool, String) {
+     match SPANS.try_lock() {
+         Ok(s) => {
+             text += &format!(
+-                "reads in place {} (first {:x?}), changes of mapping {:x?}, threads waiting {}",
++                "reads in place {} (+{} in threads' slots; first {:x?}), changes of mapping {:x?}, threads waiting {}",
+                 s.reads.len(),
++                own_reads_count(),
+                 s.reads.iter().take(6).collect::<Vec<_>>(),
+                 s.changes.iter().take(6).collect::<Vec<_>>(),
+                 s.waiting
+@@ -2782,6 +2791,167 @@ fn spans() -> std::sync::MutexGuard<'static, Spans> {
+     SPANS.lock().unwrap_or_else(|e| e.into_inner())
+ }
+ 
++// Reads in place without the spans' lock.
++//
++// Every read in place took the lock to push itself on `reads` and took it
++// again to find and remove itself. With the submitting thread, the title's
++// threads and the recording threads all reading in place, the lock's word
++// and the list's last entries moved from core to core on every read: in a
++// profile of the standing scene the removal alone (one load of the list's
++// last entry) was 8% of the submitting thread's time in the layer.
++//
++// So a thread reads in place in a slot of its own while no change of the
++// mapping is registered ([`CHANGES_LIVE`] is 0). It stores its bytes in
++// its slot, then looks at the count; a change counts itself, then looks
++// at the slots. Both with sequentially consistent ordering: of the two,
++// at least one sees the other (a store then a load each, as in Dekker's
++// lock), so a read either sees the change and takes the lock as before,
++// or the change sees the read and waits for it. A read that finds the
++// count above 0, or no slot free, takes the lock as before, so a change
++// waiting keeps new reads off its bytes as it did.
++const OWN_SLOTS: usize = 64;
++
++/// A thread's read in place: `[at, end)`, or none while `end` is 0. A line
++/// of its own so that no two threads' reads share one.
++#[repr(align(128))]
++struct OwnSlot {
++    at: AtomicUsize,
++    end: AtomicUsize,
++    taken: AtomicBool,
++    /// Its thread ended during a read (a [`Reading`] dropped later by one
++    /// of the thread's own destructors): the read frees the slot.
++    orphan: AtomicBool,
++    /// Reads begun in this slot (tests: both ways were taken). Per slot,
++    /// so that counting adds no line shared between readers.
++    #[cfg(test)]
++    reads: AtomicU64,
++}
++
++static OWN: [OwnSlot; OWN_SLOTS] = [const {
++    OwnSlot {
++        at: AtomicUsize::new(0),
++        end: AtomicUsize::new(0),
++        taken: AtomicBool::new(false),
++        orphan: AtomicBool::new(false),
++        #[cfg(test)]
++        reads: AtomicU64::new(0),
++    }
++}; OWN_SLOTS];
++
++/// Changes of the mapping registered in [`SPANS`], waiting or under way.
++static CHANGES_LIVE: AtomicUsize = AtomicUsize::new(0);
++
++/// This thread's slot in [`OWN`], freed when the thread ends, or, if a
++/// read in it is still live then, when that read ends ([`Held`]).
++struct SlotOwner(Option<&'static OwnSlot>);
++
++impl Drop for SlotOwner {
++    fn drop(&mut self) {
++        if let Some(slot) = self.0 {
++            free_or_orphan(slot);
++        }
++    }
++}
++
++/// At the end of the slot's thread: frees it, unless a read in it is live,
++/// which then frees it when it ends. Only its own thread drops a read in
++/// a slot ([`Reading`] is not `Send`), so the two never race.
++fn free_or_orphan(slot: &OwnSlot) {
++    if slot.end.load(Ordering::SeqCst) != 0 {
++        slot.orphan.store(true, Ordering::Relaxed);
++    } else {
++        slot.taken.store(false, Ordering::Release);
++    }
++}
++
++thread_local! {
++    static MY_SLOT: std::cell::OnceCell<SlotOwner> = const { std::cell::OnceCell::new() };
++}
++
++fn take_own_slot() -> Option<&'static OwnSlot> {
++    OWN.iter().find(|s| {
++        !s.taken.load(Ordering::Relaxed)
++            && s.taken.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_ok()
++    })
++}
++
++/// This thread's slot, if one was free when it first read in place (and
++/// the thread is not ending).
++fn own_slot() -> Option<&'static OwnSlot> {
++    MY_SLOT.try_with(|m| m.get_or_init(|| SlotOwner(take_own_slot())).0).ok().flatten()
++}
++
++/// Begins a read of `[at, end)` in this thread's slot: `None` if a change
++/// is registered (or the slot is busy, or the read is empty), for the
++/// caller to take the lock.
++fn read_own(at: usize, end: usize) -> Option<&'static OwnSlot> {
++    if end <= at {
++        return None;
++    }
++    // A change already registered: the list at once. Published in the slot
++    // first, the read would only back out of it again, taking the lock once
++    // more to tell the change ([`end_own`]). Only a first look: a change
++    // counted after it is seen by the check after publishing.
++    if CHANGES_LIVE.load(Ordering::Relaxed) != 0 {
++        return None;
++    }
++    let slot = own_slot()?;
++    if slot.end.load(Ordering::Relaxed) != 0 {
++        // Taken twice by one thread: the list keeps the second.
++        return None;
++    }
++    publish_own(slot, at, end)
++}
++
++/// Publishes a read of `[at, end)` in `slot` (this thread's, empty), then
++/// looks at the count: `None`, the slot emptied again, if a change is
++/// registered.
++fn publish_own(slot: &'static OwnSlot, at: usize, end: usize) -> Option<&'static OwnSlot> {
++    slot.at.store(at, Ordering::Relaxed);
++    slot.end.store(end, Ordering::SeqCst);
++    if CHANGES_LIVE.load(Ordering::SeqCst) == 0 {
++        #[cfg(test)]
++        slot.reads.fetch_add(1, Ordering::Relaxed);
++        return Some(slot);
++    }
++    end_own(slot);
++    None
++}
++
++/// Reads begun in threads' own slots (tests: both ways were taken).
++#[cfg(test)]
++fn own_taken() -> u64 {
++    OWN.iter().map(|s| s.reads.load(Ordering::Relaxed)).sum()
++}
++
++/// Ends a read in a thread's slot; a change waiting for it is told.
++fn end_own(slot: &OwnSlot) {
++    slot.end.store(0, Ordering::SeqCst);
++    if CHANGES_LIVE.load(Ordering::SeqCst) != 0 {
++        // Under the lock: the change looked at the slots under it before
++        // it waited, or looks after this and sees the slot empty.
++        let s = spans();
++        if s.waiting > 0 {
++            SPANS_LEFT.notify_all();
++        }
++    }
++}
++
++/// Whether a read in a slot meets `[at, end)`. After a change counted
++/// itself ([`CHANGES_LIVE`]): any read begun since is in the list.
++fn own_reads_meet(at: usize, end: usize) -> bool {
++    OWN.iter().any(|s| {
++        let e = s.end.load(Ordering::SeqCst);
++        // The start was stored before the end: read after it, it is this
++        // read's start or a later read's (when this one has ended).
++        e != 0 && meet(s.at.load(Ordering::Relaxed), e, at, end)
++    })
++}
++
++fn own_reads_count() -> usize {
++    OWN.iter().filter(|s| s.end.load(Ordering::Relaxed) != 0).count()
++}
++
+ /// Waits until a read or a change ends (`what`: a read waiting, or a
+ /// change, at `at`, for [`crate::stall`]).
+ fn spans_wait(
+@@ -2818,6 +2988,7 @@ impl Drop for Span {
+         let mut s = spans();
+         if self.1 {
+             s.changes.retain(|c| c.0 != self.0);
++            CHANGES_LIVE.fetch_sub(1, Ordering::SeqCst);
+         } else if let Some(i) = s.reads.iter().position(|r| r.0 == self.0) {
+             s.reads.swap_remove(i);
+         }
+@@ -2998,7 +3169,10 @@ pub fn title_memory_remapping(at: usize, len: usize) -> Remapping {
+         s.next += 1;
+         let id = s.next;
+         s.changes.push((id, at, end, false));
++        // Counted before the slots are looked at ([`read_own`]).
++        CHANGES_LIVE.fetch_add(1, Ordering::SeqCst);
+         while s.reads.iter().any(|r| meet(r.1, r.2, at, end))
++            || own_reads_meet(at, end)
+             || s.changes.iter().any(|c| c.3 && meet(c.1, c.2, at, end))
+         {
+             s = spans_wait(s, crate::stall::Doing::ChangeWait, at);
+@@ -3017,7 +3191,26 @@ pub fn title_memory_remapping(at: usize, len: usize) -> Remapping {
+ }
+ 
+ /// What a read of title memory in place holds ([`title_memory_reading`]).
+-pub struct Reading(#[allow(dead_code)] Span);
++/// Not `Send`: a read in a thread's slot ends on that thread, so that the
++/// thread's end cannot free the slot under it.
++pub struct Reading(#[allow(dead_code)] Held, std::marker::PhantomData<*const ()>);
++
++/// In the spans' list, or in the reading thread's own slot ([`read_own`]).
++enum Held {
++    Listed(#[allow(dead_code)] Span),
++    Own(&'static OwnSlot),
++}
++
++impl Drop for Held {
++    fn drop(&mut self) {
++        if let Held::Own(slot) = self {
++            end_own(slot);
++            if slot.orphan.swap(false, Ordering::Relaxed) {
++                slot.taken.store(false, Ordering::Release);
++            }
++        }
++    }
++}
+ 
+ /// For reading title memory `[at, at + len)` in place: until what it
+ /// returns is dropped, the runtime changes no mapping of those bytes, so
+@@ -3025,11 +3218,14 @@ pub struct Reading(#[allow(dead_code)] Span);
+ /// nor held across anything that maps title memory.
+ pub fn title_memory_reading(at: usize, len: usize) -> Reading {
+     let end = at.saturating_add(len);
++    if let Some(slot) = read_own(at, end) {
++        return Reading(Held::Own(slot), std::marker::PhantomData);
++    }
+     let mut s = spans();
+     while s.changes.iter().any(|c| meet(c.1, c.2, at, end)) {
+         s = spans_wait(s, crate::stall::Doing::ReadingWait, at);
+     }
+-    Reading(s.read(at, end))
++    Reading(Held::Listed(s.read(at, end)), std::marker::PhantomData)
+ }
+ 
+ /// [`title_memory_reading`] if it can be had at once: `None` while the
+@@ -3037,11 +3233,19 @@ pub fn title_memory_reading(at: usize, len: usize) -> Reading {
+ /// that has another way to read and would rather not wait.
+ pub fn title_memory_reading_now(at: usize, len: usize) -> Option<Reading> {
+     let end = at.saturating_add(len);
++    if let Some(slot) = read_own(at, end) {
++        return Some(Reading(Held::Own(slot), std::marker::PhantomData));
++    }
++    read_listed_now(at, end)
++}
++
++/// [`title_memory_reading_now`] in the spans' list (under their lock).
++fn read_listed_now(at: usize, end: usize) -> Option<Reading> {
+     let mut s = spans();
+     if s.changes.iter().any(|c| meet(c.1, c.2, at, end)) {
+         return None;
+     }
+-    Some(Reading(s.read(at, end)))
++    Some(Reading(Held::Listed(s.read(at, end)), std::marker::PhantomData))
+ }
+ 
+ /// The runtime mapped or unmapped title memory `[at, at + len)`: what it
+@@ -3775,6 +3979,21 @@ mod watch_tests {
+         journal_clear_range(first, last);
+     }
+ 
++    #[test]
++    fn watchable_pages_filters_before_allocating_and_preserves_retries() {
++        let views = [(1, PAGE + 1); 256];
++        assert_eq!(watchable_pages(&views, |_| true).capacity(), 0);
++        let ranges = [(0, 0), (3, 1), (1, PAGE), (PAGE + 1, 2 * PAGE + 1), (2, PAGE)];
++        let mut queries = Vec::new();
++        let pages = watchable_pages(&ranges, |at| {
++            queries.push(at);
++            at == PAGE
++        });
++        assert_eq!(queries, [0, PAGE, 0]);
++        assert_eq!(pages, [(0, 1), (0, 1)]);
++        assert_eq!(watchable_pages(&ranges, |_| false), [(0, 1), (1, 3), (0, 1)]);
++    }
++
+     #[test]
+     fn singleton_queries_match_eager_merging_including_failures() {
+         // A successful [0, 3) bridges into three batches, covering [1, 10).
+@@ -4367,3 +4586,246 @@ mod watch_tests {
+         journal_clear_range(first, last);
+     }
+ }
++
++#[cfg(test)]
++mod own_read_tests {
++    use super::*;
++    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
++    use std::time::{Duration, Instant};
++
++    // Addresses far from any other test's (nothing is read at them: the
++    // spans only compare numbers).
++    const BASE: usize = 0x7a5a_0000_0000;
++
++    // A read in a slot ends on the thread that began it: `Reading` must not
++    // be `Send` (this is ambiguous, and fails to build, if it is).
++    const _: fn() = || {
++        trait AmbiguousIfSend<A> {
++            fn some_item() {}
++        }
++        impl<T: ?Sized> AmbiguousIfSend<()> for T {}
++        impl<T: ?Sized + Send> AmbiguousIfSend<u8> for T {}
++        let _ = <Reading as AmbiguousIfSend<_>>::some_item;
++    };
++
++    #[test]
++    fn a_slot_outlives_its_thread_while_a_read_in_it_is_live() {
++        // As when a thread's own destructor holds a read past the one that
++        // frees its slot.
++        let at = BASE + 0x300_0000;
++        let slot = take_own_slot().expect("a free slot");
++        slot.at.store(at, SeqCst);
++        slot.end.store(at + 64, SeqCst);
++        let held = Held::Own(slot);
++        free_or_orphan(slot);
++        assert!(slot.taken.load(SeqCst), "the slot was freed under a live read");
++        assert!(own_reads_meet(at, at + 8), "a change would not see the read");
++        drop(held);
++        assert!(!own_reads_meet(at, at + 8));
++        assert!(!slot.taken.load(SeqCst), "the read did not free its orphaned slot");
++        assert!(!slot.orphan.load(SeqCst));
++    }
++
++    #[test]
++    fn a_read_in_its_own_slot_holds_off_a_change_over_its_bytes() {
++        let at = BASE;
++        let held = title_memory_reading_now(at, 4096).expect("no change registered over these bytes");
++        let done = AtomicBool::new(false);
++        std::thread::scope(|scope| {
++            let change = scope.spawn(|| {
++                let _c = title_memory_remapping(at + 1024, 4096);
++                done.store(true, SeqCst);
++            });
++            // A change elsewhere does not wait for the read.
++            drop(title_memory_remapping(at + 0x10_0000, 4096));
++            std::thread::sleep(Duration::from_millis(100));
++            assert!(!done.load(SeqCst), "the change began under a read over its bytes");
++            drop(held);
++            change.join().unwrap();
++        });
++        assert!(done.load(SeqCst));
++    }
++
++    #[test]
++    fn no_read_begins_over_a_change_and_others_still_begin() {
++        let at = BASE + 0x100_0000;
++        let change = title_memory_remapping(at, 8192);
++        assert!(title_memory_reading_now(at + 4096, 16).is_none());
++        // Bytes the change does not touch (taken through the list: a
++        // change is registered).
++        let other = title_memory_reading_now(at + 0x10_0000, 16);
++        assert!(other.is_some());
++        drop(other);
++        drop(change);
++        assert!(title_memory_reading_now(at + 4096, 16).is_some());
++    }
++
++    /// The check after publishing: a change counted after the first look
++    /// (here: before publishing, on bytes the read does not touch) still
++    /// sends the read to the list, its slot emptied again.
++    #[test]
++    fn a_change_counted_after_the_first_look_still_sends_the_read_to_the_list() {
++        let at = BASE + 0x500_0000;
++        let slot = own_slot().expect("a free slot");
++        let change = title_memory_remapping(at + 0x10_0000, 4096);
++        assert!(publish_own(slot, at, at + 64).is_none(), "a read stayed in its slot with a change registered");
++        assert_eq!(slot.end.load(SeqCst), 0, "the slot was not emptied");
++        drop(change);
++    }
++
++    #[test]
++    fn slots_of_ended_threads_are_taken_again() {
++        // More threads than slots, one after another: each ends before the
++        // next begins, so each finds a slot.
++        for _ in 0..OWN_SLOTS * 2 {
++            std::thread::spawn(|| {
++                assert!(own_slot().is_some(), "a slot was not freed when its thread ended");
++                let r = title_memory_reading_now(BASE + 0x200_0000, 64);
++                assert!(r.is_some());
++            })
++            .join()
++            .unwrap();
++        }
++    }
++
++    #[test]
++    fn a_thread_reading_twice_keeps_the_second_in_the_list() {
++        let at = BASE + 0x300_0000;
++        let a = title_memory_reading_now(at, 64).unwrap();
++        let b = title_memory_reading_now(at + 4096, 64).unwrap();
++        let done = AtomicBool::new(false);
++        std::thread::scope(|scope| {
++            let change = scope.spawn(|| {
++                let _c = title_memory_remapping(at + 4096, 64);
++                done.store(true, SeqCst);
++            });
++            std::thread::sleep(Duration::from_millis(50));
++            drop(a);
++            std::thread::sleep(Duration::from_millis(50));
++            assert!(!done.load(SeqCst), "the change began under the second read");
++            drop(b);
++            change.join().unwrap();
++        });
++    }
++
++    /// Readers and changers over the same few blocks, many times over: a
++    /// block is never read while a change of it is under way. Each side
++    /// marks the block while it holds it and checks the other's mark.
++    #[test]
++    fn reads_and_changes_never_overlap_under_contention() {
++        const BLOCKS: usize = 4;
++        const BLOCK: usize = 4096;
++        let at = BASE + 0x400_0000;
++        let readers: [AtomicUsize; BLOCKS] = std::array::from_fn(|_| AtomicUsize::new(0));
++        let changing: [AtomicBool; BLOCKS] = std::array::from_fn(|_| AtomicBool::new(false));
++        let stop = AtomicBool::new(false);
++        let (reads, refused, changes) = (AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0));
++        let own_before = own_taken();
++        std::thread::scope(|scope| {
++            for t in 0..6 {
++                let (readers, changing, stop, reads, refused) = (&readers, &changing, &stop, &reads, &refused);
++                scope.spawn(move || {
++                    let mut i = t;
++                    while !stop.load(SeqCst) {
++                        i = (i * 7 + 3) % BLOCKS;
++                        let Some(_r) = (if i % 2 == 0 {
++                            title_memory_reading_now(at + i * BLOCK + 8, 64)
++                        } else {
++                            Some(title_memory_reading(at + i * BLOCK + 8, 64))
++                        }) else {
++                            refused.fetch_add(1, SeqCst);
++                            continue;
++                        };
++                        readers[i].fetch_add(1, SeqCst);
++                        assert!(!changing[i].load(SeqCst), "read in place during a change of its block");
++                        std::hint::spin_loop();
++                        readers[i].fetch_sub(1, SeqCst);
++                        reads.fetch_add(1, SeqCst);
++                    }
++                });
++            }
++            for t in 0..2 {
++                let (readers, changing, stop, changes) = (&readers, &changing, &stop, &changes);
++                scope.spawn(move || {
++                    let mut i = t;
++                    while !stop.load(SeqCst) {
++                        i = (i + 1) % BLOCKS;
++                        // Some time with no change registered, for reads to
++                        // take their own slots and changes to meet them there.
++                        for _ in 0..(i + 1) * 200 {
++                            std::hint::spin_loop();
++                        }
++                        let _c = title_memory_remapping(at + i * BLOCK, BLOCK);
++                        changing[i].store(true, SeqCst);
++                        assert_eq!(readers[i].load(SeqCst), 0, "change under way during a read of its block");
++                        std::hint::spin_loop();
++                        changing[i].store(false, SeqCst);
++                        changes.fetch_add(1, SeqCst);
++                    }
++                });
++            }
++            std::thread::sleep(Duration::from_secs(3));
++            stop.store(true, SeqCst);
++        });
++        let (r, c, own) = (reads.load(SeqCst), changes.load(SeqCst), own_taken() - own_before);
++        assert!(r > 1000 && c > 100, "too little contention to tell: {r} reads, {c} changes");
++        assert!(own > 100 && own < r, "both ways should be taken: {own} of {r} reads in own slots");
++        assert_eq!(CHANGES_LIVE.load(SeqCst), 0);
++    }
++
++    /// Micro-benchmark (run by hand with `--ignored --nocapture`): reads
++    /// in place begun and ended per second by 8 threads at once, in their
++    /// own slots against the spans' list.
++    #[test]
++    #[ignore]
++    fn bench_reads_in_place_own_slots_against_the_list() {
++        /// `remap`: a change of bytes no reader reads is held on another
++        /// thread for the whole run.
++        fn run(own: bool, remap: bool) -> f64 {
++            const THREADS: usize = 8;
++            const EACH: usize = 400_000;
++            let (held, done) = (AtomicBool::new(false), AtomicBool::new(false));
++            std::thread::scope(|outer| {
++                if remap {
++                    let (held, done) = (&held, &done);
++                    outer.spawn(move || {
++                        let _c = title_memory_remapping(BASE + 0x1800_0000, 0x1000);
++                        held.store(true, SeqCst);
++                        while !done.load(SeqCst) {
++                            std::thread::sleep(Duration::from_millis(1));
++                        }
++                    });
++                    while !held.load(SeqCst) {
++                        std::hint::spin_loop();
++                    }
++                }
++                let rate = run_readers(own, THREADS, EACH);
++                done.store(true, SeqCst);
++                rate
++            })
++        }
++        fn run_readers(own: bool, threads: usize, each: usize) -> f64 {
++            let start = Instant::now();
++            std::thread::scope(|scope| {
++                for t in 0..threads {
++                    scope.spawn(move || {
++                        let at = BASE + 0x800_0000 + t * 0x10_0000;
++                        for k in 0..each {
++                            let end = at + 64 + (k & 63);
++                            let r = if own { title_memory_reading_now(at, 64 + (k & 63)) } else { read_listed_now(at, end) };
++                            std::hint::black_box(&r);
++                        }
++                    });
++                }
++            });
++            (threads * each) as f64 / start.elapsed().as_secs_f64()
++        }
++        for remap in [false, true] {
++            for round in 0..3 {
++                let (list, own) = (run(false, remap), run(true, remap));
++                let with = if remap { "an unrelated change held" } else { "no change" };
++                println!("{with}, round {round}: list {:.1} M reads/s, own slots {:.1} M reads/s ({:.2}x)", list / 1e6, own / 1e6, own / list);
++            }
++        }
++    }
++}
 diff --git a/crates/larp-hle/src/modules/audio.rs b/crates/larp-hle/src/modules/audio.rs
 index 7e0fe25..f9c7082 100644
 --- a/crates/larp-hle/src/modules/audio.rs
@@ -6520,7 +8184,7 @@ index 0000000..3f50eba
 +    assert!(!keys.iter().any(|k| k.starts_with("rt_") || k.starts_with("upscaler")));
 +}
 diff --git a/crates/larp-pipeline/src/cache.rs b/crates/larp-pipeline/src/cache.rs
-index 1410e51..e71c330 100644
+index 1410e51..25e28a0 100644
 --- a/crates/larp-pipeline/src/cache.rs
 +++ b/crates/larp-pipeline/src/cache.rs
 @@ -50,8 +50,13 @@ impl Cache {
@@ -6539,7 +8203,37 @@ index 1410e51..e71c330 100644
      }
  
      /// Returns the cached output for `input`, converting it first if needed.
-@@ -203,6 +208,25 @@ mod tests {
+@@ -68,10 +73,29 @@ impl Cache {
+         let output = converter
+             .convert(input)
+             .with_context(|| format!("converter {} v{}", converter.id(), converter.version()))?;
++        #[cfg(windows)]
++        self.publish_conversion(&key, &path, &output)?;
++        #[cfg(not(windows))]
+         self.store(&key, &output)?;
+         Ok(path)
+     }
+ 
++    // A racing Windows rename can leave even a newly returned path briefly
++    // inaccessible to readers. Serialize publication after conversion only.
++    // The first complete result wins, just as on the initial cache hit.
++    #[cfg(windows)]
++    fn publish_conversion(&self, key: &CacheKey, path: &Path, output: &[u8]) -> Result<()> {
++        use std::sync::Mutex;
++        static PUBLISH: [Mutex<()>; 256] = [const { Mutex::new(()) }; 256];
++        let _guard = PUBLISH[usize::from(key.as_bytes()[0])]
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        if path.is_file() {
++            return Ok(());
++        }
++        self.store(key, output)
++    }
++
+     /// Atomically publish a completed conversion. The caller retains its output
+     /// even on failure. Adapted from Whiskey v0.1.1 by @frizzynero (nerofrizzy),
+     /// GPL-3.0-or-later.
+@@ -203,6 +227,25 @@ mod tests {
          assert_eq!(key.to_hex().len(), 64);
      }
  
@@ -6565,6 +8259,29 @@ index 1410e51..e71c330 100644
      #[test]
      fn failed_rename_cleans_up_and_the_next_store_can_publish() {
          let scratch = Scratch::new("rename");
+@@ -310,6 +353,22 @@ mod tests {
+         assert_eq!(nothing.0.load(Ordering::Relaxed), 1);
+     }
+ 
++    #[cfg(windows)]
++    #[test]
++    fn late_conversion_leaves_a_published_path_in_place() {
++        let scratch = Scratch::new("late-publisher");
++        let cache = Cache::open(&scratch.0).unwrap();
++        let key = CacheKey::for_version("reverse", 1, b"abc");
++        let path = cache.path_for(&key);
++        cache.publish_conversion(&key, &path, b"cba").unwrap();
++        // Simulate a second miss that finished converting after publication.
++        cache.publish_conversion(&key, &path, b"late").unwrap();
++        assert_eq!(std::fs::read(&path).unwrap(), b"cba");
++        // Explicit stores must still be able to repair an entry.
++        cache.store(&key, b"updated").unwrap();
++        assert_eq!(std::fs::read(path).unwrap(), b"updated");
++    }
++
+     #[test]
+     fn threads_converting_the_same_input_all_get_the_whole_output() {
+         let scratch = Scratch::new("threads");
 diff --git a/crates/larp-shader/src/emit/lower.rs b/crates/larp-shader/src/emit/lower.rs
 index 4cc0040..5668820 100644
 --- a/crates/larp-shader/src/emit/lower.rs

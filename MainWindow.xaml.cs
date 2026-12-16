@@ -649,7 +649,7 @@ public partial class MainWindow : Window
             LauncherFiles.Save(config);
             saved = config;
             Status.Text = !item.IsChecked ? $"{mod} désactivé pour le prochain lancement."
-                : emotes ? "VI Emotes et VISE au prochain lancement (489 Mo). Maintiens B ou la croix gauche."
+                : emotes ? "VI Emotes et VISE au prochain lancement (507 Mo). Maintiens B ou la croix gauche."
                 : "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -309,7 +309,7 @@
                                             ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro." />
                                   <MenuItem Header="Menyoo DX12 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
                                   <MenuItem Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
-                                            ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Premier lancement : téléchargement de VI Emotes et VISE (489 Mo)." />
+                                            ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>

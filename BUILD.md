@@ -19,6 +19,11 @@ En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir 
 
 La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
 
+## v1.4.14
+
+- Bases identiques à la v1.4.13. Arbres attendus : AMD `3db71167dcb68c8d51be3a178a657577d9bf58f2`, NVIDIA `106be9b8fd2c38adb5f9d3ba0516267357e272d2`. SHA-256 du patch NVIDIA : `1b015cc1a3cc1d6f13b0caab565b40cd8b28dec7988bcf78a1a50f8815eefbea`.
+- Vérifier notamment `own_read_tests`, `waiting_snapshot_replaces_stale_queues_and_reuses_overflow` et `linger_bounds_never_release_early_or_hide_a_changed_hold` en série (`--test-threads=1`). Tester les quatre profils de mods par moteur avec VI Emotes 1.1.
+
 ## v1.4.13
 
 - Mêmes bases AMD et NVIDIA qu’en 1.4.12. Arbres reconstitués attendus : AMD `3ba27a7d1ea7381e1e375a0ec160c8cec2f8bbe6`, NVIDIA `4ada467c1e7999dc71ab949203e423bcd4c00e8f`. SHA-256 du patch NVIDIA : `bc4c3b96c26860d4ba29ec83cfd684b6f1f1e6f9e74b0d0d26380c13a2490127`.

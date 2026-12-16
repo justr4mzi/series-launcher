@@ -6,7 +6,7 @@ namespace LeonidaLauncher;
 
 internal static class ViEmotes
 {
-    public const string Version = "1.0.0";
+    public const string Version = "1.1";
     public const string ViseVersion = "0.6.2";
     private const string Bundle = $"VISE-Runner-Bundle-{ViseVersion}-windows-x64";
     private static readonly ModArchive Vise = new("VISE",
@@ -14,7 +14,7 @@ internal static class ViEmotes
         6_045_432, "55b56d9967b983a8c5e0f09a433e051b9914887eb33e6e427603b5f421fc5cb2");
     private static readonly ModArchive Emotes = new("VI Emotes",
         $"https://github.com/skicarver522/VI-Emotes/releases/download/v{Version}/VI-Emotes-v{Version}.zip",
-        482_566_920, "273592b3d8757bc117f278779414fa636e4681e8f8157ce1412d636646689390");
+        500_746_862, "1aeb3dfdce356a8cc108028ee96cc2d1e1f8b7a4cb4a4d5d15dae911e80430d9");
 
     // Keep Series' own keyboard/mouse handling. Do not install sample scripts or the VISE input plugin.
     private static string? SelectVise(string name)
@@ -42,8 +42,8 @@ internal static class ViEmotes
             File.Exists(Path.Combine(bin, "vise_core.dll")) && File.Exists(Path.Combine(bin, "plugins/vise-luau.asi")) &&
             File.Exists(Path.Combine(bin, "plugins/vi-emotes-pose.asi")) && File.Exists(Path.Combine(bin, "scripts/vi_emotes.luau")) &&
             File.Exists(Path.Combine(bin, "scripts/lib/vi_emotes_list.luau")) && File.Exists(Path.Combine(bin, "scripts/lib/vi_emotes_rdr.luau")) &&
-            Directory.Exists(Path.Combine(bin, "scripts/vi_emotes/poses"));
-        if (File.Exists(marker) && Ready()) return;
+            File.Exists(Path.Combine(bin, "scripts/vi_emotes/poses/pekorap_move.vian"));
+        if (File.Exists(marker) && File.ReadAllText(marker) == Version && Ready()) return;
         File.Delete(marker);
         await Vise.InstallAsync(bin, SelectVise, progress);
         await Emotes.InstallAsync(bin, SelectEmotes, progress);
