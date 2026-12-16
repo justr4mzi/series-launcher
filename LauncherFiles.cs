@@ -279,7 +279,15 @@ internal static class LauncherFiles
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
             // Avoid oversubscribing six cores alongside streaming and game workers.
-            if (Environment.ProcessorCount == 12) env["LARP_SUBRENDER_WORKERS"] = "6";
+            if (Environment.ProcessorCount == 12)
+            {
+                env["LARP_SUBRENDER_WORKERS"] = "6";
+                if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df)
+                {
+                    env["LARP_DEFER_LISTS"] = "1";
+                    env["LARP_THIN_THREADS"] = "6";
+                }
+            }
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
             env["LARP_UPSCALER"] = "fsr";
