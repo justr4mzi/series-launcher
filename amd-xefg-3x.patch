@@ -1,0 +1,509 @@
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index 7aa95258..9c2bd34d 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -4120,6 +4120,9 @@ fn create() -> windows::core::Result<Host> {
+             .ok();
+         let desc = adapter.as_ref().and_then(|a| a.GetDesc1().ok());
+         let is_amd = desc.as_ref().is_some_and(|d| d.VendorId == 0x1002);
++        if native && is_amd && desc.as_ref().is_some_and(|d| d.DeviceId == 0x73df) {
++            crate::xefg::prepare_native_mfg();
++        }
+         larp_shader::emit::set_host_amd(is_amd);
+         let rdna2 = native && is_amd && desc.as_ref().is_some_and(|d| rdna2_device(d.DeviceId));
+         let make_queue = |compute| device.CreateCommandQueue::<ID3D12CommandQueue>(&D3D12_COMMAND_QUEUE_DESC {
+diff --git a/crates/larp-gpu/src/reflex.rs b/crates/larp-gpu/src/reflex.rs
+index d7332488..82e93888 100644
+--- a/crates/larp-gpu/src/reflex.rs
++++ b/crates/larp-gpu/src/reflex.rs
+@@ -382,9 +382,20 @@ fn sleep_enabled() -> bool {
+     })
+ }
+ 
++// Use tick IDs for the native 3x presenter without enabling NVAPI.
++fn native_x3() -> bool {
++    crate::xefg::native_x3()
++}
++
+ /// The title's update thread is about to run a game tick: the driver's
+ /// sleep, then the simulation of a new frame begins.
+ pub fn tick_begin() {
++    crate::xefg::pace_input();
++    if native_x3() {
++        let tick = crate::xefg::early_sleep(number);
++        TICK.store(tick, Relaxed);
++        return;
++    }
+     let Some(api) = api() else { return };
+     let frame = number();
+     if sleep_enabled() {
+@@ -415,6 +426,7 @@ fn slept(us: u64) {
+ /// The game tick [`tick_begin`] opened has returned.
+ pub fn tick_end() {
+     let frame = TICK.swap(0, Relaxed);
++    if native_x3() { return; }
+     if frame != 0
+         && let Some(api) = api()
+     {
+@@ -442,7 +454,7 @@ pub fn frame_posted(token: u64) {
+         NOT_BEGUN.fetch_add(u64::from(built != 0), Relaxed);
+         return;
+     }
+-    if !ACTIVE.load(Relaxed) {
++    if !ACTIVE.load(Relaxed) && !native_x3() {
+         return;
+     }
+     let frame = if built != 0 { (built, true) } else { (number(), false) };
+@@ -457,6 +469,11 @@ pub fn frame_posted(token: u64) {
+ /// The title's submit thread begins a frame at the origin event: the oldest
+ /// posted one, or with none posted one of its own.
+ pub(crate) fn submit_begin() {
++    if native_x3() {
++        let mut s = submitting();
++        s.current = s.posted.pop_front();
++        return;
++    }
+     let Some(api) = api() else { return };
+     let frame = {
+         let mut submitting = submitting();
+@@ -470,6 +487,11 @@ pub(crate) fn submit_begin() {
+ /// The title presents: the frame its submission ends and its present
+ /// begins with, for [`present_end`]; 0 without the mode.
+ pub(crate) fn present_begin() -> u64 {
++    if native_x3() {
++        let tick = submitting().current.take().filter(|x| x.1).map_or(0, |x| x.0);
++        PRESENTING.store(tick, Relaxed);
++        return tick;
++    }
+     let Some(api) = api() else { return 0 };
+     let (frame, ticked) = submitting().current.take().unwrap_or_else(|| (number(), false));
+     if ticked { &OF_A_TICK } else { &OF_THEIR_OWN }.fetch_add(1, Relaxed);
+@@ -483,12 +505,17 @@ pub(crate) fn present_begin() -> u64 {
+ /// Streamline's tags of it (`crate::slfg`).
+ static PRESENTING: AtomicU64 = AtomicU64::new(0);
+ 
++pub(crate) fn native_present_tick() -> u64 {
++    PRESENTING.load(Relaxed)
++}
++
+ pub(crate) fn presenting() -> u64 {
+     if ACTIVE.load(Relaxed) { PRESENTING.load(Relaxed) } else { 0 }
+ }
+ 
+ /// The present [`present_begin`] opened has been made.
+ pub(crate) fn present_end(frame: u64) {
++    if native_x3() { return; }
+     if frame != 0
+         && let Some(api) = api()
+     {
+diff --git a/crates/larp-gpu/src/xefg.rs b/crates/larp-gpu/src/xefg.rs
+index 5324c7a3..13fbc823 100644
+--- a/crates/larp-gpu/src/xefg.rs
++++ b/crates/larp-gpu/src/xefg.rs
+@@ -22,11 +22,121 @@ use windows::core::{GUID, Interface};
+ 
+ const FG_DLL: &str = "libxess_fg.dll";
+ const XELL_DLL: &str = "libxell.dll";
++
+ const SUCCESS: i32 = 0;
+ 
+ // xefg_swapchain.h / xefg_swapchain_d3d12.h (XeSS SDK 3.0.2), xell.h.
+-// The Windows AMD path requests one generated frame.
++// Default to one generated frame unless the native 3x adapter is ready.
+ const INTERPOLATED_FRAMES: u32 = 1;
++
++#[repr(C)]
++#[derive(Default)]
++struct Properties {
++    descriptors: u32,
++    buffer: u64,
++    texture: u64,
++    constants: u64,
++    max_interpolations: u32,
++}
++const _: () = assert!(std::mem::offset_of!(Properties, max_interpolations) == 32);
++
++// Keep the headless adapter and both SDK dependencies resident until process exit.
++// The ordinary 2x path never scans or loads plugins.
++static NATIVE_MFG: OnceLock<(Module, Module, Module)> = OnceLock::new();
++type Pacer = unsafe extern "C" fn(usize, Handle, u64, *mut c_void, u32) -> i32;
++static PACER: OnceLock<Pacer> = OnceLock::new();
++
++// Native 3x pacing. The input thread borrows the live XeLL context only
++// under this lock. The presenter revokes it before resize or destruction.
++struct EarlySleep {
++    context: usize,
++    api: &'static Api,
++    next: u32,
++    pending: std::collections::VecDeque<(u64, u32, i32)>,
++}
++static EARLY: std::sync::Mutex<Option<EarlySleep>> = std::sync::Mutex::new(None);
++static WARM_TICKS: std::sync::Mutex<std::collections::VecDeque<u64>> =
++    std::sync::Mutex::new(std::collections::VecDeque::new());
++
++pub(crate) fn native_x3() -> bool {
++    NATIVE_MFG.get().is_some()
++}
++
++pub(crate) fn early_sleep(clock: fn() -> u64) -> u64 {
++    if !native_x3() { return clock(); }
++    let mut slot = EARLY.lock().unwrap_or_else(|e| e.into_inner());
++    let Some(state) = slot.as_mut() else {
++        let tick = clock();
++        let mut warm = WARM_TICKS.lock().unwrap_or_else(|e| e.into_inner());
++        if warm.len() >= 128 { warm.pop_front(); }
++        warm.push_back(tick);
++        return tick;
++    };
++    let id = state.next;
++    state.next = id.wrapping_add(1).max(1);
++    // SAFETY: shutdown takes EARLY and removes the handle before freeing it.
++    let code = unsafe { (state.api.xell_sleep)(state.context as Handle, id) };
++    let tick = clock();
++    if state.pending.len() >= 32 { state.pending.pop_front(); }
++    state.pending.push_back((tick, id, code));
++    tick
++}
++
++pub(crate) fn pace_input() {
++    if generated_each() != 2 { return; }
++    if let Some(pace) = PACER.get() {
++        // SAFETY: op 6 uses only the process-lifetime controller. No presenter
++        // lock or context pointer crosses onto the game's input thread.
++        unsafe { pace(0, null_mut(), 0, null_mut(), 6) };
++    }
++}
++
++pub(crate) fn prepare_native_mfg() {
++    if std::env::var("SERIES_NATIVE_X3").as_deref() != Ok("1") || NATIVE_MFG.get().is_some() {
++        return;
++    }
++    let start = || -> Result<_, String> {
++        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
++        let dir = exe.parent().ok_or("missing engine directory")?.join("xess");
++        const ADAPTER: &str = "SeriesNativeMfg.dll";
++        for (file, expected) in [
++            (ADAPTER, option_env!("SERIES_ADAPTER_BUILD_HASH").ok_or("adapter not enabled in this build")?),
++            (FG_DLL, "b42c4dc1c7b31675f60da9e64348826a28b8c87e2c800663b131ec15d0ead4a4"),
++            (XELL_DLL, "ce9c78f43ad2cb82df2b4f9d84376ff31e4c88f4ad09e428426dd6d72ea52b62"),
++        ] {
++            let bytes = std::fs::read(dir.join(file)).map_err(|e| e.to_string())?;
++            if blake3::hash(&bytes).to_hex().as_str() != expected {
++                return Err(format!("unrecognized native MFG file: {file}"));
++            }
++        }
++        let ll = open_module(&dir, XELL_DLL)?;
++        let fg = open_module(&dir, FG_DLL)?;
++        let plugin = open_module(&dir, ADAPTER)?;
++        // SAFETY: pinned adapter's C ABI. Both SDK modules are loaded and
++        // retained; the call precedes device setup and any SDK context.
++        unsafe {
++            let pace = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
++                plugin.0 as _, c"SeriesPacing".as_ptr().cast()
++            ).ok_or("SeriesPacing missing")?;
++            let init = windows_sys::Win32::System::LibraryLoader::GetProcAddress(
++                plugin.0 as _, c"SeriesNativeMfg".as_ptr().cast()
++            ).ok_or("SeriesNativeMfg missing")?;
++            let init = std::mem::transmute::<_, unsafe extern "C" fn(usize, usize) -> i32>(init);
++            if init(fg.0, ll.0) != 1 {
++                return Err("MFG adapter rejected runtime".to_owned());
++            }
++            let _ = PACER.set(std::mem::transmute::<_, Pacer>(pace));
++        }
++        Ok((plugin, fg, ll))
++    };
++    match start() {
++        Ok(modules) => {
++            let _ = NATIVE_MFG.set(modules);
++            tracing::info!("XeFG: native MFGUnlocker initialized");
++        }
++        Err(reason) => tracing::warn!(%reason, "XeFG: native 2x fallback"),
++    }
++}
+ const INIT_INVERTED_DEPTH: u32 = 1 << 0;
+ const RES_HUDLESS_COLOR: u32 = 0;
+ const RES_DEPTH: u32 = 1;
+@@ -109,6 +219,8 @@ impl Drop for Module {
+ }
+ 
+ struct Api {
++    properties: Option<unsafe extern "C" fn(Handle, *mut Properties) -> i32>,
++    set_count: Option<unsafe extern "C" fn(Handle, u32) -> i32>,
+     _fg_module: Module,
+     _xell_module: Module,
+     create: unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32,
+@@ -141,13 +253,12 @@ struct Api {
+ static API: OnceLock<Result<Api, String>> = OnceLock::new();
+ 
+ /// Loads Intel's frame generation and latency reduction from the launcher directory.
+-fn load(dir: &Path) -> Result<Api, String> {
++fn open_module(dir: &Path, name: &str) -> Result<Module, String> {
+     use std::os::windows::ffi::OsStrExt;
+     use windows_sys::Win32::System::LibraryLoader::{
+-        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
++        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+         LoadLibraryExW,
+     };
+-    let open = |name: &str| -> Result<_, String> {
+         let path = std::path::absolute(dir.join(name)).map_err(|e| e.to_string())?;
+         if !path.is_file() {
+             return Err(format!("no {name} in {}", dir.display()));
+@@ -168,9 +279,12 @@ fn load(dir: &Path) -> Result<Api, String> {
+             ));
+         }
+         Ok(Module(module as usize))
+-    };
+-    let xell = open(XELL_DLL)?;
+-    let fg = open(FG_DLL)?;
++}
++
++fn load(dir: &Path) -> Result<Api, String> {
++    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
++    let xell = open_module(dir, XELL_DLL)?;
++    let fg = open_module(dir, FG_DLL)?;
+     let find = |module: &Module, name: &CStr| {
+         // SAFETY: a loaded module and a NUL-terminated name.
+         unsafe { GetProcAddress(module.0 as _, name.as_ptr().cast()) }
+@@ -181,6 +295,8 @@ fn load(dir: &Path) -> Result<Api, String> {
+     let api = unsafe {
+         use std::mem::transmute as t;
+         Api {
++            properties: find(&fg, c"xefgSwapChainGetProperties").ok().map(|p| t(p)),
++            set_count: find(&fg, c"xefgSwapChainSetNumInterpolatedFrames").ok().map(|p| t(p)),
+             create: t(find(&fg, c"xefgSwapChainD3D12CreateContext")?),
+             set_logging: t(find(&fg, c"xefgSwapChainSetLoggingCallback")?),
+             set_latency: t(find(&fg, c"xefgSwapChainSetLatencyReduction")?),
+@@ -561,6 +677,8 @@ mod completion_tests {
+ }
+ 
+ pub(crate) struct Presentation {
++    interpolations: u32,
++    pacing: Option<(Pacer, u64)>,
+     api: &'static Api,
+     fg: Handle,
+     xell: Handle,
+@@ -698,10 +816,7 @@ impl Presentation {
+             );
+             return None;
+         }
+-        let sleep = SleepParams {
+-            minimum_interval_us: 0,
+-            bits: 1,
+-        };
++        let sleep = SleepParams { minimum_interval_us: 0, bits: 1 };
+         let mut fg = null_mut();
+         // SAFETY: the device and the XeLL context live through setup.
+         let code = unsafe {
+@@ -721,7 +836,19 @@ impl Presentation {
+             unsafe { (api.xell_destroy)(xell) };
+             return None;
+         }
++        let mut interpolations = INTERPOLATED_FRAMES;
++        if NATIVE_MFG.get().is_some() && let (Some(query), Some(_)) = (api.properties, api.set_count) {
++            let mut props = Properties::default();
++            // SAFETY: live context, SDK allows this query before initialization.
++            let result = unsafe { query(fg, &mut props) };
++            if result == SUCCESS && props.max_interpolations >= 2 {
++                interpolations = 2;
++            }
++            tracing::info!(result, maximum = props.max_interpolations, interpolations, "XeFG: native MFG capabilities");
++        }
+         let mut made = Self {
++            interpolations,
++            pacing: None,
+             api,
+             fg,
+             xell,
+@@ -743,7 +870,7 @@ impl Presentation {
+         let params = InitParams {
+             application_swap_chain: null_mut(),
+             init_flags: INIT_INVERTED_DEPTH,
+-            max_interpolated_frames: INTERPOLATED_FRAMES,
++            max_interpolated_frames: interpolations,
+             creation_node_mask: 0,
+             visible_node_mask: 0,
+             temp_buffer_heap: null_mut(),
+@@ -791,9 +918,26 @@ impl Presentation {
+         }
+         // SAFETY: SDK returned an owned COM reference.
+         let proxy = unsafe { IDXGISwapChain4::from_raw(chain) }.cast().ok()?;
++        if interpolations == 2 && let Some(&pace) = PACER.get() {
++            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++            let generation = NEXT.fetch_add(1, Ordering::Relaxed);
++            // SAFETY: active SDK proxy and originating device; unregister after Destroy.
++            if unsafe { pace(api._fg_module.0, fg, generation, device.as_raw(), 1) } == 1 {
++                made.pacing = Some((pace, generation));
++                tracing::info!("XeFG: native extra pacing registered");
++            } else {
++                // Unpaced 3x presents in bursts. Prefer a regular 2x stream.
++                tracing::warn!("XeFG: no extra pacing, reverting to 2x");
++                if let Some(set) = api.set_count {
++                    // SAFETY: fresh proxy, no present in flight.
++                    if unsafe { set(fg, 1) } != SUCCESS { return None; }
++                }
++                made.interpolations = 1;
++            }
++        }
+         READY.store(true, Ordering::Release);
+         tracing::info!(
+-            max_multiplier = INTERPOLATED_FRAMES + 1,
++            max_multiplier = made.interpolations + 1,
+             "XeFG: proxy swap chain initialized"
+         );
+         Some((proxy, made))
+@@ -807,6 +951,22 @@ impl Presentation {
+         let code = unsafe { (self.api.set_enabled)(self.fg, u32::from(on)) };
+         if code == SUCCESS {
+             self.enabled = on;
++            if let Some((pace, generation)) = self.pacing {
++                // SAFETY: existing registration, no device required for reset.
++                unsafe { pace(self.api._fg_module.0, self.fg, generation, null_mut(), 2) };
++            }
++            if on && self.interpolations == 2 && let Some(set_count) = self.api.set_count {
++                // SAFETY: serialized with swap chain creation/destruction.
++                let result = unsafe { set_count(self.fg, 2) };
++                tracing::info!(result, "XeFG: native 3x request");
++                if result != SUCCESS {
++                    // SAFETY: same initialized context, 1 is the base mode.
++                    if unsafe { set_count(self.fg, 1) } == SUCCESS {
++                        self.interpolations = 1;
++                        tracing::warn!("XeFG: count rejected; using 2x");
++                    }
++                }
++            }
+         } else {
+             self.diagnostic(if on { "enable" } else { "disable" }, code);
+         }
+@@ -818,6 +978,12 @@ impl Presentation {
+     }
+ 
+     fn after_queue_completion<T>(&mut self, action: impl FnOnce() -> T) -> Option<T> {
++        if native_x3() {
++            let mut slot = EARLY.lock().unwrap_or_else(|e| e.into_inner());
++            if slot.as_ref().is_some_and(|s| s.context == self.xell as usize) {
++                self.id = slot.take().unwrap().next;
++            }
++        }
+         if !self.enable(false) {
+             return None;
+         }
+@@ -870,6 +1036,10 @@ impl Presentation {
+             tracing::debug!(code, "XeFG: the SDK did not destroy the context");
+             return None;
+         }
++        if let Some((pace, generation)) = self.pacing.take() {
++            // SAFETY: after SDK shutdown, the handle is only an opaque registry key.
++            unsafe { pace(self.api._fg_module.0, self.fg, generation, null_mut(), 3) };
++        }
+         self.fg = null_mut();
+         READY.store(false, Ordering::Release);
+         GENERATED.store(0, Ordering::Relaxed);
+@@ -892,8 +1062,26 @@ impl Presentation {
+             .replace(now)
+             .map(|last| now.duration_since(last));
+         // SAFETY: marker IDs match the frame subsequently presented through this proxy.
+-        // As in AMD Fix 4.5.1, XeLL must see Sleep before any markers for this ID.
+-        let sleep = unsafe { (self.api.xell_sleep)(self.xell, self.id) };
++        let early = if native_x3() && self.pacing.is_some() {
++            let tick = crate::reflex::native_present_tick();
++            let mut slot = EARLY.lock().unwrap_or_else(|e| e.into_inner());
++            if let Some(s) = slot.as_mut().filter(|s| s.context == self.xell as usize) {
++                if let Some(i) = s.pending.iter().position(|v| v.0 == tick && v.1 >= self.id) {
++                    let (_, id, code) = s.pending.remove(i).unwrap();
++                    self.id = id;
++                    Some(code)
++                } else {
++                    // Repeated frame or cutscene: return to sequential sleeps
++                    // and wait for a stable stream before another handover.
++                    self.id = s.next;
++                    *slot = None;
++                    None
++                }
++            } else { None }
++        } else { None };
++        let sleep = if let Some(code) = early { code } else {
++            unsafe { (self.api.xell_sleep)(self.xell, self.id) }
++        };
+         if sleep < SUCCESS {
+             self.diagnostic("XeLL sleep", sleep);
+         }
+@@ -907,7 +1095,12 @@ impl Presentation {
+             }
+         }
+         if let Some(input) = input.filter(|_| sleep >= SUCCESS) {
+-            let frame_ms = interval.map_or(0.0, |elapsed| elapsed.as_secs_f32() * 1000.0);
++            // Let XeFG derive the interval in 3x mode.
++            let frame_ms = if self.interpolations == 2 {
++                0.0
++            } else {
++                interval.map_or(0.0, |elapsed| elapsed.as_secs_f32() * 1000.0)
++            };
+             let tag = |kind, resource: &ID3D12Resource, size| ResourceData {
+                 kind,
+                 validity: RV_ONLY_NOW,
+@@ -1013,9 +1206,17 @@ impl Presentation {
+     pub(crate) fn present_starting(&mut self) {
+         // SAFETY: the next call is Present on this same swap chain.
+         unsafe { (self.api.xell_marker)(self.xell, self.id, XELL_PRESENT_START) };
++        if let Some((pace, generation)) = self.pacing {
++            // SAFETY: this live context is registered until shutdown.
++            unsafe { pace(self.api._fg_module.0, self.fg, generation, null_mut(), 4) };
++        }
+     }
+ 
+     pub(crate) fn presented(&mut self, success: bool) -> u32 {
++        if let Some((pace, generation)) = self.pacing {
++            // SAFETY: paired with present_starting on this thread, even on failure.
++            unsafe { pace(self.api._fg_module.0, self.fg, generation, null_mut(), 5) };
++        }
+         let mut status = PresentStatus::default();
+         // SAFETY: the present attempt for this ID has returned.
+         let code = unsafe {
+@@ -1031,21 +1232,44 @@ impl Presentation {
+             status
+                 .frames_presented
+                 .saturating_sub(1)
+-                .min(INTERPOLATED_FRAMES)
++                .min(self.interpolations)
+         } else {
+             0
+         };
+         GENERATED.store(generated, Ordering::Relaxed);
++        if generated == 2 && self.pacing.is_some() && native_x3() {
++            let mut slot = EARLY.lock().unwrap_or_else(|e| e.into_inner());
++            if slot.is_none() {
++                let mut warm = WARM_TICKS.lock().unwrap_or_else(|e| e.into_inner());
++                let tick = crate::reflex::native_present_tick();
++                if warm.len() == 128 && warm.iter().rev().take(5).any(|&v| v == tick) {
++                    let mut state = EarlySleep {
++                        context: self.xell as usize, api: self.api, next: self.id,
++                        pending: std::collections::VecDeque::with_capacity(32),
++                    };
++                    // Transition in order: account for ticks already simulated
++                    // before handing the next consecutive sleep ID to input.
++                    for t in warm.drain(..).filter(|&t| t > tick) {
++                        let id = state.next;
++                        state.next = id.wrapping_add(1).max(1);
++                        // SAFETY: presenter still owns this live context.
++                        let code = unsafe { (self.api.xell_sleep)(self.xell, id) };
++                        state.pending.push_back((t,id,code));
++                    }
++                    *slot = Some(state);
++                }
++            }
++        }
+         if self.enabled && code == SUCCESS && status.frame_gen_result < SUCCESS {
+             self.diagnostic("interpolation", status.frame_gen_result);
+             self.enable(false);
+         } else if self.enabled && code != SUCCESS {
+             self.diagnostic("present status", code);
+         }
+-        if generated > 0 && !self.logged_presents {
++        if generated == self.interpolations && !self.logged_presents {
+             tracing::info!(
+                 frames_presented = status.frames_presented,
+-                requested_multiplier = INTERPOLATED_FRAMES + 1,
++                requested_multiplier = self.interpolations + 1,
+                 "XeFG: SDK reported presented frames"
+             );
+             self.logged_presents = true;

@@ -19,6 +19,14 @@ En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir 
 
 La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
 
+## v2.0.0
+
+1. AMD : utiliser `larp-amd-sources.zip` de la 2.0.0 et son `BUILD.txt` pour le 2×. Autre point de départ : appliquer `amd-2.0.0.patch` à l’arbre AMD **déjà modifié** de la 1.4.14 (`3db71167dcb68c8d51be3a178a657577d9bf58f2`). L’arbre 2× attendu est `055e777f78bb2331bb1c1586d33bfbd309a8b356`. Construire et empaqueter `amd.zip` avant l’étape 3×.
+2. Récupérer [MFG Unlocker v1.7.3](https://codeload.github.com/dashdogy/MFG-Unlocker/zip/refs/tags/v1.7.3) (SHA-256 `6b62e7c70a065a2fd9e0eacd144f675715f8600a7a3fc98e34cfaac9ff084506`) et les en-têtes XeSS SDK 3.0.2. Lancer `BuildNativeMfg.cmd <racine-absolue-MFG-Unlocker> <racine-absolue-XeSS>` avec Visual Studio 2022 Build Tools x64. La DLL et les deux licences sont produites dans `obj/native`.
+3. Dans une copie des sources AMD 2×, appliquer `git apply <chemin-absolu-vers-amd-xefg-3x.patch>`. Définir `SERIES_ADAPTER_BUILD_HASH` à l’empreinte BLAKE3 hexadécimale minuscule de `obj/native/SeriesNativeMfg.dll` (par exemple `b3sum` sans le nom de fichier). Recompiler avec les options du 2× puis copier `target/release/larp.exe` sous `obj/native/SeriesNativeX3.exe` du lanceur. Ne pas remplacer le moteur de `amd.zip`.
+4. NVIDIA : même base que la 1.4.14, patch `vodka-v0.7.5.patch` de cette version, arbre attendu `eda47a70f93d20e312c41aa5b79ab4881e1216e6`.
+5. Ajouter `-p:NativeMfg=true` à la publication Windows x64 du lanceur avec les deux moteurs embarqués. Sans cette propriété, l’option 3× est masquée. Les bibliothèques XeLL/XeFG et l’adaptateur doivent correspondre aux empreintes vérifiées par le moteur.
+
 ## v1.4.14
 
 - Bases identiques à la v1.4.13. Arbres attendus : AMD `3db71167dcb68c8d51be3a178a657577d9bf58f2`, NVIDIA `106be9b8fd2c38adb5f9d3ba0516267357e272d2`. SHA-256 du patch NVIDIA : `1b015cc1a3cc1d6f13b0caab565b40cd8b28dec7988bcf78a1a50f8815eefbea`.

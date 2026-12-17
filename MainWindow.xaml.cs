@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         {
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
+            FramePlus.IsChecked = saved.FramePlus;
             SeriesX.IsChecked = saved.SeriesX;
             MaxGraphics.IsChecked = saved.MaxGraphics;
             MouseSensitivity.Value = saved.MouseSensitivity;
@@ -169,6 +170,7 @@ public partial class MainWindow : Window
 
     private async Task CheckUpdates()
     {
+        if (LauncherFiles.IsolatedProfile) return;
         if (Environment.ProcessPath is not { } executable) return;
         try
         {
@@ -466,6 +468,10 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
+        bool supportsX3 = FramePlusModule.Native && choice?.Card is { Engine: "amd", Vendor: 0x1002, Device: 0x73df };
+        FramePlus.Visibility = supportsX3
+            ? Visibility.Visible : Visibility.Collapsed;
+        XeFg.Content = supportsX3 ? "XeFG" : "XeFG 2×";
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -729,6 +735,7 @@ public partial class MainWindow : Window
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
                 XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
+                FramePlus = FramePlus.IsChecked == true,
                 NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
@@ -837,7 +844,10 @@ public partial class MainWindow : Window
         try
         {
             var config = saved;
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled));
+            bool plus = gpu.Engine == "amd" && config.XeFg && config.FramePlus &&
+                FramePlusModule.Native && gpu.Vendor == 0x1002 && gpu.Device == 0x73df;
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus));
+            if (plus) await Task.Run(() => FramePlusModule.Install(bin, config.MenyooEnabled));
             if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
                 string mod = "Menyoo DX12";

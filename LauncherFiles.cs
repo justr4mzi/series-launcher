@@ -19,7 +19,7 @@ internal sealed record Preferences(
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
-    bool DrawDistance150 = false)
+    bool DrawDistance150 = false, bool FramePlus = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 }
@@ -126,12 +126,13 @@ internal static class LauncherFiles
             if (Assembly.GetExecutingAssembly().GetManifestResourceInfo(engine + ".zip") is not null) EnginePath(engine);
     }
 
-    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false)
+    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-075" : "amd-131";
+        if (framePlus && engine == "amd") profile += FramePlusModule.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
         string marker = Path.Combine(Engines, profile + ".txt");
@@ -223,6 +224,9 @@ internal static class LauncherFiles
         string controlsIni = Path.Combine(Root, "controls-auto.ini");
         if (!File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
+        env.Remove("SERIES_NATIVE_X3");
+        env.Remove("SERIES_X3_CAMERA");
+        env.Remove("SERIES_TIMING_LAB");
         env["LARP_CACHE_DIR"] = cache;
         // larp-amd 4.7.4: use the translated game programs on Navi 31–33 / 44 / 48.
         // The engine also fingerprints this list for its shader cache.
@@ -299,6 +303,8 @@ internal static class LauncherFiles
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
+            if (FramePlusModule.Native && config.XeFg && config.FramePlus && gpu.Vendor == 0x1002 && gpu.Device == 0x73df)
+                env["SERIES_NATIVE_X3"] = "1";
             // The former “Interface fluide” option interpolates the HUD with the scene.
             env["LARP_XEFG_UI_COMPOSITION"] = config.XeFg ? "0" : "1";
             env["LARP_MENU_MOUSE"] = "1";
