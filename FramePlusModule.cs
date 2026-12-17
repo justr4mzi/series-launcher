@@ -9,9 +9,13 @@ internal static class FramePlusModule
     public const string Profile = "-native-x3-v2";
     public static bool Native => typeof(FramePlusModule).Assembly.GetManifestResourceInfo("SeriesNativeX3.exe") != null;
 
-    public static void Install(string bin, bool menyoo)
+    public static bool UseX3(GraphicsCard gpu, Preferences config) =>
+        Native && config.FramePlus && !gpu.IsRtx50 && (gpu.Engine == "amd" ? config.XeFg : config.NvidiaXeFg);
+
+    public static void Install(string bin, bool vodka)
     {
-        if (!Path.GetFileName(bin).StartsWith("amd-131" + Profile + "-", StringComparison.Ordinal))
+        var prefix = vodka ? "nvidia-vodka-075" : "amd-131";
+        if (!Path.GetFileName(bin).StartsWith(prefix + Profile + "-", StringComparison.Ordinal))
             throw new InvalidDataException("Dossier 3× isolé requis.");
         void Module(string name, string file)
         {
@@ -33,6 +37,6 @@ internal static class FramePlusModule
         Module("SeriesNativeMfg.dll", @"xess\SeriesNativeMfg.dll");
         Module("MFG-Unlocker-LICENSE.txt", @"xess\MFG-Unlocker-LICENSE.txt");
         Module("MinHook-LICENSE.txt", @"xess\MinHook-LICENSE.txt");
-        Module("SeriesNativeX3.exe", LauncherFiles.EngineName("amd"));
+        if (!vodka) Module("SeriesNativeX3.exe", LauncherFiles.EngineName("amd"));
     }
 }

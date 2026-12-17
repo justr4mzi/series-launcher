@@ -105,14 +105,13 @@ public partial class MainWindow : Window
                     "Sous 56 Gio, le chargement peut échouer. Dans Avancé → Mémoire virtuelle, active la gestion automatique.";
                 MemoryWarning.Visibility = Visibility.Visible;
             }
-            var choices = new[]
-            {
-                new GraphicsChoice("AMD", cards.FirstOrDefault(c => c.Engine == "amd")),
-                new GraphicsChoice("NVIDIA", cards.FirstOrDefault(c => c.Engine == "nvidia"))
-            };
+            var choices = cards.Select(card => new GraphicsChoice(
+                cards.Count(c => c.Vendor == card.Vendor) > 1 ? $"{card.Name} (GPU {card.Index})" : card.Brand, card)).ToList();
+            if (choices.Count == 0) choices.Add(new GraphicsChoice("Aucun GPU détecté", null));
             Gpu.ItemsSource = choices;
-            Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card is not null && (c.Card.Engine == saved.Gpu || c.Card.Key == saved.Gpu)) ??
-                               choices.FirstOrDefault(c => c.Card == cards.FirstOrDefault() && c.Card is not null) ?? choices[0];
+            Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card?.Key == saved.Gpu) ??
+                               choices.FirstOrDefault(c => c.Card?.Brand.Equals(saved.Gpu, StringComparison.OrdinalIgnoreCase) == true) ??
+                               choices.FirstOrDefault(c => c.Card?.Vendor is 0x1002 or 0x10de) ?? choices[0];
             var monitorNames = Hardware.MonitorNames();
             var screens = Forms.Screen.AllScreens
                 .OrderByDescending(screen => screen.Primary)
@@ -128,7 +127,7 @@ public partial class MainWindow : Window
             {
                 ShowMissingGame();
             }
-            if (cards.Count == 0) Status.Text = "Aucune carte AMD Radeon ou NVIDIA GeForce détectée.";
+            if (cards.Count == 0) Status.Text = "Aucune carte AMD, NVIDIA ou Intel détectée.";
 
             _ = CheckUpdates();
             _ = CheckNvidia();
@@ -468,7 +467,7 @@ public partial class MainWindow : Window
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
-        bool supportsX3 = FramePlusModule.Native && choice?.Card is { Engine: "amd", Vendor: 0x1002, Device: 0x73df };
+        bool supportsX3 = FramePlusModule.Native && choice?.Card is not null && !rtx50;
         FramePlus.Visibility = supportsX3
             ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Content = supportsX3 ? "XeFG" : "XeFG 2×";
@@ -483,8 +482,8 @@ public partial class MainWindow : Window
     private void GpuChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice previous && previous.Card?.IsRtx50 != true)
-            saved = previous.Name == "NVIDIA" ? saved with { NvidiaXeFg = XeFg.IsChecked == true } : saved with { XeFg = XeFg.IsChecked == true };
-        bool nvidia = (Gpu.SelectedItem as GraphicsChoice)?.Name == "NVIDIA";
+            saved = previous.Card?.Engine == "nvidia" ? saved with { NvidiaXeFg = XeFg.IsChecked == true } : saved with { XeFg = XeFg.IsChecked == true };
+        bool nvidia = (Gpu.SelectedItem as GraphicsChoice)?.Card?.Engine == "nvidia";
         XeFg.IsChecked = nvidia ? saved.NvidiaXeFg : saved.XeFg;
         if (ready)
         {
@@ -728,7 +727,7 @@ public partial class MainWindow : Window
         {
             var config = saved with
             {
-                GameFolder = gameFolder, Gpu = gpu.Engine, Screen = monitor.Key, Resolution = size.Key,
+                GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
                 SeriesX = SeriesX.IsChecked == true,
                 MaxGraphics = MaxGraphics.IsChecked == true,
@@ -844,10 +843,9 @@ public partial class MainWindow : Window
         try
         {
             var config = saved;
-            bool plus = gpu.Engine == "amd" && config.XeFg && config.FramePlus &&
-                FramePlusModule.Native && gpu.Vendor == 0x1002 && gpu.Device == 0x73df;
+            bool plus = FramePlusModule.UseX3(gpu, config);
             string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus));
-            if (plus) await Task.Run(() => FramePlusModule.Install(bin, config.MenyooEnabled));
+            if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
             if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
                 string mod = "Menyoo DX12";

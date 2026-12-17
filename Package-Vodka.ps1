@@ -62,6 +62,8 @@ Extract vodka-base.zip and run git apply changes.patch from the extracted root.
 From a Visual Studio x64 developer prompt with the Windows SDK and Rust installed:
     set VODKA_BUILD_ID=v0.7.5-series-max
     set CARGO_PROFILE_RELEASE_DEBUG=0
+    For Series XeFG 3x, first build the adapter as described in BUILD.md
+    and set SERIES_ADAPTER_BUILD_HASH to its lowercase BLAKE3 digest.
     cargo +1.98.1 build --release --locked -p larp --target x86_64-pc-windows-msvc
 Rename target\x86_64-pc-windows-msvc\release\vodka.exe to SeriesLauncher.Vodka.exe.
 Use the shader-replace directory from the official v0.7.5 ZIP and install the

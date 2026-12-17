@@ -132,7 +132,7 @@ internal static class LauncherFiles
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
         string profile = engine == "nvidia" ? "nvidia-vodka-075" : "amd-131";
-        if (framePlus && engine == "amd") profile += FramePlusModule.Profile;
+        if (framePlus) profile += FramePlusModule.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
         string marker = Path.Combine(Engines, profile + ".txt");
@@ -209,7 +209,7 @@ internal static class LauncherFiles
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
-        string cache = Path.Combine(Cache, nvidia ? "nvidia-vodka" : gpu.Engine);
+        string cache = Path.Combine(Cache, gpu.Vendor == 0x8086 ? "intel-vodka" : nvidia ? "nvidia-vodka" : gpu.Engine);
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
         var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
@@ -225,6 +225,10 @@ internal static class LauncherFiles
         if (!File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
         env.Remove("SERIES_NATIVE_X3");
+        env.Remove("SERIES_INTEL");
+        if (gpu.Vendor == 0x8086) env["SERIES_INTEL"] = "1";
+        bool triple = FramePlusModule.UseX3(gpu, config);
+        if (triple && gpu.Vendor != 0x8086) env["SERIES_NATIVE_X3"] = "1";
         env.Remove("SERIES_X3_CAMERA");
         env.Remove("SERIES_TIMING_LAB");
         env["LARP_CACHE_DIR"] = cache;
@@ -303,8 +307,6 @@ internal static class LauncherFiles
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             SetFrameGeneration(env, config.XeFg);
-            if (FramePlusModule.Native && config.XeFg && config.FramePlus && gpu.Vendor == 0x1002 && gpu.Device == 0x73df)
-                env["SERIES_NATIVE_X3"] = "1";
             // The former “Interface fluide” option interpolates the HUD with the scene.
             env["LARP_XEFG_UI_COMPOSITION"] = config.XeFg ? "0" : "1";
             env["LARP_MENU_MOUSE"] = "1";
@@ -335,11 +337,11 @@ internal static class LauncherFiles
             else
             {
                 env["LARP_UPSCALER"] = "fsr";
-                env["LARP_FRAME_GENERATION"] = config.NvidiaXeFg ? "2x" : "off";
+                env["LARP_FRAME_GENERATION"] = triple ? "3x" : config.NvidiaXeFg ? "2x" : "off";
                 if (config.NvidiaXeFg)
                 {
                     env["LARP_FRAME_GENERATOR"] = "xess";
-                    env["LARP_XESS_FG"] = "2";
+                    env["LARP_XESS_FG"] = triple ? "3" : "2";
                     env["LARP_REFLEX"] = "off";
                 }
             }

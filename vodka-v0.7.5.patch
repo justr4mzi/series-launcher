@@ -3316,7 +3316,7 @@ index c1457e6..cd94c1e 100644
      let video = crate::host::host().and_then(|h| h.video_memory());
      let limit = upload_spares(ram, headroom, video, UPLOAD_SPARES.load(Ordering::Relaxed));
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index d5abe93..a392dd7 100644
+index d5abe93..9e23306 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
 @@ -784,6 +784,7 @@ fn sweep() {
@@ -3327,17 +3327,20 @@ index d5abe93..a392dd7 100644
      crate::heaps::trim_idle_card_spare();
      let finished = finished();
      crate::shadow::trim_uploads(finished, now);
-@@ -2042,6 +2043,17 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
+@@ -2042,6 +2043,20 @@ type SelectedDevice = (ID3D12Device, IDXGIAdapter1, DXGI_ADAPTER_DESC1);
  fn select_device(usage: HostUse) -> Result<SelectedDevice, DeviceFailure> {
      // SAFETY: each interface and descriptor is returned by this factory.
      let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))? };
-+    // Series passes an EnumAdapters1 ordinal, not a GPU-preference ordinal.
++    // Series enumerates in HIGH_PERFORMANCE order, including on hybrid PCs.
 +    if let Some(index) = std::env::var("LARP_LAUNCHER_ADAPTER").ok().and_then(|v| v.parse::<u32>().ok()) {
 +        // SAFETY: this factory owns the enumeration and the returned interface is live.
-+        let adapter = unsafe { factory.EnumAdapters1(index)? };
++        let adapter = unsafe {
++            factory.cast::<IDXGIFactory6>()?.EnumAdapterByGpuPreference::<IDXGIAdapter1>(index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)?
++        };
 +        let desc = unsafe { adapter.GetDesc1()? };
-+        if desc.VendorId != 0x10de || !hardware_adapter(&desc) {
-+            return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "Series requires the selected NVIDIA adapter").into());
++        let expected = if std::env::var("SERIES_INTEL").as_deref() == Ok("1") { 0x8086 } else { 0x10de };
++        if desc.VendorId != expected || !hardware_adapter(&desc) {
++            return Err(windows::core::Error::new(DXGI_ERROR_UNSUPPORTED, "Series: selected adapter changed").into());
 +        }
 +        let (device, _) = checked_device(&adapter, desc.VendorId, usage)?;
 +        return Ok((device, adapter, desc));
@@ -3345,7 +3348,7 @@ index d5abe93..a392dd7 100644
      let preferred = factory.cast::<IDXGIFactory6>().ok();
      let enumerate = |high: bool| {
          (0..)
-@@ -6314,6 +6326,8 @@ struct RefreshSpan {
+@@ -6314,6 +6329,8 @@ struct RefreshSpan {
  
  #[derive(Default)]
  struct SubmitCopies {
@@ -3354,7 +3357,7 @@ index d5abe93..a392dd7 100644
      items: Vec<CardStep>,
      has_run: bool,
      // (list, from, to) for each shadow. Keep disjoint shader writes separate.
-@@ -6393,7 +6407,7 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
+@@ -6393,7 +6410,7 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
      use std::sync::Arc;
      PLANNED.with(|p| p.borrow_mut().reuse());
      let planning = late && (copy_late() || refresh_late() || fill_late());
@@ -3363,7 +3366,7 @@ index d5abe93..a392dd7 100644
      if late {
          let line = line();
          copies.snapshot(&line);
-@@ -6414,6 +6428,10 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
+@@ -6414,6 +6431,10 @@ fn prepare_copies(runs: &[&HostList], late: bool, copies: &mut SubmitCopies) {
      if planning && !copies.has_run && !copies.items.is_empty() {
          plan_card_order(runs, copies, &owners);
      }
@@ -3374,7 +3377,7 @@ index d5abe93..a392dd7 100644
  }
  
  /// Repeated lists share one step address and one upload destination. If
-@@ -16063,6 +16081,10 @@ impl Meter {
+@@ -16063,6 +16084,10 @@ impl Meter {
                  }
              }
          }
@@ -3385,7 +3388,7 @@ index d5abe93..a392dd7 100644
          if self.caption.is_none() {
              // The window's own text, read without a message.
              let mut buffer = vec![0u16; 512];
-@@ -17805,6 +17827,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
+@@ -17805,6 +17830,13 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
      const ALT: isize = 1 << 29;
      // The key was already down: a repeat.
      const REPEAT: isize = 1 << 30;
@@ -3399,7 +3402,7 @@ index d5abe93..a392dd7 100644
      const VK_RETURN: usize = 0x0D;
      let enter = match message {
          WM_SYSKEYDOWN => wparam == VK_RETURN,
-@@ -18209,12 +18238,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18209,12 +18241,20 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
      // SAFETY: registers our class once and creates a window of it.
      unsafe {
          let instance = GetModuleHandleW(None)?;
@@ -3420,7 +3423,7 @@ index d5abe93..a392dd7 100644
              ..Default::default()
          };
          RegisterClassExW(&class);
-@@ -18225,13 +18262,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
+@@ -18225,13 +18265,18 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
              bottom: height as i32,
          };
          AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
@@ -3442,7 +3445,7 @@ index d5abe93..a392dd7 100644
              rect.right - rect.left,
              rect.bottom - rect.top,
              None,
-@@ -18890,6 +18932,30 @@ mod lazy_touch_and_submit_tests {
+@@ -18890,6 +18935,30 @@ mod lazy_touch_and_submit_tests {
          assert!(matches!(plan.get(&copies.items[0].at), Some(Planned::Wait(1, 12, 20))));
      }
  
@@ -8314,6 +8317,151 @@ index 1901e4b..b57819e 100644
 +            }
 +        }
 +    }
++}
+diff --git a/crates/larp-gpu/src/xefg.rs b/crates/larp-gpu/src/xefg.rs
+index 81ea4ed..7245afa 100644
+--- a/crates/larp-gpu/src/xefg.rs
++++ b/crates/larp-gpu/src/xefg.rs
+@@ -119,7 +119,10 @@ const _: () = {
+     assert!(size_of::<Properties>() == 40);
+ };
+ 
++type Pace = unsafe extern "C" fn(usize, Handle, u64, Handle, u32) -> i32;
++
+ struct Api {
++    adapter: Option<(usize, Pace)>,
+     create: unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32,
+     set_logging: unsafe extern "C" fn(Handle, u32, LogFn, *mut c_void) -> i32,
+     set_latency: unsafe extern "C" fn(Handle, Handle) -> i32,
+@@ -233,6 +236,33 @@ fn load() -> Result<Api, String> {
+             unsafe { std::mem::transmute::<usize, _>(find($m, $n)?) }
+         };
+     }
++    // Intel uses the SDK's own capability report. The optional NVIDIA adapter
++    // runs only in the isolated 3x profile, before creating any SDK context.
++    let adapter = if asked() == 3 && std::env::var("SERIES_NATIVE_X3").as_deref() == Ok("1")
++        && std::env::var("SERIES_INTEL").as_deref() != Ok("1")
++    {
++        let prepare = || -> Result<(usize, Pace), String> {
++            for (file, expected) in [
++                ("SeriesNativeMfg.dll", option_env!("SERIES_ADAPTER_BUILD_HASH").ok_or("adapter not built")?),
++                ("libxess_fg.dll", "b42c4dc1c7b31675f60da9e64348826a28b8c87e2c800663b131ec15d0ead4a4"),
++                ("libxell.dll", "ce9c78f43ad2cb82df2b4f9d84376ff31e4c88f4ad09e428426dd6d72ea52b62"),
++            ] {
++                let bytes = std::fs::read(std::path::Path::new(dir.as_ref()).join(file)).map_err(|e| e.to_string())?;
++                if blake3::hash(&bytes).to_hex().as_str() != expected {
++                    return Err(format!("unrecognized XeFG component: {file}"));
++                }
++            }
++            let module = open("SeriesNativeMfg.dll")?;
++            let init: unsafe extern "C" fn(usize, usize) -> i32 = f!(module, c"SeriesNativeMfg");
++            let pace: Pace = f!(module, c"SeriesPacing");
++            // SAFETY: checked C ABI and all three modules stay loaded for process lifetime.
++            if unsafe { init(fg as usize, xell as usize) } != 1 {
++                return Err("unsupported XeFG runtime".into());
++            }
++            Ok((fg as usize, pace))
++        };
++        prepare().map_err(|reason| tracing::warn!(%reason, "XeFG: using SDK limits")).ok()
++    } else { None };
+     let mut v = Version::default();
+     let get_version: unsafe extern "C" fn(*mut Version) -> i32 = f!(fg, c"xefgSwapChainGetVersion");
+     // SAFETY: room for the answer.
+@@ -240,6 +270,7 @@ fn load() -> Result<Api, String> {
+         let _ = VERSION.set(format!("{}.{}.{}", v.major, v.minor, v.patch));
+     }
+     Ok(Api {
++        adapter,
+         create: f!(fg, c"xefgSwapChainD3D12CreateContext"),
+         set_logging: f!(fg, c"xefgSwapChainSetLoggingCallback"),
+         set_latency: f!(fg, c"xefgSwapChainSetLatencyReduction"),
+@@ -287,6 +318,7 @@ unsafe extern "C" fn log(message: *const c_char, level: u32, _: *mut c_void) {
+ 
+ /// The running context: XeSS FG's and XeLL's, the present id both carry, the flags it was made with.
+ struct Running {
++    pacing: Option<(Pace, u64)>,
+     fg: Handle,
+     xell: Handle,
+     id: u32,
+@@ -433,15 +465,38 @@ pub(crate) fn swap_chain(
+     let mut props = Properties::default();
+     // SAFETY: a made context and room for the answer.
+     unsafe { (api.properties)(fg, &mut props) };
+-    let interpolated = (asked() - 1).min(props.max_supported_interpolations.max(1));
+-    let most = props.max_supported_interpolations.saturating_add(1);
++    let mut interpolated = (asked() - 1).min(props.max_supported_interpolations.max(1));
++    let mut pacing = None;
++    if interpolated == 2 && let Some((module, pace)) = api.adapter {
++        static NEXT: AtomicU64 = AtomicU64::new(1);
++        let generation = NEXT.fetch_add(1, Relaxed);
++        // SAFETY: live SDK context and matching D3D12 device. VODKA keeps
++        // these alongside the proxy for the lifetime of the process.
++        if unsafe { pace(module, fg, generation, device.as_raw(), 1) } == 1 {
++            pacing = Some((pace, generation));
++        } else {
++            tracing::warn!("XeFG: extra pacing unavailable, falling back to 2x");
++            interpolated = 1;
++        }
++    }
++    // SAFETY: the initialized proxy has not started presenting yet.
++    let result = unsafe { (api.set_interpolated)(fg, interpolated) };
++    if result != SUCCESS && interpolated > 1 {
++        tracing::warn!(result, "XeFG: requested count rejected; retrying 2x");
++        interpolated = 1;
++        // SAFETY: same serialized setup, one interpolation is the SDK baseline.
++        if unsafe { (api.set_interpolated)(fg, 1) } != SUCCESS {
++            tracing::warn!("XeFG: 2x unavailable");
++        }
++    }
++    let most = interpolated.saturating_add(1);
+     let actual = interpolated.saturating_add(1);
+     if asked() > most {
+         CAPPED_TO.store(actual, Relaxed);
+         tracing::warn!(
+             asked = asked(),
+             most,
+-            "XeSS frame generation: requested {}x, but Intel libxess_fg caps non-Intel GPUs at {}x (3x/4x require Intel Arc); running at {}x",
++            "XeSS frame generation: requested {}x, available {}x; selected {}x",
+             asked(),
+             most,
+             actual,
+@@ -449,8 +504,6 @@ pub(crate) fn swap_chain(
+     } else {
+         CAPPED_TO.store(0, Relaxed);
+     }
+-    // SAFETY: as above.
+-    unsafe { (api.set_interpolated)(fg, interpolated) };
+     // SAFETY: the SDK hands out an IDXGISwapChain4 with a reference for us.
+     let swap_chain: IDXGISwapChain3 = match unsafe { IDXGISwapChain4::from_raw(chain) }.cast() {
+         Ok(sc) => sc,
+@@ -466,7 +519,7 @@ pub(crate) fn swap_chain(
+         multiplier = interpolated.saturating_add(1),
+         "XeSS frame generation: its swap chain presents"
+     );
+-    *held() = Some(Running { fg, xell, id: 0, flags, enabled: false, tagged: false, slept: None, meter: Meter::new() });
++    *held() = Some(Running { pacing, fg, xell, id: 0, flags, enabled: false, tagged: false, slept: None, meter: Meter::new() });
+     SHOWN_EACH.store(0, Relaxed);
+     PRESENTS.store(true, Release);
+     Some(swap_chain)
+@@ -590,7 +643,11 @@ fn sleep(api: &Api, r: &mut Running) {
+ fn set_enabled(api: &Api, r: &mut Running, on: bool) {
+     if r.enabled != on {
+         // SAFETY: a live context.
+-        unsafe { (api.set_enabled)(r.fg, u32::from(on)) };
++        if unsafe { (api.set_enabled)(r.fg, u32::from(on)) } != SUCCESS { return; }
++        if let Some((pace, generation)) = r.pacing {
++            // SAFETY: reset the current registration, no device required.
++            unsafe { pace(0, r.fg, generation, null_mut(), 2) };
++        }
+         r.enabled = on;
+         if !on {
+             r.meter.pauses += 1;
+@@ -644,4 +701,4 @@ pub(crate) fn after_present() {
+         }
+         SHOWN_EACH.store(status.frames_presented, Relaxed);
+     }
+-}
+\ No newline at end of file
 +}
 diff --git a/crates/larp-hle/src/modules/audio.rs b/crates/larp-hle/src/modules/audio.rs
 index 7e0fe25..f9c7082 100644

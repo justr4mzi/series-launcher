@@ -216,7 +216,7 @@
                               <WrapPanel Margin="0,2,0,12">
                                   <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="XeFG 2×" Margin="0,0,14,0" />
                                   <CheckBox x:Name="FramePlus" IsChecked="False" Foreground="#FFF5FC" Content="XeFG 3× natif (expérimental)" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=XeFg}"
-                                            ToolTip="Avec XeFG activé : coche pour le mode 3× fixe, décoche pour le 2× natif. S’applique au prochain lancement." />
+                                            ToolTip="Demande le 3× au prochain lancement. Si le matériel ou le pilote le refuse, XeFG peut revenir au 2×. Vérifie le résultat avec F8." />
                               </WrapPanel>
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
                                   <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />

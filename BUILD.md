@@ -19,6 +19,13 @@ En v1.4.9, `crates/larp-gpu/build.rs` génère la liste de protection à partir 
 
 La v1.4.10 remplace les contournements de compilation des v1.4.7 à v1.4.9 par [LarpCity #6475](https://github.com/larpcity/larp/pull/6475) (`a449c0611b857428fc4e7e7ec988f04b74d5b713`, Nilo Silva). Recompiler dans un dossier de sortie propre les deux tailles de heap des trois shaders concernés. Vérifier `no_replacement_keeps_a_function_out_of_line`, `shadow_queries_preserve_inline_walks_and_site_arguments` et `shadow_replacements_keep_wave32_on_both_host_profiles`. Ne pas réutiliser les anciens DXIL.
 
+## v2.0.1
+
+Suivre les étapes de la 2.0.0 avec les sources et les correctifs du tag **v2.0.1**. Construire l’adaptateur une fois avant les deux moteurs 3× et conserver la même variable `SERIES_ADAPTER_BUILD_HASH` pour les deux compilations. Le code de l’adaptateur et les licences figurent aussi dans `native-x3` de l’archive des sources AMD.
+
+- AMD : arbre 2× inchangé. Après `amd-xefg-3x.patch`, arbre `dc2205347e5c3819fa9a38ecc92a98e43e61abb7`.
+- VODKA : appliquer `vodka-v0.7.5.patch` à la révision `926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf`. Arbre attendu `395cec24a72cb1e6c55e64d0be6cbabbb59d64e9`. Le même moteur sert à NVIDIA et Intel. Utiliser `Package-Vodka.ps1` et publier le lanceur avec `-p:NativeMfg=true`.
+
 ## v2.0.0
 
 1. AMD : utiliser `larp-amd-sources.zip` de la 2.0.0 et son `BUILD.txt` pour le 2×. Autre point de départ : appliquer `amd-2.0.0.patch` à l’arbre AMD **déjà modifié** de la 1.4.14 (`3db71167dcb68c8d51be3a178a657577d9bf58f2`). L’arbre 2× attendu est `055e777f78bb2331bb1c1586d33bfbd309a8b356`. Construire et empaqueter `amd.zip` avant l’étape 3×.
