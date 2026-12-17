@@ -42,6 +42,8 @@ Sur ces passages, le 3× natif affiche **44 % d’images de plus que le 2×**, a
 
 Sur le passage 3× retenu, 5 748 images ont été présentées sans perte signalée. L’intervalle médian était de 12,95 ms. Le 1 % low est calculé à partir de la moyenne des 1 % d’intervalles affichés les plus longs. Le délai moteur va du début de la simulation à la fin de l’appel de présentation : il ne mesure pas le délai complet manette-écran. Ces résultats ne sont pas un test de conduite, d’endurance ou de toutes les cartes graphiques.
 
+**Contrôle du moteur distribué, sans instrumentation de latence :** sur un nouveau passage de 74,992 s, 24,65 FPS réels, 73,94 FPS affichés (ratio 3,00×), 42,11 FPS en 1 % low, un intervalle supérieur à 50 ms et 8 794 Mo de VRAM. Aucune compilation de pipeline ni erreur de cache relevée pendant la capture. Ce second passage montre notamment que les images les plus lentes varient d’un essai à l’autre.
+
 ### Évolution du rendu 2× depuis la 1.4.14
 
 Ryzen 5 5600, RX 6700 XT, Series S, 1920 × 1080 natif, FSR 4.1.2 et XeFG 2×. Même sauvegarde et même rotation de caméra de 75 s, caches chauds. Ces chiffres ne mesurent pas la conduite.
