@@ -23,18 +23,19 @@
     <EmbeddedResource Include="gta.ico" LogicalName="gta.ico" />
     <EmbeddedResource Include="trailer.mp4" LogicalName="trailer.mp4" />
   </ItemGroup>
-  <PropertyGroup Condition="'$(Nvidia092Bundle)' != ''">
-    <DefineConstants>$(DefineConstants);NVIDIA_092</DefineConstants>
+  <PropertyGroup>
+    <Amd2305Bundle Condition="'$(Amd2305Bundle)' == ''">amd2305.zip</Amd2305Bundle>
+    <Amd2305Exe Condition="'$(Amd2305Exe)' == ''">obj/native/SeriesNativeX3.exe</Amd2305Exe>
+    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia092.zip</Nvidia092Bundle>
+    <Intel25Bundle Condition="'$(Intel25Bundle)' == ''">intel25.zip</Intel25Bundle>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
-    <EmbeddedResource Include="amd.zip" LogicalName="amd.zip" />
-    <EmbeddedResource Condition="'$(Nvidia092Bundle)' == ''" Include="nvidia.zip" LogicalName="nvidia.zip" />
-    <EmbeddedResource Condition="'$(Nvidia092Bundle)' != ''" Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
-    <EmbeddedResource Condition="'$(Intel25Bundle)' == ''" Include="intel.zip" LogicalName="intel.zip" />
-    <EmbeddedResource Condition="'$(Intel25Bundle)' != ''" Include="$(Intel25Bundle)" LogicalName="intel.zip" />
+    <EmbeddedResource Include="$(Amd2305Bundle)" LogicalName="amd.zip" />
+    <EmbeddedResource Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
+    <EmbeddedResource Include="$(Intel25Bundle)" LogicalName="intel.zip" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">
-    <EmbeddedResource Include="obj/native/SeriesNativeX3.exe" LogicalName="SeriesNativeX3.exe" />
+    <EmbeddedResource Include="$(Amd2305Exe)" LogicalName="SeriesNativeX3.exe" />
     <EmbeddedResource Include="obj/native/SeriesNativeMfg.dll" LogicalName="SeriesNativeMfg.dll" />
     <EmbeddedResource Include="obj/native/SeriesVodkaMfg.dll" LogicalName="SeriesVodkaMfg.dll" />
     <EmbeddedResource Include="obj/native/MFG-Unlocker-LICENSE.txt" LogicalName="MFG-Unlocker-LICENSE.txt" />

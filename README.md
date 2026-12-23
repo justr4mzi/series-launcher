@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.0.0
+
+[Notes de la 4.0.0](RELEASE_NOTES_v4.0.0.md) · AMD 2305 PGO (processeur x86-64-v3 requis), NVIDIA VODKA 0.9.2 et Intel VODKA 0.7.5. Choisissez 20, 25 ou 30 FPS natifs. Le lanceur sauvegarde la partie active avant le lancement et propose de nettoyer les anciens caches après confirmation.
+
 ## Series Launcher 3.0
 
 [Notes de la 3.0](RELEASE_NOTES_v3.0.0.md) · Trois profils moteur distincts pour AMD, NVIDIA et Intel. Choisissez Series S ou X, le plafond de 20 ou 30 FPS et la génération d’images. Le moteur AMD nécessite un processeur x86-64-v3. Conservez la [2.0.1](https://github.com/justr4mzi/series-launcher/releases/tag/v2.0.1) si votre processeur est plus ancien.
@@ -20,4 +24,4 @@ Voir [BUILD.md](BUILD.md) pour la compilation et [LICENSE](LICENSE) pour la lice
 
 Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)
 
-Le module d’import PS5 est un port C# modifié de Save Garage v1.55.0, distinct de la version officielle. NotHGM ne maintient, ne vérifie et ne prend pas en charge ce port. Voir [les notices et les crédits](licenses/README.md).
+Le module d’import PS5 des anciennes versions était un port C# modifié de Save Garage v1.55.0. La version 4.0.0 ne l’intègre plus. Voir [les notices et les crédits](licenses/README.md).

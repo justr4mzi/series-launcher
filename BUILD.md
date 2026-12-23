@@ -1,5 +1,11 @@
 # Construire et publier une version
 
+## Series Launcher 4.0.0
+
+Utiliser les outils et l’adaptateur décrits ci-dessous avec les sources du tag v4.0.0. Les archives AMD et Intel contiennent `BUILD.txt`, celle de NVIDIA `SERIES-BUILD.txt`. La compilation AMD accepte un profil LLVM local ; le profil privé de la version distribuée est exclu.
+
+Placer les paquets `amd2305.zip`, `nvidia092.zip` et `intel25.zip` à la racine du projet. Respecter les noms internes de l’étape 3 ci-dessous. Copier le même exécutable AMD dans `obj/native/SeriesNativeX3.exe`. Utiliser la commande de l’étape 4 avec un dossier de sortie distinct. Pour l’installation, ajouter les propriétés `GameInstallManifest`, `GameInstallTorrent` et `TorrentEngineBundle` avec les chemins absolus des ressources correspondantes. Les sources du client sont dans `qbittorrent-nox-sources.zip`. Les médias facultatifs (`PrivateAssets=true`) sont à fournir séparément : `gta.ico`, `poster.jpg`, `logo-download.png`, `trailer.mp4`.
+
 ## Series Launcher 3.0 (v3.0.0)
 
 Les instructions suivantes s’appliquent à la 3.0. Les sections antérieures décrivent les anciennes versions.

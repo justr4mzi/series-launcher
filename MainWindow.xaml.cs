@@ -966,7 +966,7 @@ public partial class MainWindow : Window
             && System.Runtime.Intrinsics.X86.Bmi1.IsSupported && System.Runtime.Intrinsics.X86.Bmi2.IsSupported
             && System.Runtime.Intrinsics.X86.Fma.IsSupported && System.Runtime.Intrinsics.X86.Lzcnt.IsSupported))
         {
-            Status.Text = "Le moteur AMD 1441 nécessite un processeur x86-64-v3 (AVX2, BMI et FMA).";
+            Status.Text = "Le moteur AMD 2305 PGO nécessite un processeur x86-64-v3 (AVX2, BMI et FMA).";
             return;
         }
         var monitor = (Display)Monitor.SelectedItem;

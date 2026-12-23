@@ -17,7 +17,7 @@ internal static class FramePlusModule
 
     public static void Install(string bin, bool vodka)
     {
-        var prefix = vodka ? LauncherFiles.NvidiaProfile : "amd-fusion-1441";
+        var prefix = vodka ? LauncherFiles.NvidiaProfile : LauncherFiles.AmdProfile;
         if (!Path.GetFileName(bin).StartsWith(prefix + Profile + "-", StringComparison.Ordinal))
             throw new InvalidDataException("Dossier 3× isolé requis.");
         void Module(string name, string file)

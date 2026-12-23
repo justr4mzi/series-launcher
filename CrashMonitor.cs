@@ -101,7 +101,7 @@ internal static class CrashMonitor
             }
             string engineCommit = engine switch
             {
-                "amd" => "bcc6cc1b38b45ac727ff074632a1eade11641b05",
+                "amd" => "7cc1cdba2bfc5f5f7719afa2be60ef01e567c76f", // AMD 2305 source manifest
                 "intel" => "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf",
                 _ => LauncherFiles.NvidiaRevision
             };
