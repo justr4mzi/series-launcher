@@ -103,7 +103,7 @@ internal static class CrashMonitor
             {
                 "amd" => "bcc6cc1b38b45ac727ff074632a1eade11641b05",
                 "intel" => "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf",
-                _ => "6a4f304a73eb96a7ba3504a956ec93f4d6527614"
+                _ => LauncherFiles.NvidiaRevision
             };
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch
             {

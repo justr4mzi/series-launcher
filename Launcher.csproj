@@ -23,9 +23,13 @@
     <EmbeddedResource Include="gta.ico" LogicalName="gta.ico" />
     <EmbeddedResource Include="trailer.mp4" LogicalName="trailer.mp4" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(Nvidia092Bundle)' != ''">
+    <DefineConstants>$(DefineConstants);NVIDIA_092</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
     <EmbeddedResource Include="amd.zip" LogicalName="amd.zip" />
-    <EmbeddedResource Include="nvidia.zip" LogicalName="nvidia.zip" />
+    <EmbeddedResource Condition="'$(Nvidia092Bundle)' == ''" Include="nvidia.zip" LogicalName="nvidia.zip" />
+    <EmbeddedResource Condition="'$(Nvidia092Bundle)' != ''" Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
     <EmbeddedResource Include="intel.zip" LogicalName="intel.zip" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">

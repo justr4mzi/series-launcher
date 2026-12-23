@@ -49,6 +49,13 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 
 internal static class LauncherFiles
 {
+#if NVIDIA_092
+    internal const string NvidiaProfile = "nvidia-vodka-092";
+    internal const string NvidiaRevision = "330ec3044bb28214297d22537148ecd81efd78fd";
+#else
+    internal const string NvidiaProfile = "nvidia-vodka-090";
+    internal const string NvidiaRevision = "6a4f304a73eb96a7ba3504a956ec93f4d6527614";
+#endif
     public const string GameName = "game_scarlett_master.exe";
     // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.
     private static readonly string? ProfileOverride = Environment.GetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE") is { Length: > 0 } p && Path.IsPathFullyQualified(p) ? p :
@@ -203,7 +210,7 @@ internal static class LauncherFiles
         if (engine is not ("amd" or "nvidia" or "intel")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
         string executable = EngineName(engine);
-        string profile = engine switch { "nvidia" => "nvidia-vodka-090", "intel" => "intel-vodka-075", _ => "amd-fusion-1441" };
+        string profile = engine switch { "nvidia" => NvidiaProfile, "intel" => "intel-vodka-075", _ => "amd-fusion-1441" };
         if (framePlus) profile += FramePlusModule.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
