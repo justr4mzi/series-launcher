@@ -199,7 +199,7 @@ public partial class MainWindow : Window
     private void OpenUpdateOffer()
     {
         if (busy || checkingNvidia || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
-            ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible || Ps5Overlay.Visibility == Visibility.Visible ||
+            ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible ||
             availableUpdate is not { } update) return;
         updateOfferPending = false;
         UpdateDescription.Text = $"La version {update.Version.ToString(3)} est disponible sur GitHub. Installe-la pour mettre à jour le lanceur et le rouvrir automatiquement.";
@@ -927,7 +927,7 @@ public partial class MainWindow : Window
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
             GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible &&
-            Ps5Overlay.Visibility != Visibility.Visible && CacheOverlay.Visibility != Visibility.Visible;
+            CacheOverlay.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();

@@ -365,8 +365,7 @@
                                 <Separator Grid.Column="2" Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE74E;" AutomationProperties.Name="Sauvegardes" />
                                 <MenuItem Grid.Column="2" Grid.Row="1" Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
                                 <MenuItem Grid.Column="2" Grid.Row="2" Header="Importer une sauvegarde…" Click="ShowImport" />
-                                <MenuItem Grid.Column="2" Grid.Row="3" Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
-                                <MenuItem Grid.Column="2" Grid.Row="4" Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
+                                <MenuItem Grid.Column="2" Grid.Row="3" Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                 <Separator Grid.Column="2" Grid.Row="5" Style="{StaticResource MenuSection}" Tag="&#xE838;" AutomationProperties.Name="Dossiers et stockage" />
                                 <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les anciens caches…" Tag="Cleanup" Click="ShowCacheCleanup" />
                                 <MenuItem Grid.Column="2" Grid.Row="7" Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
@@ -505,36 +504,6 @@
                         <Grid />
                     </DockPanel>
                 </StackPanel>
-            </Border>
-        </Grid>
-        <Grid x:Name="Ps5Overlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="Ps5KeyDown"
-              KeyboardNavigation.TabNavigation="Cycle">
-            <Border Width="470" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23" Margin="0,48"
-                    Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" AutomationProperties.Name="Crédits du module PS5">
-                        <TextBlock Style="{StaticResource FieldLabel}" TextWrapping="Wrap">
-                            <Hyperlink Foreground="#D8C6DA" Click="OpenSaveGarage">Based on Save Garage by NotHGM (https://github.com/NotHGM/save-garage)</Hyperlink>
-                        </TextBlock>
-                        <TextBlock Style="{StaticResource FieldLabel}" TextWrapping="Wrap"
-                                   Text="Port C# modifié, indépendant de la version officielle." />
-                    </StackPanel>
-                    <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
-                        <Button x:Name="Ps5Start" DockPanel.Dock="Right" Content="Importer" Click="StartPs5Import" Background="#482D46" BorderBrush="#A6789D" />
-                        <Button x:Name="Ps5Cancel" DockPanel.Dock="Left" Content="Fermer" Click="CancelPs5Import" />
-                        <Button x:Name="Ps5Repair" DockPanel.Dock="Left" Content="Refaire l’association" Click="RepairPs5" Margin="8,0,0,0" Visibility="Collapsed" />
-                        <Grid />
-                    </DockPanel>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel>
-                            <TextBlock Text="Importer une sauvegarde PS5" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock x:Name="Ps5Target" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,10,0,0" />
-                            <TextBlock x:Name="Ps5Guide" Foreground="#DDCDDE" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="19" />
-                            <TextBlock x:Name="Ps5Status" Foreground="White" TextWrapping="Wrap" Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite" />
-                            <ProgressBar x:Name="Ps5Progress" Height="6" Margin="0,8,0,0" Visibility="Collapsed" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </DockPanel>
             </Border>
         </Grid>
         <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0" Orientation="Horizontal"
