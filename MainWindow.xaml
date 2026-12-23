@@ -197,7 +197,7 @@
                          <TextBlock Text="Configure ton jeu" Foreground="#FFD7E7" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" />
                          <Button x:Name="ShowGameInstall" Content="Installer le jeu…" Click="ShowInstaller" Visibility="Collapsed"
                                  HorizontalAlignment="Center" Margin="0,8,0,0" Background="#623354" BorderBrush="#F0A3D9" />
-                         <Button Content="J’ai déjà le jeu / Reprendre…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
+                          <Button x:Name="ChooseGame" Content="J’ai déjà le jeu / Reprendre…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
                      <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
@@ -246,7 +246,7 @@
                                             ToolTip="Demande le 3× au prochain lancement. Si le matériel ou le pilote le refuse, XeFG peut revenir au 2×. Vérifie le résultat avec F8." />
                               </WrapPanel>
                               <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
-                                  <TextBlock Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                  <TextBlock x:Name="DlssLabel" Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
                                   <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />
                               </StackPanel>
                              <DockPanel>
@@ -356,7 +356,7 @@
                                 <MenuItem Grid.Row="5" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
                                 <MenuItem Grid.Row="6" Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
-                                            ToolTip="Logos des marques réelles (Ford, Porsche, Lamborghini…) sur 168 voitures, circulation comprise. Premier lancement : téléchargement officiel (328 Mo) puis installation silencieuse ; environ 3 Go libres requis. Jeu en version Xbox 1.0.2.1." />
+                                            ToolTip="Logos réels sur 168 voitures, circulation comprise. Version Xbox 1.0.2.1. Première installation : 328 Mo à télécharger, prévoir 4 Go libres sur NTFS. Les patchs sont vérifiés avant chaque lancement et partagés entre profils si le disque le permet." />
                                 <Separator Grid.Row="7" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
                                 <MenuItem Grid.Row="8" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
@@ -411,7 +411,7 @@
                  </StackPanel>
              </Border>
          </Grid>
-         <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle">
+         <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="InstallerKeyDown">
              <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
                      Background="#211926" BorderBrush="#9B6596" BorderThickness="1" CornerRadius="14">
                  <StackPanel>

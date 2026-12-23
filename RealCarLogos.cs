@@ -1,6 +1,9 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,9 +32,63 @@ internal static class RealCarLogos
         };
     }
 
-    private static bool Ready(string mods) =>
-        File.Exists(Path.Combine(mods, "carswap.dll")) &&
-        File.Exists(Path.Combine(mods, "carswap", "logos-sauvegarde", "liste.json"));
+    // Clean 1.9 installation on Xbox 1.0.2.1. Never trust paths or digests
+    // from an unverified profile, even if its old ready marker is present.
+    private const string List = @"carswap\logos-sauvegarde\liste.json";
+    private const string ListHash = "24C36F46126770395C9BEE2DA2E02D781E5191BC9346BD0E753F698B384EA43D";
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string link, string existing, IntPtr reserved);
+
+    private static bool Plain(string path) => (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
+
+    private static bool Valid(string file, string sha)
+    {
+        if (!File.Exists(file) || !Plain(file)) return false;
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read,
+            1024 * 256, FileOptions.SequentialScan);
+        return Convert.ToHexString(SHA256.HashData(stream)).Equals(sha, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool Place(string from, string to, bool share, string sha)
+    {
+        // Never overwrite in place: a damaged file may have other hard links.
+        string temp = Path.Combine(Path.GetDirectoryName(to)!, Guid.NewGuid().ToString("N"));
+        try
+        {
+            if (!File.Exists(from) || !Plain(from)) return false;
+            if (!share || !CreateHardLinkW(temp, from, IntPtr.Zero)) File.Copy(from, temp);
+            if (!Valid(temp, sha)) return false;
+            File.Move(temp, to, true);
+            return true;
+        }
+        finally { File.Delete(temp); }
+    }
+
+    private static bool Restore(string sourceMods, string mods, IProgress<string>? progress)
+    {
+        foreach (var dir in new[] { sourceMods, Path.Combine(sourceMods,"carswap"), Path.GetDirectoryName(Path.Combine(sourceMods,List))! })
+            if (!Directory.Exists(dir) || !Plain(dir)) return false;
+        string list = Path.Combine(sourceMods, List);
+        if (!File.Exists(list) || !Plain(list) || new FileInfo(list).Length != 6247) return false;
+        byte[] bytes = File.ReadAllBytes(list);
+        if (Convert.ToHexString(SHA256.HashData(bytes)) != ListHash) return false;
+        using var json = JsonDocument.Parse(bytes);
+        int count = 0;
+        foreach (var item in json.RootElement.GetProperty("files").EnumerateArray())
+        {
+            string name = item.GetProperty("name").GetString()!;
+            string sha = item.GetProperty("sha").GetString()!;
+            bool patch = name.EndsWith(".carpatch", StringComparison.Ordinal);
+            string relative = patch ? Path.Combine("carswap", name) : name;
+            string file = Path.Combine(mods, relative);
+            progress?.Report($"Vérification de Real Car Logos… {++count}/40");
+            if (Valid(file, sha)) continue;
+            if (sourceMods == mods) return false;
+            string from = Path.Combine(sourceMods, relative);
+            if (!Place(from, file, patch, sha)) return false;
+        }
+        return sourceMods == mods || Place(list, Path.Combine(mods,List), false, ListHash);
+    }
 
     // Installs the real car logos into the profile's default mods folder, where
     // the engine loads carswap.dll when LARP_NO_MODS is not set. The game files
@@ -40,14 +97,34 @@ internal static class RealCarLogos
     {
         string mods = Path.Combine(bin, "mods");
         string marker = Path.Combine(bin, ".carswap-ready");
-        if (File.Exists(marker) && File.ReadAllText(marker) == Version && Ready(mods)) return;
+        string engines = Directory.GetParent(bin)!.FullName;
+        if (!Path.GetFileName(bin).Contains($"-carswap-{Version}-", StringComparison.Ordinal) || !Plain(bin))
+            throw new InvalidDataException("Profil Real Car Logos isolé requis.");
+        using var gate = File.Open(Path.Combine(engines,".carswap.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        foreach (string dir in new[] { mods, Path.Combine(mods,"carswap"), Path.GetDirectoryName(Path.Combine(mods,List))! })
+        {
+            Directory.CreateDirectory(dir);
+            if (!Plain(dir)) throw new InvalidDataException("Dossier Real Car Logos redirigé.");
+        }
+        if (Restore(mods, mods, progress))
+        {
+            if (!File.Exists(marker) || !Plain(marker) || new FileInfo(marker).Length != Version.Length || File.ReadAllText(marker) != Version)
+                Mark(marker);
+            return;
+        }
         File.Delete(marker);
-        string source = Path.Combine(bin, "carswap-source");
+        foreach (string other in Directory.EnumerateDirectories(engines, $"*-carswap-{Version}-*"))
+        {
+            if (other.Equals(bin, StringComparison.OrdinalIgnoreCase) || !Plain(other)) continue;
+            if (Restore(Path.Combine(other,"mods"), mods, progress)) { Mark(marker); return; }
+        }
+        string source = Path.Combine(engines, Guid.NewGuid().ToString("N"));
+        string staged = Path.Combine(source, "mods");
         try
         {
             Directory.CreateDirectory(source);
             await Archive.InstallAsync(source, SelectSource, progress);
-            Directory.CreateDirectory(mods);
+            Directory.CreateDirectory(staged);
             progress?.Report("Installation des vrais logos (quelques minutes)…");
             var info = new ProcessStartInfo(Path.Combine(source, "logos-installeur.exe"))
             {
@@ -60,20 +137,26 @@ internal static class RealCarLogos
             info.ArgumentList.Add("--jeu");
             info.ArgumentList.Add(gameFolder);
             info.ArgumentList.Add("--mods");
-            info.ArgumentList.Add(mods);
+            info.ArgumentList.Add(staged);
             info.ArgumentList.Add("--oui");
             using var process = Process.Start(info) ?? throw new IOException("Installeur Real Car Logos absent.");
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-            await process.WaitForExitAsync(timeout.Token);
+            try { await process.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+                throw;
+            }
             if (process.ExitCode != 0)
             {
                 string error = (await stderr).Trim();
                 if (error.Length == 0) error = (await stdout).Trim();
                 throw new InvalidDataException($"L'installeur a rendu le code 0x{process.ExitCode:X8}. {error}".Trim());
             }
-            if (!Ready(mods)) throw new InvalidDataException("Installation des vrais logos incomplète.");
+            if (!Restore(staged, mods, progress)) throw new InvalidDataException("Installation des vrais logos incomplète ou incompatible.");
         }
         finally
         {
@@ -82,6 +165,13 @@ internal static class RealCarLogos
             try { Directory.Delete(source, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        File.WriteAllText(marker, Version);
+        Mark(marker);
+    }
+
+    private static void Mark(string marker)
+    {
+        string temp = marker + ".tmp-" + Guid.NewGuid().ToString("N");
+        try { File.WriteAllText(temp, Version); File.Move(temp, marker, true); }
+        finally { File.Delete(temp); }
     }
 }

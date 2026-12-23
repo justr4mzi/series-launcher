@@ -295,6 +295,7 @@ public partial class MainWindow : Window
         MissingGame.Visibility = Visibility.Visible;
         LoadInstaller();
         ShowGameInstall.Visibility = gameInstaller is null ? Visibility.Collapsed : Visibility.Visible;
+        ChooseGame.Content = gameInstaller is null ? "Choisir le dossier du jeu…" : "J’ai déjà le jeu / Reprendre…";
     }
 
     private void LoadInstaller()
@@ -354,6 +355,13 @@ public partial class MainWindow : Window
         if (picker.ShowDialog(this) != true) return;
         installDestination = GameInstall.DestinationFromSelection(picker.FolderName);
         RefreshInstallDestination();
+    }
+
+    private void InstallerKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || busy || gameDownload is not null || TorrentConnectionLimit.IsDropDownOpen) return;
+        DismissInstaller(sender, e);
+        e.Handled = true;
     }
 
     private void DismissInstaller(object sender, RoutedEventArgs e)
@@ -474,6 +482,7 @@ public partial class MainWindow : Window
         bool dlss = (Gpu.SelectedItem as GraphicsChoice)?.Card?.IsRtx50 == true;
         bool generated = dlss || XeFg.IsChecked == true;
         bool triple = dlss ? DlssTriple.IsChecked == true : FramePlusModule.Native && FramePlus.IsChecked == true;
+        DlssLabel.Text = $"DLSS 4.5 : upscaling et génération {(DlssTriple.IsChecked == true ? 3 : 2)}×";
         Limit20Fps.Content = generated
             ? $"20 FPS natifs · cible { (triple ? 60 : 40) } FPS affichés"
             : "Limiter à 20 FPS natifs";
@@ -651,8 +660,8 @@ public partial class MainWindow : Window
             if (!item.IsCheckable) continue;
             if (item.Tag is "ViceNeon")
             {
-                item.IsChecked = saved.ViceNeon;
                 item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
+                item.IsChecked = item.IsEnabled && saved.ViceNeon;
             }
             else if (item.Tag is "Distance")
             {
@@ -750,7 +759,7 @@ public partial class MainWindow : Window
                 : tag switch
                 {
                     "ViEmotes" => "VI Emotes et VISE au prochain lancement (507 Mo). Maintiens B ou la croix gauche.",
-                    "CarLogos" => "Vrais logos des voitures au prochain lancement : téléchargement officiel puis installation (quelques minutes).",
+                    "CarLogos" => "Real Car Logos sera vérifié au prochain lancement. Première installation : 328 Mo à télécharger.",
                     _ => "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
                 };
         }
@@ -814,6 +823,8 @@ public partial class MainWindow : Window
         if (requireGame && !HasGame())
         {
             ShowMissingGame();
+            GameFolderError.Text = "Sélectionne le dossier contenant game_scarlett_master.exe pour jouer.";
+            ChooseGame.Focus();
             return false;
         }
         else if (Gpu.SelectedItem is not GraphicsChoice { Card: not null }) error = "Choisis une carte graphique détectée sur ce PC.";
@@ -1091,6 +1102,13 @@ public partial class MainWindow : Window
         SaveSlotsDescription.Text = configured
             ? $"Sauvegarde active : {slots.ActiveName}. Tu peux changer de sauvegarde quand le jeu est fermé."
             : "Ta première sauvegarde reste en place. Donne un nom à la deuxième pour démarrer une partie ou en importer une.";
+        bool running = LauncherFiles.GameRunning();
+        CreateSaveChoices.IsEnabled = !running;
+        if (running)
+        {
+            UseFirstSave.IsEnabled = UseSecondSave.IsEnabled = false;
+            SaveSlotsDescription.Text = $"Sauvegarde active : {slots.ActiveName}. Ferme le jeu puis rouvre ce menu pour changer, créer ou importer une sauvegarde.";
+        }
         SaveSlotsError.Text = "";
     }
 
