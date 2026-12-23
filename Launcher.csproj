@@ -9,10 +9,10 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>3.1.0</Version>
-    <!-- A local preview must be able to receive the final 3.1.0 update. -->
-    <InformationalVersion Condition="'$(LocalPreview)' == 'true'">3.1.0-preview</InformationalVersion>
-    <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.1</FileVersion>
+    <Version>4.0.0</Version>
+    <!-- Keep the preview below the final release for the Windows updater. -->
+    <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
+    <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
