@@ -1,0 +1,134 @@
+using System;
+using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Input;
+
+namespace LeonidaLauncher;
+
+public partial class MainWindow
+{
+    private EngineCache.Inventory? cachePreview;
+    private CancellationTokenSource? cacheScanCancel;
+    private CancellationTokenSource? cacheRemovalCancel;
+
+    private async Task ScanOldCaches()
+    {
+        if (cacheScanCancel != null || busy) return;
+        using var cancel = new CancellationTokenSource();
+        cacheScanCancel = cancel;
+        cachePreview = null;
+        CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Collapsed;
+        CacheRows.ItemsSource = null;
+        CacheSummary.Text = "Recherche des anciens caches…";
+        CacheDetails.Text = "Les caches des moteurs actuels sont conservés, même si tu changes de carte graphique.";
+        CacheProgress.IsIndeterminate = true;
+        CacheProgress.Visibility = Visibility.Visible;
+        try
+        {
+            var scan = await Task.Run(() => EngineCache.Scan(cancel.Token));
+            if (cancel.IsCancellationRequested) return;
+            if (scan.Running)
+            {
+                CacheSummary.Text = "Ferme le jeu avant le nettoyage.";
+                return;
+            }
+            if (scan.Entries.Count == 0)
+            {
+                CacheSummary.Text = "Aucun ancien cache à supprimer.";
+            }
+            else
+            {
+                cachePreview = scan;
+                CacheRows.ItemsSource = scan.Entries;
+                CacheSummary.Text = scan.Bytes == 0 ? "Anciens dossiers vides" : $"Environ {EngineCache.Format(scan.Bytes)} à libérer";
+                CacheHint.Content = scan.Bytes == 0 ? "Anciens caches" : $"Libérer ≈ {EngineCache.Format(scan.Bytes)}";
+                CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Visible;
+                CacheDetails.Text = "Supprimer définitivement ces dossiers ? Une ancienne version du lanceur devra recréer ses caches. Les caches actuels, tes sauvegardes et tes téléchargements sont conservés.";
+            }
+            if (scan.Skipped > 0) CacheDetails.Text += "\nCertains dossiers contiennent des éléments inconnus ou inaccessibles. Ils sont conservés.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            CacheSummary.Text = "Vérification indisponible. Réessaie plus tard.";
+        }
+        finally
+        {
+            cacheScanCancel = null;
+            CacheProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ShowCacheCleanup(object sender, RoutedEventArgs e)
+    {
+        if (busy || !MainContent.IsEnabled) return;
+        MainContent.IsEnabled = false;
+        CacheOverlay.Visibility = Visibility.Visible;
+        CacheBack.Focus();
+        // The footer opens the existing estimate. The menu also allows a fresh
+        // scan. Removal always revalidates the preview before touching a file.
+        if (sender != CacheHint || cachePreview == null) _ = ScanOldCaches();
+    }
+
+    private async void DeleteOldCaches(object sender, RoutedEventArgs e)
+    {
+        if (busy || CacheOverlay.Visibility != Visibility.Visible || cachePreview is not { } preview) return;
+        using var cancel = new CancellationTokenSource();
+        cacheRemovalCancel = cancel;
+        cachePreview = null;
+        SetBusy(true);
+        CacheConfirm.Visibility = CacheHint.Visibility = Visibility.Collapsed;
+        CacheBack.Content = "Arrêter";
+        CacheBack.Focus();
+        CacheSummary.Text = "Nettoyage en cours…";
+        CacheDetails.Text = "Tu peux arrêter le nettoyage. Les fichiers déjà supprimés ne seront pas restaurés.";
+        CacheProgress.Value = 0;
+        CacheProgress.IsIndeterminate = false;
+        CacheProgress.Visibility = Visibility.Visible;
+        try
+        {
+            var progress = new Progress<double>(value => CacheProgress.Value = value * 100);
+            var result = await Task.Run(() => EngineCache.Remove(preview, progress, cancel.Token));
+            CacheSummary.Text = result.Running ? "Nettoyage suspendu : jeu en cours." :
+                cancel.IsCancellationRequested ? "Nettoyage arrêté." : result.Skipped > 0 ? "Nettoyage incomplet." : "Nettoyage terminé.";
+            CacheDetails.Text = $"Dossiers supprimés : {result.Removed} sur {preview.Entries.Count}. Volume supprimé : {EngineCache.Format(result.Bytes)}.";
+            if (result.Skipped > 0) CacheDetails.Text += "\nFerme le jeu et les dossiers ouverts, puis relance l’analyse pour vérifier les fichiers restants.";
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            CacheSummary.Text = "Nettoyage interrompu.";
+            CacheDetails.Text = "Rouvre le nettoyage pour vérifier les fichiers restants.";
+        }
+        finally
+        {
+            cacheRemovalCancel = null;
+            CacheProgress.Visibility = Visibility.Collapsed;
+            CacheRows.ItemsSource = null;
+            CacheBack.IsEnabled = true;
+            CacheBack.Content = "Fermer";
+            SetBusy(false);
+        }
+    }
+
+    private void DismissCache(object sender, RoutedEventArgs e)
+    {
+        if (cacheRemovalCancel is { } cancel)
+        {
+            cancel.Cancel();
+            CacheBack.IsEnabled = false;
+            return;
+        }
+        CacheOverlay.Visibility = Visibility.Collapsed;
+        SetBusy(false);
+        MoreButton.Focus();
+    }
+
+    private void CacheKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        DismissCache(sender, e);
+        e.Handled = true;
+    }
+}

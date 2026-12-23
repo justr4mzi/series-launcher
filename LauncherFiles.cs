@@ -285,7 +285,7 @@ internal static class LauncherFiles
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
-        string cache = Path.Combine(Cache, gpu.Vendor == 0x8086 ? "intel-vodka" : nvidia ? "nvidia-vodka-090" : "amd-fusion-202");
+        string cache = Path.Combine(Cache, EngineCache.Current(gpu.Vendor));
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
         var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))

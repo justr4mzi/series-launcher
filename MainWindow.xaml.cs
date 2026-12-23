@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         Loaded += Initialize;
         StateChanged += (_, _) => UpdateTrailer();
         inputTimer.Tick += (_, _) => RefreshAutomaticInput();
-        Closed += (_, _) => inputTimer.Stop();
+        Closed += (_, _) => { inputTimer.Stop(); cacheScanCancel?.Cancel(); };
         Closing += (_, e) =>
         {
             if (busy)
@@ -138,6 +138,7 @@ public partial class MainWindow : Window
 
             _ = CheckUpdates();
             _ = CheckNvidia();
+            _ = ScanOldCaches();
             Poster.Source = ReadImage("poster.jpg");
             Logo.Source = ReadImage("logo-download.png");
             if (Logo.Source is not null)
@@ -197,7 +198,7 @@ public partial class MainWindow : Window
 
     private void OpenUpdateOffer()
     {
-        if (busy || checkingNvidia || GameInstallOverlay.Visibility == Visibility.Visible ||
+        if (busy || checkingNvidia || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
             ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible || Ps5Overlay.Visibility == Visibility.Visible ||
             availableUpdate is not { } update) return;
         updateOfferPending = false;
@@ -637,7 +638,15 @@ public partial class MainWindow : Window
         var button = (Button)sender;
         button.ContextMenu.PlacementTarget = button;
         button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
-        foreach (var item in button.ContextMenu.Items.OfType<MenuItem>())
+        RefreshMenu(button.ContextMenu);
+        button.ContextMenu.IsOpen = true;
+    }
+
+    private void MoreMenuOpening(object sender, ContextMenuEventArgs e) => RefreshMenu(MoreButton.ContextMenu);
+
+    private void RefreshMenu(ContextMenu menu)
+    {
+        foreach (var item in menu.Items.OfType<MenuItem>())
         {
             if (!item.IsCheckable) continue;
             if (item.Tag is "ViceNeon")
@@ -662,7 +671,6 @@ public partial class MainWindow : Window
                 _ => false
             };
         }
-        button.ContextMenu.IsOpen = true;
     }
 
     private void ToggleVivid(object sender, RoutedEventArgs e)
@@ -908,7 +916,7 @@ public partial class MainWindow : Window
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
             GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible &&
-            Ps5Overlay.Visibility != Visibility.Visible;
+            Ps5Overlay.Visibility != Visibility.Visible && CacheOverlay.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();
@@ -930,6 +938,7 @@ public partial class MainWindow : Window
         var monitor = (Display)Monitor.SelectedItem;
         var size = (SizeChoice)Resolution.SelectedItem;
         launchInProgress = true;
+        cacheScanCancel?.Cancel();
         SetBusy(true);
         LaunchProgress.IsIndeterminate = true;
         LaunchProgress.Visibility = Visibility.Visible;

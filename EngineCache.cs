@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+namespace LeonidaLauncher;
+
+internal static class EngineCache
+{
+    public static string Current(uint vendor) => vendor switch
+    {
+        0x1002 => "amd-fusion-202", 0x8086 => "intel-vodka", _ => "nvidia-vodka-090"
+    };
+
+    // Historical LauncherFiles.GameStart paths only. Never infer obsolescence from
+    // age, size, selected GPU, or a prefix shared with a future engine.
+    private static readonly string[] Retired = { "amd", "amd-before-200", "nvidia", "nvidia-vodka" };
+    private static bool Eligible(string name) => Retired.Contains(name, StringComparer.Ordinal) &&
+        !new uint[] { 0x1002, 0x8086, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    public static string Format(long bytes) => bytes switch
+    {
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):N2} Gio",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):N1} Mio",
+        >= 1024 => $"{bytes / 1024.0:N1} Kio",
+        _ => $"{bytes} o"
+    };
+
+    internal sealed record Entry(string Name, long Bytes, int Files, int Stamp)
+    {
+        public string Size => Format(Bytes);
+    }
+    internal sealed record Inventory(List<Entry> Entries, int Skipped, bool Running)
+    {
+        public long Bytes => Entries.Sum(e => e.Bytes);
+    }
+    internal sealed record Result(long Bytes, int Removed, int Skipped, bool Running);
+
+    private static bool Unavailable(Exception e) => e is IOException or UnauthorizedAccessException or Win32Exception;
+
+    public static Inventory Scan(CancellationToken cancel)
+    {
+        var found = new List<Entry>();
+        int skipped = 0;
+        if (LauncherFiles.GameRunning()) return new(found, 0, true);
+        foreach (string name in Retired)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!Eligible(name) || !Directory.Exists(Path.Combine(LauncherFiles.Cache, name))) continue;
+            try { found.Add(Inspect(name, cancel)); }
+            catch (Exception ex) when (Unavailable(ex)) { skipped++; }
+        }
+        return new(found, skipped, false);
+    }
+
+    public static Result Remove(Inventory preview, IProgress<double> progress, CancellationToken cancel)
+    {
+        int removed = 0, files = 0;
+        long bytes = 0;
+        int total = Math.Max(1, preview.Entries.Sum(e => e.Files));
+        var timer = Stopwatch.StartNew();
+        bool running = false;
+        foreach (var item in preview.Entries)
+        {
+            if (cancel.IsCancellationRequested || (running = LauncherFiles.GameRunning())) break;
+            if (!Eligible(item.Name)) continue;
+            try
+            {
+                // Recheck the entire tree after confirmation. A changed, mixed or
+                // inaccessible cache is left alone. No recursive Directory.Delete.
+                if (Inspect(item.Name, cancel) != item) continue;
+                running = LauncherFiles.GameRunning();
+                if (running) break;
+                Walk(item.Name, cancel, file =>
+                {
+                    if (timer.ElapsedMilliseconds >= 1500)
+                    {
+                        running = LauncherFiles.GameRunning();
+                        if (running) throw new OperationCanceledException();
+                        timer.Restart();
+                    }
+                    long length = file.Length;
+                    file.Delete();
+                    bytes += length;
+                    if (++files % 512 == 0) progress.Report((double)files / total);
+                }, remove: true);
+                removed++;
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex) when (Unavailable(ex)) { /* Locked or changed: allow a later retry. */ }
+        }
+        return new(bytes, removed, preview.Entries.Count - removed, running);
+    }
+
+    private static Entry Inspect(string name, CancellationToken cancel)
+    {
+        long bytes = 0;
+        int count = 0;
+        var stamp = new HashCode();
+        Walk(name, cancel, file =>
+        {
+            count++;
+            bytes += file.Length;
+            stamp.Add(file.FullName);
+            stamp.Add(file.Length);
+            stamp.Add(file.LastWriteTimeUtc.Ticks);
+        }, remove: false);
+        return new(name, bytes, count, stamp.ToHashCode());
+    }
+
+    private enum Level { Root, Images, Storage, Pipelines, Shaders, Blobs, ShaderBucket, BlobBucket }
+    private static readonly Regex BlobFolder = new(@"\Ablobs-windows-v1-[0-9a-f]{64}-[0-9a-f]{16}-plain\z", RegexOptions.Compiled);
+    private static bool Hex(string value, int length) => value.Length == length && !value.AsSpan().ContainsAnyExcept("0123456789abcdef");
+    private static Level Child(Level parent, string name) => (parent, name) switch
+    {
+        (Level.Root, "images") => Level.Images,
+        (Level.Root, "dstorage") => Level.Storage,
+        (Level.Root, "pipelines") => Level.Pipelines,
+        (Level.Root, "shaders") => Level.Shaders,
+        (Level.Pipelines, _) when BlobFolder.IsMatch(name) => Level.Blobs,
+        (Level.Shaders, _) when Hex(name, 2) => Level.ShaderBucket,
+        (Level.Blobs, _) when Hex(name, 2) => Level.BlobBucket,
+        _ => throw new IOException("Dossier non reconnu.")
+    };
+
+    private static bool Known(Level level, string file) => level switch
+    {
+        Level.Images => file.Length == 31 && file.StartsWith("larp-image-", StringComparison.Ordinal) &&
+            file.EndsWith(".dll", StringComparison.Ordinal) && Hex(file.Substring(11, 16), 16),
+        Level.Storage => file is "data.bin" or "index.bin" or "series-ranges-v1.bin",
+        Level.Pipelines => file is "created-pipelines.bin" or "created-shaders.bin" or "drawn-pipelines.txt" or "quad-pipelines.txt",
+        Level.Blobs => file == "warm-manifest-v1.bin",
+        Level.ShaderBucket => Hex(file, 62),
+        Level.BlobBucket => Hex(file, 30),
+        _ => false
+    };
+
+    private static void Walk(string name, CancellationToken cancel, Action<FileInfo> visit, bool remove)
+    {
+        if (!Eligible(name)) throw new IOException();
+        var cache = new DirectoryInfo(LauncherFiles.Cache);
+        var parents = new Stack<DirectoryInfo>();
+        for (var dir = cache; dir != null; dir = dir.Parent) parents.Push(dir);
+        var locks = new Stack<SafeFileHandle>();
+        try
+        {
+            foreach (var dir in parents) locks.Push(Pin(dir));
+            Traverse(new DirectoryInfo(Path.Combine(cache.FullName, name)), Level.Root);
+        }
+        finally { foreach (var handle in locks) handle.Dispose(); }
+
+        void Traverse(DirectoryInfo dir, Level level)
+        {
+            using (Pin(dir))
+            {
+                foreach (var entry in dir.EnumerateFileSystemInfos())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException();
+                    if (entry is DirectoryInfo sub) Traverse(sub, Child(level, sub.Name));
+                    else if (entry is FileInfo file && Known(level, file.Name)) visit(file);
+                    else throw new IOException("Fichier non reconnu.");
+                }
+            }
+            if (remove) dir.Delete(recursive: false);
+        }
+    }
+
+    // Open the directory itself, without following a junction. Keep parents open
+    // without FILE_SHARE_DELETE so they cannot be renamed underneath the walk.
+    private static SafeFileHandle Pin(DirectoryInfo dir)
+    {
+        const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000;
+        var handle = CreateFileW(dir.FullName, 0, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open,
+            backupSemantics | openReparsePoint, IntPtr.Zero);
+        if (!handle.IsInvalid && GetFileInformationByHandleEx(handle, 9, out var info, 8) &&
+            (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory) return handle;
+        handle.Dispose();
+        throw new IOException("Lien ou dossier inaccessible.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTag { public FileAttributes Attributes; public uint Tag; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,
+        FileMode mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int type, out AttributeTag info, uint size);
+}

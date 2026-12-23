@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="Series Launcher 3.0" Width="1180" Height="710" MinWidth="780" MinHeight="550" Language="fr-FR"
+        Title="GTA 6" Width="1180" Height="710" MinWidth="780" MinHeight="550" Language="fr-FR"
         Background="#100D16" WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="Manual"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14" Foreground="#FFF5FC"
          UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
@@ -34,23 +34,47 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="MenuSection" TargetType="Separator">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <DockPanel Margin="12,9,12,5" LastChildFill="True">
+                            <TextBlock Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="#FFACD8" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}" Foreground="#FFB7DF" FontWeight="SemiBold" FontSize="14" Margin="8,0,10,0" />
+                            <Border Height="1" Background="#58405B" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="FolderMenuItem" TargetType="MenuItem">
             <Setter Property="Foreground" Value="#FFF5FC" />
-            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Margin" Value="3,0" />
+            <Setter Property="Padding" Value="9,6" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="MenuItem">
-                        <Border x:Name="Row" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="4">
-                            <StackPanel Orientation="Horizontal">
-                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
-                                <Path x:Name="CheckMark" Margin="9,0,0,0" VerticalAlignment="Center"
-                                      Data="M 0,4 L 3,7 L 9,0" Stroke="#F0A3D9" StrokeThickness="1.7"
-                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" />
-                            </StackPanel>
+                        <Border x:Name="Row" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="6">
+                            <DockPanel>
+                                <Border x:Name="Box" DockPanel.Dock="Right" Width="16" Height="16" Margin="10,0,0,0" VerticalAlignment="Center"
+                                        CornerRadius="5" Background="#1B1422" BorderBrush="#957899" BorderThickness="1" Visibility="Collapsed">
+                                    <Path x:Name="CheckMark" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M 0,4 L 3,7 L 9,0"
+                                          Stroke="#2A152A" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" />
+                                </Border>
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                            </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Row" Property="Background" Value="#49364D" /></Trigger>
-                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="CheckMark" Property="Visibility" Value="Visible" /></Trigger>
+                            <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Box" Property="Visibility" Value="Visible" /></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#FFACD8" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#FFACD8" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Row" Property="Opacity" Value="0.57" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -165,7 +189,7 @@
                 <StackPanel Width="320">
                      <Image x:Name="Logo" Width="280" RenderOptions.BitmapScalingMode="HighQuality"
                             HorizontalAlignment="Center" Margin="0,0,0,22" Visibility="Collapsed" />
-                     <TextBlock x:Name="NeutralLogo" Text="Series Launcher 3.0" FontSize="35" FontWeight="SemiBold"
+                     <TextBlock x:Name="NeutralLogo" Text="GTA 6" FontSize="35" FontWeight="SemiBold"
                                 HorizontalAlignment="Center" Margin="0,0,0,22" />
                     <Button x:Name="Play" Click="PlayGame" HorizontalAlignment="Center" Width="150" Height="43"
                             Background="#2B2130" BorderBrush="#C78DB5" Foreground="#FFF5FC" FontWeight="SemiBold" FontSize="16" Content="Jouer" />
@@ -292,48 +316,100 @@
                         <Path x:Name="SoundCross" Visibility="Collapsed" Data="M 2,7 L 5,7 L 10,3 L 10,17 L 5,13 L 2,13 Z M 13,7.5 L 18,12.5 M 18,7.5 L 13,12.5" Stroke="#FAE7F5" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     </Grid>
                 </Button>
-                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterLink}" Content="⋯" Padding="6,8"
-                        ToolTip="Options du lanceur" AutomationProperties.Name="Options du lanceur" Click="ShowFolders">
+                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterButton}" Content="⋯" Width="40" FontSize="20" Padding="0,0,0,3"
+                        ToolTip="Options du lanceur" AutomationProperties.Name="Options du lanceur" Click="ShowFolders" ContextMenuOpening="MoreMenuOpening">
                     <Button.ContextMenu>
-                            <ContextMenu Background="#251E2C" BorderBrush="#614965" BorderThickness="1" Padding="4"
-                                         ItemContainerStyle="{StaticResource FolderMenuItem}">
+                            <ContextMenu Background="#211926" BorderBrush="#765579" BorderThickness="1" Padding="8,4,8,10"
+                                         VerticalOffset="-6" ItemContainerStyle="{StaticResource FolderMenuItem}">
+                                <ContextMenu.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" /><ColumnDefinition Width="18" /><ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                        </Grid>
+                                    </ItemsPanelTemplate>
+                                </ContextMenu.ItemsPanel>
                                 <ContextMenu.Template>
                                     <ControlTemplate TargetType="ContextMenu">
                                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="7">
+                                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}" CornerRadius="12">
                                             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
                                         </Border>
                                     </ControlTemplate>
                                 </ContextMenu.Template>
-                                 <MenuItem Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
-                                 <MenuItem Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
-                                  <MenuItem Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
-                                            ToolTip="En cas de crash, le lanceur envoie automatiquement des codes techniques. Les journaux détaillés restent sur ce PC." />
-                                   <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
-                                   <MenuItem Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
-                                   <MenuItem Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
-                                   <MenuItem Header="Vice City Neon (SDR)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
+                                <Separator Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE7F4;" AutomationProperties.Name="Graphismes" />
+                                <MenuItem Grid.Row="1" Header="Vice City Neon (SDR)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
                                              ToolTipService.ShowOnDisabled="True"
                                              ToolTip="AMD · Couleurs plus intenses en SDR. Décochez pour revenir au rendu d’origine." />
-                                  <MenuItem Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
+                                <MenuItem Grid.Row="2" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
                                             ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro." />
-                                  <MenuItem Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
-                                  <MenuItem Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
+                                <Separator Grid.Row="3" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
+                                <MenuItem Grid.Row="4" Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
+                                <MenuItem Grid.Row="5" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
-                                  <MenuItem Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
+                                <MenuItem Grid.Row="6" Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Logos des marques réelles (Ford, Porsche, Lamborghini…) sur 168 voitures, circulation comprise. Premier lancement : téléchargement officiel (328 Mo) puis installation silencieuse ; environ 3 Go libres requis. Jeu en version Xbox 1.0.2.1." />
-                                <MenuItem Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <Separator Grid.Row="7" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
+                                <MenuItem Grid.Row="8" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
-                                <MenuItem Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <MenuItem Grid.Row="9" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Édition Ultimate ou mise à niveau achetée sur Xbox. Appliqué au prochain lancement. Le lanceur ne vérifie pas ton compte." />
-                                <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
+                                <Separator Grid.Column="2" Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE74E;" AutomationProperties.Name="Sauvegardes" />
+                                <MenuItem Grid.Column="2" Grid.Row="1" Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
+                                <MenuItem Grid.Column="2" Grid.Row="2" Header="Importer une sauvegarde…" Click="ShowImport" />
+                                <MenuItem Grid.Column="2" Grid.Row="3" Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
+                                <MenuItem Grid.Column="2" Grid.Row="4" Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
+                                <Separator Grid.Column="2" Grid.Row="5" Style="{StaticResource MenuSection}" Tag="&#xE838;" AutomationProperties.Name="Dossiers et stockage" />
+                                <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les anciens caches…" Tag="Cleanup" Click="ShowCacheCleanup" />
+                                <MenuItem Grid.Column="2" Grid.Row="7" Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
+                                <MenuItem Grid.Column="2" Grid.Row="8" Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
+                                          ToolTip="En cas de crash, le lanceur envoie automatiquement des codes techniques. Les journaux détaillés restent sur ce PC." />
+                                <MenuItem Grid.Column="2" Grid.Row="9" Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
+                <Button x:Name="CacheHint" DockPanel.Dock="Left" Margin="12,0,0,0" Style="{StaticResource FooterLink}" Foreground="#FFB7DF"
+                        Visibility="Collapsed" Click="ShowCacheCleanup" ToolTip="Voir les anciens caches avant de les supprimer" />
                   <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
                          HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
              </DockPanel>
+         </Grid>
+         <Grid x:Name="CacheOverlay" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheKeyDown" KeyboardNavigation.TabNavigation="Cycle">
+             <Border x:Name="CacheCard" Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
+                     Background="#211926" BorderBrush="#82547B" BorderThickness="1" CornerRadius="14">
+                 <StackPanel>
+                     <TextBlock Text="Anciens caches" FontSize="22" FontWeight="SemiBold" />
+                     <TextBlock x:Name="CacheSummary" FontSize="16" FontWeight="SemiBold" Foreground="#FFB7DF" Margin="0,10,0,6"
+                                TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                     <ItemsControl x:Name="CacheRows">
+                         <ItemsControl.ItemTemplate>
+                             <DataTemplate>
+                                 <DockPanel Margin="0,4">
+                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Size}" Foreground="#E5D6EB" />
+                                     <TextBlock Text="{Binding Name}" />
+                                 </DockPanel>
+                             </DataTemplate>
+                         </ItemsControl.ItemTemplate>
+                     </ItemsControl>
+                     <ProgressBar x:Name="CacheProgress" Height="5" Margin="0,10,0,0" Foreground="#D579C4" Background="#452B46"
+                                  Visibility="Collapsed" AutomationProperties.Name="Progression du nettoyage" />
+                     <TextBlock x:Name="CacheDetails" TextWrapping="Wrap" Foreground="#DDCDDE" Margin="0,12,0,0" />
+                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+                         <Button x:Name="CacheBack" Content="Fermer" Click="DismissCache" />
+                         <Button x:Name="CacheConfirm" Content="Supprimer" Click="DeleteOldCaches" Margin="10,0,0,0" Visibility="Collapsed"
+                                 Background="#623354" BorderBrush="#F0A3D9" />
+                     </StackPanel>
+                 </StackPanel>
+             </Border>
          </Grid>
          <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle">
              <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
