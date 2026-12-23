@@ -883,8 +883,6 @@ public partial class MainWindow : Window
 
     private void TrailerViewportChanged(object sender, SizeChangedEventArgs e)
     {
-        // Preserve the logo proportions of the 1180 × 710 preview on smaller windows.
-        Logo.Width = 280 * Math.Min(1, Math.Min(e.NewSize.Width / 1180, e.NewSize.Height / 710));
         const double aspect = 16.0 / 9;
         double width = Math.Max(e.NewSize.Width, e.NewSize.Height * aspect);
         double height = width / aspect;
