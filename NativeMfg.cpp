@@ -22,6 +22,11 @@ void SetOutputFrame(uint64_t, bool) noexcept {}
 void ClearOutputFrame() noexcept {}
 }
 
+
+static thread_local const char* lastReason = "not_registered";
+extern "C" __declspec(dllexport) const char* SeriesPacingReason() noexcept {
+    return lastReason;
+}
 extern "C" __declspec(dllexport) int SeriesPacing(HMODULE fg, void* context, uint64_t generation,
                                                   ID3D12Device* device, unsigned op) noexcept {
     if (op == 1) {
@@ -31,6 +36,11 @@ extern "C" __declspec(dllexport) int SeriesPacing(HMODULE fg, void* context, uin
             if (sdk_pacing::Register(context, generation, device, error)) return 1;
         }
         std::fprintf(stderr, "Series pacing: %s\n", error.c_str());
+        // A GUI launch normally has no stderr. Keep the SDK failure for
+        // the calling thread only, so Rust can report it in the LAB log.
+        static thread_local char reason[256];
+        std::snprintf(reason, sizeof(reason), "%s", error.empty() ? "route_unavailable" : error.c_str());
+        lastReason = reason;
         return 0;
     }
     if (op == 2) sdk_pacing::Reset(context, generation);
@@ -46,7 +56,11 @@ extern "C" __declspec(dllexport) int SeriesNativeMfg(HMODULE fg, HMODULE ll) noe
         if (!fg || !ll) return 0;
         // Use the GPU's existing XeFG model. Only request the two extra images.
         static xess_host_unlock::Unlock unlock(fg, ll, 2, true);
-        return unlock.Applied().empty() ? 0 : 1;
+        if (unlock.Applied().empty()) return 0;
+        // Install once while loading the verified runtime. Register still
+        // checks the actual presenter, device and generation at creation.
+        std::string failure;
+        return sdk_pacing::Install(fg, failure) ? 2 : 1;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "Series native MFG: %s\n", e.what());
         return 0;

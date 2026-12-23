@@ -8,4 +8,4 @@ Le module PS5 est un port C# modifié et indépendant de [Save Garage v1.55.0](h
 - **[GarlicTransfer](https://github.com/earthonion/GarlicTransfer)**, par earthonion — GPL-3.0. Le transfert PS5 dérive de la version 0.3.7 telle qu’intégrée à Save Garage ; la connexion s’appuie sur le parcours de la version 0.4.0 adapté par Save Garage.
 - **[gta6-ps5-to-victory](https://github.com/Noamb15/gta6-ps5-to-victory)**, par Noamb15 — [licence MIT](gta6-ps5-to-victory-MIT.txt). Une partie de la conversion ASAV provient de ce projet via Save Garage.
 
-Les moteurs LarpCity AMD et NVIDIA, qBittorrent et libtorrent sont distribués avec leurs sources correspondantes et leurs notices dans les archives jointes à la release.
+Les trois moteurs de la version 3.0 sont distribués avec leurs sources et notices dans les archives jointes à la release. Le lanceur 3.0 n’embarque ni qBittorrent ni libtorrent. Pour les anciennes versions, consultez les archives jointes à chaque release.

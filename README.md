@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 3.0
+
+[Notes de la 3.0](RELEASE_NOTES_v3.0.0.md) · Trois profils moteur distincts pour AMD, NVIDIA et Intel. Choisissez Series S ou X, le plafond de 20 ou 30 FPS et la génération d’images. Le moteur AMD nécessite un processeur x86-64-v3. Conservez la [2.0.1](https://github.com/justr4mzi/series-launcher/releases/tag/v2.0.1) si votre processeur est plus ancien.
+
 ## Version 2.0.1
 
 [Notes de la 2.0.1](RELEASE_NOTES_v2.0.1.md) · L’option 3× est proposée sur AMD, NVIDIA et Intel. Les GeForce RTX 50 conservent le DLSS 3×. Le multiplicateur disponible dépend du GPU et du pilote.

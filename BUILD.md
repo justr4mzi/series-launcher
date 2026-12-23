@@ -1,5 +1,24 @@
 # Construire et publier une version
 
+## Series Launcher 3.0 (v3.0.0)
+
+Les instructions suivantes s’appliquent à la 3.0. Les sections antérieures décrivent les anciennes versions.
+
+1. Utiliser .NET 8, Rust 1.98.1 avec la cible MSVC x64 et Visual Studio Build Tools 2022. Construire l’adaptateur selon l’étape 2 de la 2.0.0 avec le `NativeMfg.cpp` du tag **v3.0.0**. Copier aussi `obj/native/SeriesNativeMfg.dll` vers `obj/native/SeriesVodkaMfg.dll`.
+2. Décompresser les trois archives de sources dans des dossiers séparés. Suivre leurs fichiers `BUILD.txt`. Utiliser l’empreinte BLAKE3 de la DLL construite à l’étape 1 pour `SERIES_ADAPTER_BUILD_HASH`. Copier le binaire AMD dans `obj/native/SeriesNativeX3.exe`.
+3. Créer `amd.zip`, `nvidia.zip` et `intel.zip` à la racine du projet. Placer l’exécutable AMD sous `Grand Theft Auto 6.exe`, les deux autres sous `SeriesLauncher.Vodka.exe`. Conserver les dépendances, notices et shaders de chaque moteur selon `runtime-sha256.txt` dans son archive source. Les deux modes AMD emploient le même binaire. Les fichiers de la distribution Windows peuvent être extraits des ressources de l’assembly du lanceur. Les anciens scripts `Package-*.ps1` ne ciblent pas la 3.0.
+4. Depuis la racine du projet, en PowerShell :
+
+```powershell
+$options = @('-c','Release','-r','win-x64','--self-contained','true','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
+dotnet publish observer/CrashObserver.csproj @options -o obj/observer-windows
+dotnet publish Launcher.csproj @options -p:BundleEngines=true -p:NativeMfg=true "-p:CrashObserverBundle=$PWD\obj\observer-windows\SeriesLauncher.CrashObserver.exe" -o bin/series-3
+```
+
+Le numéro de fichier est `3.0.0.0` et le tag `v3.0.0`. Le nom de téléchargement `Grand.Theft.Auto.VI.exe` est reconnu par le lanceur précédent. Les médias privés, listes de pipelines personnelles, profils et données de téléchargement sont exclus.
+
+## Historique
+
 Suivre les `BUILD.txt` des archives de sources de la version à compiler. Utiliser des chemins absolus pour les scripts d’empaquetage.
 
 - AMD : partir du commit `87f901788e88df0760a3dc486fed022a2755e2e5` de LarpCity, appliquer `changes.patch` de `larp-amd-sources.zip`, enregistrer les changements dans un commit puis compiler. Lancer `Package-Amd131.ps1 -Source <clone> -RuntimeZip <ancien-amd.zip> -SdlDirectory <runtimes>` avec les redistribuables de la v1.2.0 et les fichiers SDL 3.4.20 vérifiés à l’étape NVIDIA. Le script remplace le moteur et les shaders, et produit aussi l’archive des sources.

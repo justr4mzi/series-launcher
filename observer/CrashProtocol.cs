@@ -19,7 +19,7 @@ internal static class CrashProtocol
     public const string PipePrefix = "SeriesLauncher.Crash.";
     public const string StartupValue = "Series Launcher - Rapports de crash";
     public const string ObserverResource = "CrashObserver.exe";
-    public const string ObserverName = "SeriesLauncher.CrashObserver-v2.0.2.exe";
+    public const string ObserverName = "SeriesLauncher.CrashObserver-v3.0.0.exe";
     public const string Endpoint = "https://exciting-communication-production-45b64b80.up.railway.app/v1/crashes";
 
     public static string? EnvironmentValue(this IDictionary<string, string?> environment, string name) =>
