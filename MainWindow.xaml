@@ -320,6 +320,8 @@
                                   <MenuItem Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
                                   <MenuItem Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
+                                  <MenuItem Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
+                                            ToolTip="Logos des marques réelles (Ford, Porsche, Lamborghini…) sur 168 voitures, circulation comprise. Premier lancement : téléchargement officiel (328 Mo) puis installation silencieuse ; environ 3 Go libres requis. Jeu en version Xbox 1.0.2.1." />
                                 <MenuItem Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
                                 <MenuItem Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"

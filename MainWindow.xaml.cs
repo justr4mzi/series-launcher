@@ -268,7 +268,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
             if (IsLoaded && result is not null) SettingsError.Text = result;
@@ -658,6 +658,7 @@ public partial class MainWindow : Window
                 "UltimatePack" => saved.OwnsUltimateUpgrade,
                 "ViEmotes" => saved.ViEmotesEnabled,
                 "Menyoo" => saved.MenyooEnabled,
+                "CarLogos" => saved.CarLogosEnabled,
                 _ => false
             };
         }
@@ -725,20 +726,29 @@ public partial class MainWindow : Window
     private void ToggleMod(object sender, RoutedEventArgs e)
     {
         var item = (MenuItem)sender;
-        bool emotes = item.Tag is "ViEmotes";
-        string mod = emotes ? "VI Emotes" : "Menyoo DX12";
-        var config = emotes ? saved with { ViEmotesEnabled = item.IsChecked } : saved with { MenyooEnabled = item.IsChecked };
+        string tag = item.Tag as string ?? "";
+        string mod = tag switch { "ViEmotes" => "VI Emotes et VISE", "CarLogos" => "Real Car Logos", _ => "Menyoo DX12" };
+        var config = tag switch
+        {
+            "ViEmotes" => saved with { ViEmotesEnabled = item.IsChecked },
+            "CarLogos" => saved with { CarLogosEnabled = item.IsChecked },
+            _ => saved with { MenyooEnabled = item.IsChecked }
+        };
         try
         {
             LauncherFiles.Save(config);
             saved = config;
             Status.Text = !item.IsChecked ? $"{mod} désactivé pour le prochain lancement."
-                : emotes ? "VI Emotes et VISE au prochain lancement (507 Mo). Maintiens B ou la croix gauche."
-                : "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7.";
+                : tag switch
+                {
+                    "ViEmotes" => "VI Emotes et VISE au prochain lancement (507 Mo). Maintiens B ou la croix gauche.",
+                    "CarLogos" => "Vrais logos des voitures au prochain lancement : téléchargement officiel puis installation (quelques minutes).",
+                    _ => "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
+                };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            item.IsChecked = emotes ? saved.ViEmotesEnabled : saved.MenyooEnabled;
+            item.IsChecked = tag switch { "ViEmotes" => saved.ViEmotesEnabled, "CarLogos" => saved.CarLogosEnabled, _ => saved.MenyooEnabled };
             Status.Text = $"Impossible d’enregistrer le réglage de {mod}.";
         }
     }
@@ -929,7 +939,7 @@ public partial class MainWindow : Window
         {
             var config = saved;
             bool plus = FramePlusModule.UseX3(gpu, config);
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus, config.CarLogosEnabled));
             if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
             if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
@@ -952,6 +962,20 @@ public partial class MainWindow : Window
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
                     Status.Text = $"Impossible de préparer {mod} : {ex.Message}\nTu peux réessayer ou désactiver le mod dans ⋯.";
+                    return;
+                }
+            }
+            if (config.CarLogosEnabled)
+            {
+                try
+                {
+                    Status.Text = "Préparation de Real Car Logos…";
+                    var progress = new Progress<string>(text => Status.Text = text);
+                    await Task.Run(() => RealCarLogos.PrepareAsync(bin, config.GameFolder, progress));
+                }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    Status.Text = $"Impossible de préparer Real Car Logos : {ex.Message}\nTu peux réessayer ou désactiver le mod dans ⋯.";
                     return;
                 }
             }

@@ -21,7 +21,7 @@ internal sealed record Preferences(
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
-    bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false)
+    bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false)
 {
     public const int DefaultTorrentConnectionLimit = 200;
 
@@ -161,7 +161,7 @@ internal static class LauncherFiles
         }
     }
 
-    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false)
+    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false)
     {
         if (engine is not ("amd" or "nvidia" or "intel")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
@@ -170,6 +170,7 @@ internal static class LauncherFiles
         if (framePlus) profile += FramePlusModule.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
+        if (carLogosEnabled) profile += $"-carswap-{RealCarLogos.Version}";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
@@ -335,7 +336,9 @@ internal static class LauncherFiles
         env["LARP_MOUSE_INVERT_Y"] = config.InvertMouseY ? "1" : "0";
         env["LARP_WHEEL_SCROLL_INVERT"] = config.InvertWheel ? "1" : "0";
         env["LARP_DS_TRIGGERS"] = "1";
-        env["LARP_NO_MODS"] = "1";
+        // Real Car Logos is the only native mod: its carswap.dll loads from the
+        // profile's mods folder, so every other profile keeps all mods off.
+        if (!config.CarLogosEnabled) env["LARP_NO_MODS"] = "1";
         env["LARP_TRAINER"] = "0";
         env["LARP_LAUNCHER_ADAPTER"] = gpu.Index.ToString(CultureInfo.InvariantCulture);
         env["LARP_RESOLUTION"] = size.Key;
