@@ -118,7 +118,7 @@ internal static class LauncherUpdate
         return null;
     }
 
-    public static async Task DownloadAndStart(Release release, string target, IProgress<int> progress)
+    public static async Task DownloadAndStart(Release release, string target, IProgress<(long Bytes, double Rate)> progress)
     {
         EnsureGameClosed();
         Directory.CreateDirectory(Downloads);
@@ -140,7 +140,7 @@ internal static class LauncherUpdate
             {
                 byte[] buffer = new byte[65536];
                 long total = 0;
-                int lastPercent = -1;
+                var meter = new DownloadMeter();
                 int count;
                 while ((count = await input.ReadAsync(buffer, limit.Token)) != 0)
                 {
@@ -148,8 +148,7 @@ internal static class LauncherUpdate
                     if (total > release.Size) throw new InvalidDataException("La mise à jour est trop volumineuse.");
                     hash.AppendData(buffer, 0, count);
                     await output.WriteAsync(buffer.AsMemory(0, count), limit.Token);
-                    int percent = (int)(total * 100 / release.Size);
-                    if (percent != lastPercent) progress.Report(lastPercent = percent);
+                    if (meter.Sample(total, release.Size, out double rate)) progress.Report((total,rate));
                 }
                 if (total != release.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Le fichier téléchargé ne correspond pas à la release GitHub.");

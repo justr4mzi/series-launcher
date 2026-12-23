@@ -35,15 +35,14 @@ internal sealed record ModArchive(string Name, string Url, long Size, string Dig
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
             {
                 var buffer = new byte[65536];
-                int last = -1;
+                var meter = new DownloadMeter();
                 int count;
                 while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
                 {
                     if (output.Position + count > Size) throw new InvalidDataException($"Taille incorrecte : {Name}.");
                     await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                    int percent = (int)(100 * output.Position / Size);
-                    if (last != percent) progress?.Report($"Téléchargement de {Name} : {percent} %");
-                    last = percent;
+                    if (meter.Sample(output.Position, Size, out double speed))
+                        progress?.Report($"{Name} · {DownloadMeter.Percent(output.Position,Size)}\n{DownloadMeter.Details(output.Position,Size,speed)}");
                 }
             }
             if (!Verified(temp)) throw new InvalidDataException($"Archive invalide : {Name}.");

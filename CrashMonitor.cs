@@ -20,7 +20,6 @@ internal sealed record GameLaunchResult(Process? Process, int ExitCode = 0);
 
 internal static class CrashMonitor
 {
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> PackageHashes = new();
     private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string DisplayDrivers = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     private static readonly Regex VersionNumber = new(@"^[0-9]+(?:\.[0-9]+){1,3}$", RegexOptions.CultureInvariant);
@@ -92,8 +91,7 @@ internal static class CrashMonitor
             string engine = gpu.Vendor == 0x8086 ? "intel" : gpu.Engine;
             using Stream? package = assembly.GetManifestResourceStream(engine + ".zip");
             if (package is null || !InstallObserver(assembly)) return null;
-            string packageHash = PackageHashes.GetOrAdd(engine, static (_, stream) =>
-                Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), package);
+            string packageHash = LauncherFiles.PackageHash(engine, package);
             string gamePath = game.ArgumentList[1];
             string? gameBuild = FileVersionInfo.GetVersionInfo(gamePath).FileVersion;
             if (!IsVersionNumber(gameBuild))

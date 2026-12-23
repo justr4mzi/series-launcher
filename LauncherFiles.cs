@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -17,13 +18,13 @@ internal sealed record Preferences(
     string Input = "auto", double MouseSensitivity = 0.3, double AimSensitivity = 1,
     bool InvertMouseY = false, bool InvertWheel = false, bool DlssTriple = false,
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
-    bool TorrentIncomingConnections = false, bool TorrentTcpOnly = true, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
+    bool TorrentIncomingConnections = false, bool TorrentTcpOnly = false, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false)
 {
-    public const int DefaultTorrentConnectionLimit = 200;
+    public const int DefaultTorrentConnectionLimit = 500;
 
     public bool XeFgFor(GraphicsCard card) => card.Vendor switch
     {
@@ -161,6 +162,42 @@ internal static class LauncherFiles
         }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> PackageHashes = new();
+    internal static string PackageHash(string engine, Stream package) =>
+        PackageHashes.GetOrAdd(engine, static (_, stream) => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), package);
+
+    // Older launchers keyed the directory on the launcher's build ID. Adopt
+    // only the exact same profile, after checking every packaged file once.
+    private static string? PreviousEngine(string marker, string prefix, Stream zip, bool nativeAmd)
+    {
+        try
+        {
+            if (!File.Exists(marker)) return null;
+            string name = File.ReadAllText(marker).Trim();
+            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[prefix.Length..], "N", out _)) return null;
+            string folder = Path.Combine(Engines, name);
+            if (!Directory.Exists(folder) || File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint)) return null;
+            zip.Position = 0;
+            using var archive = new ZipArchive(zip, ZipArchiveMode.Read, leaveOpen:true);
+            foreach (var entry in archive.Entries)
+            {
+                if (entry.Name.Length == 0) continue;
+                string path = Path.Combine(folder, entry.FullName);
+                for (var dir = Directory.GetParent(path); dir != null && dir.FullName != folder; dir = dir.Parent)
+                    if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+                var file = new FileInfo(path);
+                if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+                using var expected = nativeAmd && entry.FullName == EngineName("amd")
+                    ? typeof(LauncherFiles).Assembly.GetManifestResourceStream("SeriesNativeX3.exe") : entry.Open();
+                if (expected is null) return null;
+                using var installed = file.OpenRead();
+                if (!SHA256.HashData(expected).AsSpan().SequenceEqual(SHA256.HashData(installed))) return null;
+            }
+            return folder;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false)
     {
         if (engine is not ("amd" or "nvidia" or "intel")) throw new ArgumentOutOfRangeException(nameof(engine));
@@ -187,14 +224,32 @@ internal static class LauncherFiles
             string label = menyooEnabled ? $"{engine.ToUpperInvariant()} avec Menyoo DX12" : engine.ToUpperInvariant();
             throw new InvalidOperationException($"Moteur {label} absent de cette version du lanceur.");
         }
-        // Different builds can have the same compressed length. A new
-        // assembly must not silently reuse the previous engine directory.
-        string bin = Path.Combine(Engines, $"{profile}-{zip.Length}-{typeof(LauncherFiles).Module.ModuleVersionId:N}");
+        string digest = PackageHash(engine, zip);
+        string prefix = $"{profile}-{zip.Length}-";
+        string bin = Path.Combine(Engines, prefix + "sha-" + digest[..32]);
+        string adoption = bin + ".ref";
+        if (File.Exists(adoption))
+        {
+            string name = File.ReadAllText(adoption).Trim();
+            if (name.StartsWith(prefix, StringComparison.Ordinal) && Guid.TryParseExact(name[prefix.Length..], "N", out _) &&
+                File.Exists(Path.Combine(Engines, name, executable)) &&
+                !File.GetAttributes(Path.Combine(Engines, name)).HasFlag(FileAttributes.ReparsePoint))
+                bin = Path.Combine(Engines, name);
+        }
+        if (!File.Exists(Path.Combine(bin, executable)) &&
+            PreviousEngine(marker, prefix, zip, engine == "amd" && framePlus) is string previous)
+        {
+            bin = previous;
+            string temp = adoption + "." + Guid.NewGuid().ToString("N");
+            try { File.WriteAllText(temp, Path.GetFileName(bin)); File.Move(temp, adoption, true); }
+            finally { File.Delete(temp); }
+        }
         if (!File.Exists(Path.Combine(bin, executable)))
         {
             string staged = Path.Combine(Engines, Guid.NewGuid().ToString("N"));
             try
             {
+                zip.Position = 0;
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(staged);
                 if (!File.Exists(Path.Combine(staged, executable)))

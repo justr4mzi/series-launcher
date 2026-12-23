@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 namespace LeonidaLauncher;
 
-internal static class SaveImport
+internal static partial class SaveImport
 {
     private const string User = "0009000000000001";
     private const string Service = "00000000-0000-0000-0000-00007952987a";
@@ -77,7 +77,7 @@ internal static class SaveImport
         }
     }
 
-    private static void CopyFolder(string path, string output)
+    private static void CopyFolder(string path, string output, long budget = MaxBytes)
     {
         string[] candidates =
         [
@@ -107,6 +107,7 @@ internal static class SaveImport
                     if (!Blob.IsMatch(blob)) continue;
                     CheckLink(file);
                     Account(ref total, new FileInfo(file).Length);
+                    if (total > budget) throw new IOException("Espace insuffisant pour la copie de secours.");
                     string dir = Path.Combine(output, name, number);
                     Directory.CreateDirectory(dir);
                     File.Copy(file, Path.Combine(dir, blob));

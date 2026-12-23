@@ -161,6 +161,60 @@
             <Setter Property="Background" Value="#251E2C" /><Setter Property="BorderBrush" Value="#614965" />
         </Style>
         <Style x:Key="FieldLabel" TargetType="TextBlock"><Setter Property="Foreground" Value="#D8C6DA" /><Setter Property="FontSize" Value="12" /></Style>
+        <Style x:Key="PinkSwitch" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#FFF5FC"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <DockPanel Height="30" Background="Transparent">
+                            <Border x:Name="Track" DockPanel.Dock="Right" Width="34" Height="20" CornerRadius="10"
+                                    BorderBrush="Transparent" BorderThickness="1" Background="#584852">
+                                <Ellipse x:Name="Thumb" Width="15" Height="15" Margin="1,0" HorizontalAlignment="Left" Fill="#F5E9F0"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#FF90C0"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="#35152B"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#FFB7D7"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="White"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Dialog" TargetType="Border">
+            <Setter Property="Width" Value="480"/>
+            <Setter Property="Padding" Value="24,22"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="CornerRadius" Value="17"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="#66FFC5E2"/>
+            <Setter Property="Background">
+                <Setter.Value>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint=".8,1">
+                        <GradientStop Color="#281725" Offset="0"/>
+                        <GradientStop Color="#160E1B" Offset=".85"/>
+                    </LinearGradientBrush>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DialogTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="21"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#FFACCF"/>
+        </Style>
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#FF90C0"/>
+            <Setter Property="Foreground" Value="#381123"/>
+            <Setter Property="BorderBrush" Value="#FFACCF"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
     </Window.Resources>
     <Grid ClipToBounds="True">
         <Canvas ClipToBounds="True" IsHitTestVisible="False" SizeChanged="TrailerViewportChanged">
@@ -226,33 +280,7 @@
                             <Setter Property="FontSize" Value="13"/>
                             <Setter Property="Margin" Value="0,3"/>
                         </Style>
-                        <Style TargetType="CheckBox">
-                            <Setter Property="Foreground" Value="#FFF5FC"/>
-                            <Setter Property="Cursor" Value="Hand"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="CheckBox">
-                                        <DockPanel Height="30" Background="Transparent">
-                                            <Border x:Name="Track" DockPanel.Dock="Right" Width="34" Height="20" CornerRadius="10"
-                                                    BorderBrush="Transparent" BorderThickness="1" Background="#584852">
-                                                <Ellipse x:Name="Thumb" Width="15" Height="15" Margin="1,0" HorizontalAlignment="Left" Fill="#F5E9F0"/>
-                                            </Border>
-                                            <ContentPresenter VerticalAlignment="Center"/>
-                                        </DockPanel>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsChecked" Value="True">
-                                                <Setter TargetName="Track" Property="Background" Value="#FF90C0"/>
-                                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
-                                                <Setter TargetName="Thumb" Property="Fill" Value="#35152B"/>
-                                            </Trigger>
-                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#FFB7D7"/></Trigger>
-                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="White"/></Trigger>
-                                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
+                        <Style TargetType="CheckBox" BasedOn="{StaticResource PinkSwitch}"/>
                         <Style TargetType="RadioButton">
                             <Setter Property="Foreground" Value="#DDCCDB"/>
                             <Setter Property="FontSize" Value="13"/>
@@ -502,10 +530,10 @@
              </DockPanel>
          </Grid>
          <Grid x:Name="CacheOverlay" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheKeyDown" KeyboardNavigation.TabNavigation="Cycle">
-             <Border x:Name="CacheCard" Width="456" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
-                     Background="#211926" BorderBrush="#82547B" BorderThickness="1" CornerRadius="14">
+             <Border x:Name="CacheCard" Style="{StaticResource Dialog}">
                  <StackPanel>
-                     <TextBlock Text="Anciens caches" FontSize="22" FontWeight="SemiBold" />
+                     <TextBlock Text="Anciens caches" Style="{StaticResource DialogTitle}"/>
+                     <Border Height="1" Background="#25FFCAE3" Margin="0,12,0,2"/>
                      <TextBlock x:Name="CacheSummary" FontSize="16" FontWeight="SemiBold" Foreground="#FFB7DF" Margin="0,10,0,6"
                                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                      <ItemsControl x:Name="CacheRows">
@@ -518,28 +546,28 @@
                              </DataTemplate>
                          </ItemsControl.ItemTemplate>
                      </ItemsControl>
-                     <ProgressBar x:Name="CacheProgress" Height="5" Margin="0,10,0,0" Foreground="#D579C4" Background="#452B46"
+                     <ProgressBar x:Name="CacheProgress" Height="5" Margin="0,10,0,0" Foreground="#FF90C0" Background="#452B46"
                                   Visibility="Collapsed" AutomationProperties.Name="Progression du nettoyage" />
                      <TextBlock x:Name="CacheDetails" TextWrapping="Wrap" Foreground="#DDCDDE" Margin="0,12,0,0" />
                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
                          <Button x:Name="CacheBack" Content="Fermer" Click="DismissCache" />
                          <Button x:Name="CacheConfirm" Content="Supprimer" Click="DeleteOldCaches" Margin="10,0,0,0" Visibility="Collapsed"
-                                 Background="#623354" BorderBrush="#F0A3D9" />
+                                 Style="{StaticResource Primary}" />
                      </StackPanel>
                  </StackPanel>
              </Border>
          </Grid>
          <Grid x:Name="GameInstallOverlay" Visibility="Collapsed" Background="#AA090710" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="InstallerKeyDown">
-             <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="24"
-                     Background="#211926" BorderBrush="#9B6596" BorderThickness="1" CornerRadius="14">
+             <Border Style="{StaticResource Dialog}">
                  <StackPanel>
-                      <TextBlock Text="Installer le jeu via BitTorrent" FontSize="22" FontWeight="SemiBold" />
-                     <TextBlock x:Name="InstallFolder" TextWrapping="Wrap" Margin="0,10,0,4" />
+                      <TextBlock Text="Installer le jeu via BitTorrent" Style="{StaticResource DialogTitle}"/>
+                     <TextBlock x:Name="InstallFolder" TextWrapping="Wrap" Margin="0,10,0,4" MaxHeight="44" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                     <Border Height="1" Background="#25FFCAE3" Margin="0,8,0,12"/>
                       <TextBlock x:Name="GameInstallStatus" Foreground="#F4D6EF" TextWrapping="Wrap" Margin="0,0,0,12" />
-                      <CheckBox x:Name="TorrentIncomingConnections" Foreground="#FFF5FC" Margin="0,0,0,7"
+                      <CheckBox x:Name="TorrentIncomingConnections" Style="{StaticResource PinkSwitch}"
                                 Content="Autoriser les connexions entrantes (UPnP / NAT-PMP)"
                                 ToolTip="Demande à la box d’ouvrir le port BitTorrent pour joindre davantage de pairs, si elle le permet." />
-                      <CheckBox x:Name="TorrentTcpOnly" Foreground="#FFF5FC" Margin="0,0,0,7"
+                      <CheckBox x:Name="TorrentTcpOnly" Style="{StaticResource PinkSwitch}" Margin="0,0,0,5"
                                 Content="Utiliser TCP uniquement"
                                 ToolTip="Décoche cette option pour autoriser aussi µTP. Le changement s’applique à la prochaine reprise." />
                       <DockPanel Margin="0,0,0,12">
@@ -547,13 +575,17 @@
                                     AutomationProperties.Name="Connexions maximales par torrent" />
                           <TextBlock Text="Connexions maximales par torrent" VerticalAlignment="Center" />
                       </DockPanel>
+                      <DockPanel x:Name="TransferStats" Visibility="Collapsed" Margin="0,0,0,8">
+                          <TextBlock x:Name="TransferPercent" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="#FFACCF"/>
+                          <TextBlock x:Name="TransferRate"/>
+                      </DockPanel>
                       <ProgressBar x:Name="GameInstallProgress" Height="6" Visibility="Collapsed"
-                                  Foreground="#D579C4" Background="#452B46" AutomationProperties.Name="Progression de l’installation du jeu" />
+                                  Foreground="#FF90C0" Background="#452B46" AutomationProperties.Name="Progression de l’installation du jeu" />
                      <WrapPanel HorizontalAlignment="Right" Margin="0,12,0,0">
                          <Button x:Name="ChangeInstallFolder" Content="Changer le dossier…" Click="BrowseInstallFolder" />
                          <Button x:Name="CloseGameInstall" Content="Retour" Click="DismissInstaller" Margin="8,0,0,0" />
                          <Button x:Name="StartGameInstall" Content="Installer" Click="InstallGame" Margin="8,0,0,0"
-                                 Background="#623354" BorderBrush="#F0A3D9" />
+                                 Style="{StaticResource Primary}" />
                      </WrapPanel>
                  </StackPanel>
              </Border>
@@ -577,10 +609,18 @@
          </Grid>
          <Grid x:Name="SaveSlotsOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="SaveSlotsKeyDown"
                KeyboardNavigation.TabNavigation="Cycle">
-             <Border Width="455" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
-                     Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
+             <Border Style="{StaticResource Dialog}">
                  <StackPanel>
-                     <TextBlock Text="Gérer les sauvegardes" FontSize="20" FontWeight="SemiBold" />
+                     <StackPanel.Resources>
+                         <Style TargetType="TextBox">
+                             <Setter Property="Background" Value="#251E2C"/>
+                             <Setter Property="Foreground" Value="#FFF5FC"/>
+                             <Setter Property="BorderBrush" Value="#614965"/>
+                             <Setter Property="Padding" Value="9,4"/>
+                             <Setter Property="CaretBrush" Value="#FF90C0"/>
+                         </Style>
+                     </StackPanel.Resources>
+                     <TextBlock Text="Gérer les sauvegardes" Style="{StaticResource DialogTitle}"/>
                      <TextBlock x:Name="SaveSlotsDescription" Foreground="#DDCDDE" TextWrapping="Wrap" Margin="0,10,0,12" />
                      <DockPanel Margin="0,0,0,8">
                          <Button x:Name="UseFirstSave" DockPanel.Dock="Right" Content="Utiliser" Click="SelectFirstSave" Margin="8,0,0,0" />
@@ -596,10 +636,17 @@
                          <Button x:Name="CreateEmptySave" Content="Créer une nouvelle partie" Click="CreateSecondSave" />
                          <Button Content="Importer dans la 2e…" Click="ImportSecondSave" Margin="8,0,0,0" />
                      </WrapPanel>
+                     <Border Height="1" Background="#25FFCAE3" Margin="0,14,0,10"/>
+                     <TextBlock Text="Copies automatiques" Foreground="#FFACCF" FontWeight="SemiBold"/>
+                     <TextBlock Text="Avant chaque lancement, le lanceur copie la partie active si elle a changé. Il garde 3 copies par partie." FontSize="13" TextWrapping="Wrap" Foreground="#DDCDDE" Margin="0,4,0,0"/>
+                     <DockPanel x:Name="BackupRow" Margin="0,8,0,0" Visibility="Collapsed">
+                         <Button x:Name="RestoreButton" DockPanel.Dock="Right" Content="Restaurer…" Click="RestoreBackup" Margin="8,0,0,0"/>
+                         <ComboBox x:Name="BackupList" Margin="0" AutomationProperties.Name="Copies de la partie active"/>
+                     </DockPanel>
                      <TextBlock x:Name="SaveSlotsError" Foreground="#F4BCD4" TextWrapping="Wrap" Margin="0,6,0,0" />
                      <DockPanel Margin="0,12,0,0">
                          <Button x:Name="CloseSaveSlotsButton" DockPanel.Dock="Left" Content="Fermer" Click="DismissSaveSlots" />
-                         <Button DockPanel.Dock="Right" Content="Enregistrer les noms" Click="RenameSaves" />
+                         <Button DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="Enregistrer les noms" Click="RenameSaves" />
                          <Grid />
                      </DockPanel>
                  </StackPanel>
@@ -607,10 +654,9 @@
          </Grid>
          <Grid x:Name="ImportOverlay" Visibility="Collapsed" Background="#A0090710" PreviewKeyDown="ImportKeyDown"
               KeyboardNavigation.TabNavigation="Cycle">
-            <Border Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="23"
-                    Background="#211926" BorderBrush="#785275" BorderThickness="1" CornerRadius="14">
+            <Border Style="{StaticResource Dialog}">
                 <StackPanel>
-                    <TextBlock Text="Importer une sauvegarde" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock x:Name="ImportTitle" Text="Importer une sauvegarde" Style="{StaticResource DialogTitle}"/>
                     <TextBlock x:Name="ImportDescription" Foreground="#DDCDDE" TextWrapping="Wrap" Margin="0,10,0,15" />
                     <StackPanel x:Name="ImportChoices" Orientation="Horizontal">
                         <Button x:Name="ImportZip" Content="Fichier ZIP…" Click="BrowseSaveZip" />
@@ -618,7 +664,7 @@
                     </StackPanel>
                     <TextBlock x:Name="ImportSource" Foreground="#F4D6EF" TextWrapping="Wrap" MaxHeight="44" TextTrimming="CharacterEllipsis" Visibility="Collapsed" />
                     <DockPanel Margin="0,16,0,0">
-                        <Button x:Name="ConfirmImport" DockPanel.Dock="Right" Content="Importer" Click="InstallSave" Background="#482D46" BorderBrush="#A6789D" Visibility="Collapsed" />
+                        <Button x:Name="ConfirmImport" DockPanel.Dock="Right" Content="Importer" Click="InstallSave" Style="{StaticResource Primary}" Visibility="Collapsed" />
                         <Button x:Name="CancelImport" DockPanel.Dock="Left" Content="Annuler" Click="CancelSaveImport" />
                         <Grid />
                     </DockPanel>

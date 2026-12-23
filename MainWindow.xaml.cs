@@ -67,7 +67,11 @@ public partial class MainWindow : Window
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Top + (area.Height - Height) / 2;
         Loaded += Initialize;
-        StateChanged += (_, _) => UpdateTrailer();
+        StateChanged += (_, _) =>
+        {
+            UpdateTrailer();
+            inputTimer.IsEnabled = WindowState != WindowState.Minimized && InputMode.SelectedItem is InputChoice { Key: "auto" };
+        };
         inputTimer.Tick += (_, _) => RefreshAutomaticInput();
         Closed += (_, _) => { inputTimer.Stop(); cacheScanCancel?.Cancel(); };
         Closing += (_, e) =>
@@ -84,8 +88,11 @@ public partial class MainWindow : Window
     private async void Initialize(object sender, RoutedEventArgs e)
     {
         Loaded -= Initialize;
+        MainContent.IsEnabled = false;
         try
         {
+            var hardware = Task.Run(() => (Hardware.Cards(), Hardware.Memory(), Hardware.MonitorNames()));
+            var images = Task.Run(() => (ReadImage("poster.jpg"), ReadImage("logo-download.png")));
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
             preferTriple = saved.FramePlus;
@@ -102,8 +109,9 @@ public partial class MainWindow : Window
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
-            var cards = Hardware.Cards();
-            if (Hardware.Memory() is { Warn: true, MaxPageMiB: ulong page } memory)
+            var (cards, ram, monitorNames) = await hardware;
+            if (!IsLoaded) return;
+            if (ram is { Warn: true, MaxPageMiB: ulong page } memory)
             {
                 MemoryAdvice.Text = $"RAM + fichier d’échange : {(memory.RamMiB + page) / 1024.0:0.#} Gio. " +
                     "Sous 56 Gio, le chargement peut échouer. Dans Avancé → Mémoire virtuelle, active la gestion automatique.";
@@ -118,7 +126,6 @@ public partial class MainWindow : Window
                                    (saved.Gpu == card.ModelKey || saved.Gpu?.StartsWith(card.ModelKey + "|dxgi=", StringComparison.Ordinal) == true)) ??
                                choices.FirstOrDefault(c => c.Card?.Brand.Equals(saved.Gpu, StringComparison.OrdinalIgnoreCase) == true) ??
                                choices.FirstOrDefault(c => c.Card?.Vendor is 0x1002 or 0x10de) ?? choices[0];
-            var monitorNames = Hardware.MonitorNames();
             var screens = Forms.Screen.AllScreens
                 .OrderByDescending(screen => screen.Primary)
                 .Select(screen => new Display(screen, monitorNames.GetValueOrDefault(screen.DeviceName))).ToArray();
@@ -127,6 +134,7 @@ public partial class MainWindow : Window
                                    screens.FirstOrDefault();
             PopulateResolutions(saved.Resolution);
             ready = true;
+            MainContent.IsEnabled = true;
             RefreshGraphicsOptions();
 
             if (!HasGame())
@@ -137,9 +145,11 @@ public partial class MainWindow : Window
 
             _ = CheckUpdates();
             _ = CheckNvidia();
-            _ = ScanOldCaches();
-            Poster.Source = ReadImage("poster.jpg");
-            Logo.Source = ReadImage("logo-download.png");
+            _ = ScanAfterStartup();
+            var (poster, logo) = await images;
+            if (!IsLoaded) return;
+            Poster.Source = poster;
+            Logo.Source = logo;
             if (Logo.Source is not null)
             {
                 Logo.Visibility = Visibility.Visible;
@@ -158,8 +168,16 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
+            if (!ready) MainContent.IsEnabled = true;
             Status.Text = "Le lanceur n’a pas pu préparer ses fichiers locaux.";
         }
+    }
+
+    private async Task ScanAfterStartup()
+    {
+        await Task.Delay(1500);
+        if (IsLoaded && WindowState != WindowState.Minimized && cachePreview == null &&
+            CacheOverlay.Visibility != Visibility.Visible) await ScanOldCaches();
     }
 
     private static BitmapImage? ReadImage(string file)
@@ -171,6 +189,7 @@ public partial class MainWindow : Window
         image.CacheOption = BitmapCacheOption.OnLoad;
         image.UriSource = new Uri(path);
         image.EndInit();
+        image.Freeze();
         return image;
     }
 
@@ -235,11 +254,12 @@ public partial class MainWindow : Window
             UpdateProgress.Value = 0;
             UpdateProgress.Visibility = Visibility.Visible;
             UpdateDescription.Text = "Téléchargement depuis GitHub…";
-            await LauncherUpdate.DownloadAndStart(update, executable, new Progress<int>(percent =>
+            await LauncherUpdate.DownloadAndStart(update, executable, new Progress<(long Bytes, double Rate)>(sample =>
             {
-                UpdateProgress.Value = percent;
-                UpdateDescription.Text = percent == 100 ? "Vérification et préparation de la mise à jour…" :
-                    $"Téléchargement depuis GitHub… {percent} %";
+                if (!busy) return;
+                UpdateProgress.Value = 100d * sample.Bytes / update.Size;
+                UpdateDescription.Text = sample.Bytes == update.Size ? "Vérification et préparation de la mise à jour…" :
+                    $"GitHub · {DownloadMeter.Percent(sample.Bytes,update.Size)}\n{DownloadMeter.Details(sample.Bytes,update.Size,sample.Rate)}";
             }));
             restarting = true;
             busy = false;
@@ -330,6 +350,7 @@ public partial class MainWindow : Window
         if (gameInstaller is null) return;
         InstallFolder.Text = installDestination;
         GameInstallProgress.Visibility = Visibility.Collapsed;
+        TransferStats.Visibility = Visibility.Collapsed;
         StartGameInstall.IsEnabled = true;
         StartGameInstall.Content = "Installer";
         try
@@ -383,6 +404,19 @@ public partial class MainWindow : Window
         download.Cancel();
     }
 
+    private void ShowTransfer(GameInstall.Progress sample, long size)
+    {
+        bool pending = sample.Message != null && sample.Bytes == 0 && sample.TorrentSources == null;
+        GameInstallProgress.IsIndeterminate = pending;
+        GameInstallProgress.Value = 100d * sample.Bytes / size;
+        TransferStats.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
+        TransferPercent.Text = DownloadMeter.Percent(sample.Bytes, size);
+        TransferRate.Text = DownloadMeter.Details(sample.Bytes,size,sample.BytesPerSecond);
+        string volume = $"{GameInstall.FormatSize(sample.Bytes)} / {GameInstall.FormatSize(size)}";
+        string? status = sample.Message ?? sample.TorrentSources;
+        GameInstallStatus.Text = pending ? sample.Message : status == null ? volume : $"{volume}\n{status}";
+    }
+
     private async void InstallGame(object sender, RoutedEventArgs e)
     {
         if (busy || gameInstaller is null) return;
@@ -396,6 +430,7 @@ public partial class MainWindow : Window
         CloseGameInstall.Content = "Mettre en pause";
         GameInstallStatus.Text = "Vérification de l’espace disponible…";
         GameInstallProgress.Value = 0;
+        TransferStats.Visibility = Visibility.Collapsed;
         GameInstallProgress.IsIndeterminate = true;
         GameInstallProgress.Visibility = Visibility.Visible;
         try
@@ -415,18 +450,7 @@ public partial class MainWindow : Window
             var progress = new Progress<GameInstall.Progress>(sample =>
             {
                 if (gameDownload != cancellation || cancellation.IsCancellationRequested) return;
-                GameInstallProgress.IsIndeterminate = sample.Message is not null && sample.Bytes == 0;
-                GameInstallProgress.Value = sample.Bytes * 100.0 / installer.Size;
-                string volume = $"{GameInstall.FormatSize(sample.Bytes)} / {GameInstall.FormatSize(installer.Size)}";
-                if (sample.Message is { } message) GameInstallStatus.Text = $"{message}\n{volume}";
-                else if (sample.BytesPerSecond > 0)
-                {
-                    double minutes = Math.Ceiling((installer.Size - sample.Bytes) / sample.BytesPerSecond / 60);
-                    string remaining = minutes > 60 ? $"{Math.Floor(minutes / 60):N0} h {minutes % 60:00} min" : $"{minutes:N0} min";
-                    string sources = sample.TorrentSources is { } peers ? $"\n{peers}" : "";
-                    GameInstallStatus.Text = $"{volume} · {GameInstall.FormatSize(sample.BytesPerSecond)}/s\nTemps restant estimé : {remaining}{sources}";
-                }
-                else GameInstallStatus.Text = $"{volume}\nEn attente de données…";
+                ShowTransfer(sample, installer.Size);
             });
             string installed = await Task.Run(() => installer.Download(destination, progress, cancellation.Token,
                 allowIncomingConnections, tcpOnly, connectionLimit));
@@ -446,6 +470,7 @@ public partial class MainWindow : Window
         finally
         {
             gameDownload = null;
+            TransferRate.Text = "";
             GameInstallProgress.IsIndeterminate = false;
             StartGameInstall.Content = GameInstall.HasStagedDownload(destination) ? "Reprendre" : "Installer";
             ChangeInstallFolder.IsEnabled = StartGameInstall.IsEnabled = true;
@@ -532,7 +557,7 @@ public partial class MainWindow : Window
         var choice = InputMode.SelectedItem as InputChoice;
         bool automatic = choice?.Key == "auto";
         AutoInputStatus.Visibility = automatic ? Visibility.Visible : Visibility.Collapsed;
-        inputTimer.IsEnabled = automatic;
+        inputTimer.IsEnabled = automatic && WindowState != WindowState.Minimized;
         if (automatic)
         {
             AutoInputStatus.Text = "Détection des commandes…";
@@ -966,7 +991,8 @@ public partial class MainWindow : Window
                     if (config.MenyooEnabled)
                     {
                         Status.Text = "Préparation de Menyoo DX12 (F7)…";
-                        await Task.Run(() => Menyoo.PrepareAsync(bin));
+                        var progress = new Progress<string>(text => Status.Text = text);
+                        await Task.Run(() => Menyoo.PrepareWithProgress(bin,progress));
                     }
                     if (config.ViEmotesEnabled)
                     {
@@ -1008,6 +1034,18 @@ public partial class MainWindow : Window
                 }
                 Status.Text = "Préparation des shaders et des pipelines…";
             }
+            Status.Text = "Copie de secours de la partie active…";
+            try { await Task.Run(SaveImport.BackupActive); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                if (MessageBox.Show(this, "La copie automatique a échoué. Lancer quand même le jeu sans nouvelle copie ?",
+                    "Sauvegarde de secours", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+                {
+                    Status.Text = "Lancement annulé. Vérifie la sauvegarde et l’espace disponible.";
+                    return;
+                }
+            }
+            Status.Text = "Préparation des shaders et des pipelines…";
             progressPath = LauncherFiles.ShaderProgress;
             using (File.Create(progressPath)) { }
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
@@ -1107,6 +1145,42 @@ public partial class MainWindow : Window
             SaveSlotsDescription.Text = $"Sauvegarde active : {slots.ActiveName}. Ferme le jeu puis rouvre ce menu pour changer, créer ou importer une sauvegarde.";
         }
         SaveSlotsError.Text = "";
+        BackupList.ItemsSource = null;
+        try { BackupList.ItemsSource = SaveImport.Backups(slots); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        { SaveSlotsError.Text = "Copies automatiques inaccessibles."; }
+        BackupList.SelectedIndex = 0;
+        BackupRow.Visibility = BackupList.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BackupRow.IsEnabled = !running;
+    }
+
+    private SaveImport.Snapshot? restoring;
+    private void RestoreBackup(object sender, RoutedEventArgs e)
+    {
+        if (busy || BackupList.SelectedItem is not SaveImport.Snapshot copy || LauncherFiles.GameRunning()) return;
+        try
+        {
+            var slots = SaveSlots.Load();
+            if (!SaveImport.Backups(slots).Contains(copy))
+            {
+                RefreshSaveSlots(slots);
+                SaveSlotsError.Text = "La sélection a changé. Vérifie la copie à restaurer.";
+                return;
+            }
+            SaveSlotsOverlay.Visibility = Visibility.Collapsed;
+            OpenImport(slots.ActivePath);
+            if (ImportChoices.Visibility != Visibility.Visible) return;
+            restoring = copy;
+            SelectImport(copy.Path, true);
+            ImportTitle.Text = "Restaurer une copie";
+            ImportDescription.Text = $"Remplacer « {slots.ActiveName} » ? La partie actuelle sera conservée en secours.";
+            ImportSource.Text = copy.ToString();
+            ConfirmImport.Content = "Restaurer";
+            CancelImport.Focus();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        { SaveSlotsError.Text = "Impossible de lire la copie de secours."; }
+        catch (InvalidOperationException ex) { SaveSlotsError.Text = ex.Message; }
     }
 
     private void CloseSaveSlots()
@@ -1175,6 +1249,9 @@ public partial class MainWindow : Window
     {
         bool gameRunning = LauncherFiles.GameRunning();
         importTarget = target;
+        restoring = null;
+        ConfirmImport.Content = "Importer";
+        ImportTitle.Text = "Importer une sauvegarde";
         creatingSecondSave = newSlot;
         importPath = null;
         ImportDescription.Text = gameRunning ? "Ferme le jeu avant d’importer une sauvegarde."
@@ -1222,7 +1299,7 @@ public partial class MainWindow : Window
     private void CloseImport()
     {
         ImportOverlay.Visibility = Visibility.Collapsed;
-        if (!busy && creatingSecondSave is not null)
+        if (!busy && (creatingSecondSave is not null || restoring is not null))
         {
             creatingSecondSave = null;
             SaveSlotsOverlay.Visibility = Visibility.Visible;
@@ -1249,6 +1326,7 @@ public partial class MainWindow : Window
     {
         if (busy || importPath is not string path || importTarget is not string target) return;
         bool isZip = importIsZip;
+        var snapshot = restoring;
         var newSlot = creatingSecondSave;
         creatingSecondSave = null;
         SetBusy(true);
@@ -1258,11 +1336,12 @@ public partial class MainWindow : Window
         {
             bool backup = await Task.Run(() =>
             {
-                bool replaced = SaveImport.Install(path, isZip, target);
+                bool replaced = snapshot == null ? SaveImport.Install(path, isZip, target) : SaveImport.Restore(snapshot, target);
                 newSlot?.Save();
                 return replaced;
             });
-            Status.Text = newSlot is not null ? $"Sauvegarde importée et activée : {newSlot.ActiveName}."
+            Status.Text = snapshot != null ? (backup ? "Partie restaurée. Ancienne partie conservée en secours." : "Partie restaurée.")
+                : newSlot is not null ? $"Sauvegarde importée et activée : {newSlot.ActiveName}."
                 : backup ? "Sauvegarde importée. Copie de secours conservée." : "Sauvegarde importée.";
         }
         catch (InvalidDataException ex) { Status.Text = ex.Message; }

@@ -37,7 +37,7 @@ internal sealed class QBitTorrent(Process process, HttpClient http, SafeFileHand
         [property: JsonPropertyName("num_leechs")] int Peers);
 
     public static async Task<QBitTorrent> Start(string profile, CancellationToken token,
-        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = 100)
+        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = Preferences.DefaultTorrentConnectionLimit)
     {
         string program = Extract();
         var listener = new TcpListener(IPAddress.Loopback, 0);

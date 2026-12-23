@@ -117,7 +117,7 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
     }
 
     public async Task<string> Download(string destination, IProgress<Progress> progress, CancellationToken token,
-        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = 100)
+        bool allowIncomingConnections = false, bool tcpOnly = false, int connectionLimit = Preferences.DefaultTorrentConnectionLimit)
     {
         FreeSpace(destination);
         destination = NormalizeDestination(destination);
@@ -438,6 +438,7 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
             var elapsed = Stopwatch.StartNew();
             using var inactivity = CancellationTokenSource.CreateLinkedTokenSource(token);
             long received = 0;
+            long previous = 0;
             while (true)
             {
                 inactivity.CancelAfter(TimeSpan.FromMinutes(1));
@@ -449,7 +450,8 @@ internal sealed record GameInstall(string Magnet, string ExecutableUrl, long Exe
                 await output.WriteAsync(buffer.AsMemory(0, count), token);
                 if (elapsed.ElapsedMilliseconds >= 500)
                 {
-                    progress.Report(new(Size - ExecutableSize + received, 0, "Téléchargement de l’exécutable…"));
+                    progress.Report(new(Size - ExecutableSize + received, (received - previous) / elapsed.Elapsed.TotalSeconds, "Téléchargement de l’exécutable…"));
+                    previous = received;
                     elapsed.Restart();
                 }
             }

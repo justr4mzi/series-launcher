@@ -42,7 +42,8 @@ internal static class Menyoo
         return true;
     }
 
-    public static async Task PrepareAsync(string bin)
+    public static Task PrepareAsync(string bin) => PrepareWithProgress(bin, null);
+    public static async Task PrepareWithProgress(string bin, IProgress<string>? progress)
     {
         string dll = Path.Combine(bin, "dxgi.dll");
         string config = Path.Combine(bin, "menyooStuff", "menyooConfig.ini");
@@ -58,7 +59,7 @@ internal static class Menyoo
             if (File.Exists(marker) && File.Exists(config)) return;
         }
         File.Delete(marker);
-        await Archive.InstallAsync(bin, SelectFile);
+        await Archive.InstallAsync(bin, SelectFile, progress);
         if (!IsTrainer()) throw new InvalidDataException("Le module Menyoo DX12 est invalide.");
         // The upstream example uses F7 (118). Keep later user changes.
         if (!File.Exists(config)) throw new InvalidDataException("Configuration Menyoo 3.3.4 absente.");

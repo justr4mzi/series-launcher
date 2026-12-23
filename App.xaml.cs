@@ -87,10 +87,18 @@ public partial class App : Application
                 return;
             }
             LauncherUpdate.Remember(executable);
-            LauncherUpdate.RegisterStartMenu(executable);
-            CrashMonitor.ResumePending();
         }
         var window = new MainWindow();
+        if (executable is not null && !LauncherFiles.IsolatedProfile)
+        {
+            void RegisterAfterRender(object? sender, EventArgs args)
+            {
+                window.ContentRendered -= RegisterAfterRender;
+                LauncherUpdate.RegisterStartMenu(executable);
+                CrashMonitor.ResumePending();
+            }
+            window.ContentRendered += RegisterAfterRender;
+        }
         if (executable is not null && desktopMove is { } moved)
         {
             async void FinishMove(object? sender, EventArgs args)
