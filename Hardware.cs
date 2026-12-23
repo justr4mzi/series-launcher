@@ -17,6 +17,9 @@ internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint S
 
 internal sealed record GraphicsChoice(string Name, GraphicsCard? Card)
 {
+    public string Compact => Card is null ? Name :
+        Card.Name.Replace("AMD Radeon ", "").Replace("NVIDIA GeForce ", "").Replace("Intel(R) ", "") +
+        (Name.Contains("(GPU ") ? $" · GPU {Card.Index}" : "");
     public override string ToString() => Name;
 }
 
@@ -27,12 +30,12 @@ internal sealed record Display(Forms.Screen Screen, string? Model = null)
     public int Height => Screen.Bounds.Height;
     public bool IsPrimary => Screen.Primary;
     public int RefreshHz { get; } = Hardware.RefreshRate(Screen.DeviceName);
+    public string Compact => Key.Replace(@"\\.\DISPLAY", "Écran ") + (RefreshHz > 1 ? $" · {RefreshHz} Hz" : "");
     public string Label
     {
         get
         {
-            string number = Key.Replace(@"\\.\DISPLAY", "Écran ");
-            string name = RefreshHz > 1 ? $"{number} · {RefreshHz} Hz" : number;
+            string name = Compact;
             if (IsPrimary) name += " — principal";
             return string.IsNullOrWhiteSpace(Model) ? $"{name} ({Width} × {Height})" : $"{name} ({Model})";
         }

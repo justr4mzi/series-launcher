@@ -212,47 +212,165 @@
                 </StackPanel>
                 </Viewbox>
                 <Viewbox Grid.Column="2" VerticalAlignment="Center" StretchDirection="DownOnly">
-                <Border x:Name="SettingsCard" Width="344" Padding="20,16"
-                        Background="#F019131F" BorderBrush="#784F74" BorderThickness="1" CornerRadius="14">
+                <Border x:Name="SettingsCard" Width="344" Padding="21,18"
+                        BorderBrush="#66FFC5E2" BorderThickness="1" CornerRadius="17">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
+                            <GradientStop Color="#F7241622" Offset="0"/>
+                            <GradientStop Color="#F5160E1B" Offset="0.72"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Border.Resources>
+                        <Style TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+                            <Setter Property="MinHeight" Value="30"/>
+                            <Setter Property="FontSize" Value="13"/>
+                            <Setter Property="Margin" Value="0,3"/>
+                        </Style>
+                        <Style TargetType="CheckBox">
+                            <Setter Property="Foreground" Value="#FFF5FC"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="CheckBox">
+                                        <DockPanel Height="30" Background="Transparent">
+                                            <Border x:Name="Track" DockPanel.Dock="Right" Width="34" Height="20" CornerRadius="10"
+                                                    BorderBrush="Transparent" BorderThickness="1" Background="#584852">
+                                                <Ellipse x:Name="Thumb" Width="15" Height="15" Margin="1,0" HorizontalAlignment="Left" Fill="#F5E9F0"/>
+                                            </Border>
+                                            <ContentPresenter VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Track" Property="Background" Value="#FF90C0"/>
+                                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                                                <Setter TargetName="Thumb" Property="Fill" Value="#35152B"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="#FFB7D7"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Track" Property="BorderBrush" Value="White"/></Trigger>
+                                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                        <Style TargetType="RadioButton">
+                            <Setter Property="Foreground" Value="#DDCCDB"/>
+                            <Setter Property="FontSize" Value="13"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="RadioButton">
+                                        <Border x:Name="Choice" Background="Transparent" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Choice" Property="Background" Value="#24FFADCA"/></Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Choice" Property="Background" Value="#482337"/>
+                                                <Setter Property="Foreground" Value="#FFABD1"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="#FFABD1"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                        <Style x:Key="OptionsBar" TargetType="Border">
+                            <Setter Property="Background" Value="#9009050E"/>
+                            <Setter Property="CornerRadius" Value="8"/>
+                            <Setter Property="Padding" Value="2"/>
+                            <Setter Property="Height" Value="30"/>
+                            <Setter Property="Width" Value="170"/>
+                            <Setter Property="Margin" Value="0,3"/>
+                        </Style>
+                        <Style x:Key="PinkTitle" TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="#FFACCF"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="FontSize" Value="13"/>
+                            <Setter Property="Margin" Value="0,0,0,6"/>
+                        </Style>
+                    </Border.Resources>
                         <StackPanel>
                             <StackPanel x:Name="GeneralOptions">
-                            <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,8" />
-                            <TextBlock Text="Carte graphique" Style="{StaticResource FieldLabel}" />
-                            <ComboBox x:Name="Gpu" Margin="0,3,0,8" SelectionChanged="GpuChanged" AutomationProperties.Name="Carte graphique" />
-                            <TextBlock x:Name="ScreenLabel" Text="Écran" Style="{StaticResource FieldLabel}" />
-                            <ComboBox x:Name="Monitor" Margin="0,3,0,8" SelectionChanged="MonitorChanged" AutomationProperties.Name="Écran"
-                                      ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}">
+                            <DockPanel Margin="0,0,0,14">
+                                <TextBlock x:Name="FpsTarget" DockPanel.Dock="Right" Foreground="#FFAFD2" FontSize="13" VerticalAlignment="Center"
+                                           ToolTip="Cible théorique avec génération d’images. F8 indique les FPS réels et présentés."/>
+                                <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="21"/>
+                            </DockPanel>
+                            <TextBlock Style="{StaticResource PinkTitle}"><Run FontFamily="Segoe MDL2 Assets" Text="&#xE7F4;"/>  Affichage</TextBlock>
+                            <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="170"/></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <TextBlock Text="Carte graphique" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="Gpu" Grid.Column="1" SelectionChanged="GpuChanged" AutomationProperties.Name="Carte graphique"
+                                      ToolTip="{Binding SelectedItem.Card.Name,RelativeSource={RelativeSource Self}}">
                                 <ComboBox.ItemTemplate>
-                                    <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Compact}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <TextBlock Text="Définition de sortie" Style="{StaticResource FieldLabel}" />
-                              <ComboBox x:Name="Resolution" Margin="0,3,0,8" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
-                             <CheckBox x:Name="Native1080p" Foreground="#FFF5FC" Content="1080p natif (1920 × 1080)" Margin="0,2,0,10" Visibility="Collapsed" />
-                             <CheckBox x:Name="Native1440p" Foreground="#FFF5FC" Content="1440p natif (2560 × 1440)" Margin="0,2,0,10" Visibility="Collapsed"
+                            <TextBlock x:Name="ScreenLabel" Grid.Row="1" Text="Écran" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="Monitor" Grid.Row="1" Grid.Column="1" SelectionChanged="MonitorChanged" AutomationProperties.Name="Écran"
+                                      ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Compact}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Grid.Row="2" Text="Définition" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="Resolution" Grid.Row="2" Grid.Column="1" SelectionChanged="ResolutionChanged" AutomationProperties.Name="Définition de sortie" />
+                            </Grid>
+                             <CheckBox x:Name="Native1080p" Content="1080p natif" Visibility="Collapsed" />
+                             <CheckBox x:Name="Native1440p" Content="1440p natif · Series X" Visibility="Collapsed"
                                        IsEnabled="{Binding IsChecked, ElementName=SeriesX}" ToolTipService.ShowOnDisabled="True"
                                        ToolTip="Rendu interne à 2560 × 1440. Nécessite le mode Xbox Series X ci-dessous. S’applique au prochain lancement." />
-                             <CheckBox x:Name="Fullscreen" IsChecked="True" Foreground="#FFF5FC" Content="Plein écran (F11)" Margin="0,2,0,10" />
-                              <CheckBox x:Name="MaxGraphics" Foreground="#FFF5FC" Content="Graphismes PS5 Pro" Margin="0,2,0,10"
+                             <CheckBox x:Name="Fullscreen" IsChecked="True" Content="Plein écran (F11)" />
+                             <Border Background="#25FFCAE3" Height="1" Margin="0,10,0,12"/>
+                             <TextBlock Style="{StaticResource PinkTitle}"><Run FontFamily="Segoe MDL2 Assets" Text="&#xE9D2;"/>  Graphismes et fluidité</TextBlock>
+                             <DockPanel>
+                                 <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
+                                     <UniformGrid Rows="1">
+                                         <RadioButton x:Name="SeriesS" IsChecked="True" Content="Series S"/>
+                                         <RadioButton x:Name="SeriesX" Content="Series X"/>
+                                     </UniformGrid>
+                                 </Border>
+                                 <TextBlock Text="Mode Xbox" VerticalAlignment="Center"/>
+                             </DockPanel>
+                               <CheckBox x:Name="MaxGraphics" Content="Graphismes PS5 Pro"
                                         ToolTip="Profil communautaire pour Series S et X : distance d’affichage à 150 %, textures, éclairage et eau améliorés. Peut réduire les FPS et augmenter la mémoire vidéo utilisée. Au prochain lancement." />
-                              <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
-                                        ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
-                              <CheckBox x:Name="Limit20Fps" Foreground="#FFF5FC" Margin="0,2,0,10"
-                                        Content="Limiter à 20 FPS natifs"
-                                        ToolTip="Plafond de rendu : 20 FPS au lieu de 30. Avec la génération 2×, cible de 40 FPS affichés ; en 3×, 60 FPS. Le mode de génération reste inchangé." />
-                              <WrapPanel Margin="0,2,0,12">
-                                  <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="XeFG 2×" Margin="0,0,14,0" />
-                                  <CheckBox x:Name="FramePlus" IsChecked="False" Foreground="#FFF5FC" Content="XeFG 3× natif (expérimental)" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=XeFg}"
-                                            ToolTip="Demande le 3× au prochain lancement. Si le matériel ou le pilote le refuse, XeFG peut revenir au 2×. Vérifie le résultat avec F8." />
-                              </WrapPanel>
-                              <StackPanel x:Name="DlssOptions" Visibility="Collapsed" Margin="0,2,0,12">
-                                  <TextBlock x:Name="DlssLabel" Text="DLSS 4.5 : upscaling et génération 2×" TextWrapping="Wrap" Margin="0,0,0,5" />
-                                  <CheckBox x:Name="DlssTriple" Content="Génération DLSS 3×" Foreground="#FFF5FC" />
-                              </StackPanel>
+                             <DockPanel>
+                                 <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
+                                     <UniformGrid Rows="1">
+                                         <RadioButton x:Name="Limit20Fps" Content="20" AutomationProperties.Name="20 FPS natifs"/>
+                                         <RadioButton x:Name="Limit30Fps" Content="30" AutomationProperties.Name="30 FPS natifs" IsChecked="True"/>
+                                     </UniformGrid>
+                                 </Border>
+                                 <TextBlock Text="FPS natifs" VerticalAlignment="Center"/>
+                             </DockPanel>
+                             <DockPanel x:Name="XeFg">
+                                 <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
+                                     <UniformGrid Rows="1">
+                                         <RadioButton x:Name="XeOff" Content="Sans" AutomationProperties.Name="Sans XeFG"/>
+                                         <RadioButton x:Name="XeDouble" Content="2×" IsChecked="True" AutomationProperties.Name="XeFG 2×"/>
+                                         <RadioButton x:Name="FramePlus" Content="3×" Visibility="Collapsed" AutomationProperties.Name="XeFG 3×"
+                                                      ToolTip="Expérimental. Si le matériel ou le pilote le refuse, XeFG peut revenir au 2×. Vérifie avec F8."/>
+                                     </UniformGrid>
+                                 </Border>
+                                 <TextBlock Text="XeFG" VerticalAlignment="Center"/>
+                             </DockPanel>
+                             <DockPanel x:Name="DlssOptions" Visibility="Collapsed">
+                                 <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
+                                     <UniformGrid Rows="1">
+                                         <RadioButton x:Name="DlssDouble" Content="2×" IsChecked="True" AutomationProperties.Name="DLSS 2×"/>
+                                         <RadioButton x:Name="DlssTriple" Content="3×" AutomationProperties.Name="DLSS 3×"/>
+                                     </UniformGrid>
+                                 </Border>
+                                 <TextBlock Text="DLSS 4.5" VerticalAlignment="Center"/>
+                             </DockPanel>
+                             <Border Background="#25FFCAE3" Height="1" Margin="0,10,0,12"/>
                              <DockPanel>
                                  <TextBlock x:Name="AutoInputStatus" DockPanel.Dock="Right" Style="{StaticResource FieldLabel}"
                                             Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                                 <TextBlock Text="Commandes" Style="{StaticResource FieldLabel}" />
+                                 <TextBlock Style="{StaticResource PinkTitle}"><Run FontFamily="Segoe MDL2 Assets" Text="&#xE7FC;"/>  Commandes</TextBlock>
                              </DockPanel>
                               <DockPanel Margin="0,4,0,10">
                                   <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
@@ -302,7 +420,8 @@
                             <Grid>
                                 <Button x:Name="MouseBack" Content="Retour" Click="ToggleMouseOptions" HorizontalAlignment="Left"
                                         Visibility="{Binding Visibility, ElementName=MouseOptions}" />
-                                <Button x:Name="SaveButton" Content="Enregistrer" Click="SaveSettings" HorizontalAlignment="Right" />
+                                <Button x:Name="SaveButton" Content="Enregistrer" Click="SaveSettings" HorizontalAlignment="Right"
+                                        Background="#FF90C0" BorderBrush="#FFACCF" Foreground="#381123" FontWeight="SemiBold" Padding="16,7"/>
                             </Grid>
                         </StackPanel>
                 </Border>

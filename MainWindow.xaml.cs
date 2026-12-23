@@ -45,11 +45,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        foreach (var toggle in new[] { XeFg, FramePlus, DlssTriple, Limit20Fps })
-        {
+        foreach (var toggle in new[] { XeOff, XeDouble, FramePlus, DlssDouble, DlssTriple, Limit20Fps, Limit30Fps })
             toggle.Checked += (_, _) => RefreshCapLabel();
-            toggle.Unchecked += (_, _) => RefreshCapLabel();
-        }
+        FramePlus.Checked += (_, _) => preferTriple = true;
+        XeDouble.Checked += (_, _) => preferTriple = false;
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -89,15 +88,15 @@ public partial class MainWindow : Window
         {
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
-            FramePlus.IsChecked = saved.FramePlus;
-            Limit20Fps.IsChecked = saved.Limit20Fps;
-            SeriesX.IsChecked = saved.SeriesX;
+            preferTriple = saved.FramePlus;
+            (saved.Limit20Fps ? Limit20Fps : Limit30Fps).IsChecked = true;
+            (saved.SeriesX ? SeriesX : SeriesS).IsChecked = true;
             MaxGraphics.IsChecked = saved.MaxGraphics;
             MouseSensitivity.Value = saved.MouseSensitivity;
             AimSensitivity.Value = saved.AimSensitivity;
             InvertMouseY.IsChecked = saved.InvertMouseY;
             InvertWheel.IsChecked = saved.InvertWheel;
-            DlssTriple.IsChecked = saved.DlssTriple;
+            (saved.DlssTriple ? DlssTriple : DlssDouble).IsChecked = true;
             Native1080p.IsChecked = saved.Native1080p;
             Native1440p.IsChecked = saved.Native1440p;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
@@ -477,19 +476,18 @@ public partial class MainWindow : Window
             : Visibility.Collapsed;
     }
 
+    // Keep the preferred multiplier when generation is disabled or the GPU changes.
+    private bool preferTriple;
     private void RefreshCapLabel()
     {
         bool dlss = (Gpu.SelectedItem as GraphicsChoice)?.Card?.IsRtx50 == true;
-        bool generated = dlss || XeFg.IsChecked == true;
+        bool generated = dlss || XeOff.IsChecked != true;
         bool triple = dlss ? DlssTriple.IsChecked == true : FramePlusModule.Native && FramePlus.IsChecked == true;
-        DlssLabel.Text = $"DLSS 4.5 : upscaling et génération {(DlssTriple.IsChecked == true ? 3 : 2)}×";
-        Limit20Fps.Content = generated
-            ? $"20 FPS natifs · cible { (triple ? 60 : 40) } FPS affichés"
-            : "Limiter à 20 FPS natifs";
         int target = (Limit20Fps.IsChecked == true ? 20 : 30) * (generated ? (triple ? 3 : 2) : 1);
+        FpsTarget.Text = $"Cible : {target} FPS";
         int hz = (Monitor.SelectedItem as Display)?.RefreshHz ?? 0;
         ScreenLabel.Text = hz > 1 && hz + 1 < target
-            ? $"Écran · {hz} Hz pour une cible de {target} FPS" : "Écran";
+            ? $"Écran · {hz} Hz" : "Écran";
         ScreenLabel.ToolTip = hz > 1 && hz + 1 < target
             ? $"Choisis un écran à {target} Hz ou plus pour afficher toutes les images." : null;
     }
@@ -504,7 +502,6 @@ public partial class MainWindow : Window
         bool supportsX3 = FramePlusModule.Native && choice?.Card is not null && !rtx50;
         FramePlus.Visibility = supportsX3
             ? Visibility.Visible : Visibility.Collapsed;
-        XeFg.Content = supportsX3 ? "XeFG" : "XeFG 2×";
         SettingsError.Text = choice?.Card is null ? "Aucune carte de cette marque détectée sur ce PC." : "";
     }
 
@@ -520,9 +517,9 @@ public partial class MainWindow : Window
     private void GpuChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice { Card: { } previous })
-            saved = saved.WithXeFg(previous, XeFg.IsChecked == true);
-        if (Gpu.SelectedItem is GraphicsChoice { Card: { } current })
-            XeFg.IsChecked = saved.XeFgFor(current);
+            saved = saved.WithXeFg(previous, XeOff.IsChecked != true);
+        if (Gpu.SelectedItem is GraphicsChoice { Card: { IsRtx50: false } current })
+            (!saved.XeFgFor(current) ? XeOff : preferTriple && FramePlusModule.Native ? FramePlus : XeDouble).IsChecked = true;
         if (ready)
         {
             RefreshGraphicsOptions();
@@ -833,7 +830,7 @@ public partial class MainWindow : Window
 
         if (error is null && Gpu.SelectedItem is GraphicsChoice { Card: { } gpu } && Monitor.SelectedItem is Display monitor && Resolution.SelectedItem is SizeChoice size)
         {
-            var config = saved.WithXeFg(gpu, XeFg.IsChecked == true) with
+            var config = saved.WithXeFg(gpu, XeOff.IsChecked != true) with
             {
                 GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
@@ -841,7 +838,7 @@ public partial class MainWindow : Window
                 MaxGraphics = MaxGraphics.IsChecked == true,
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
-                FramePlus = FramePlus.IsChecked == true,
+                FramePlus = preferTriple,
                 Limit20Fps = Limit20Fps.IsChecked == true,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
