@@ -11,7 +11,8 @@ internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint S
     public string Brand => Vendor switch { 0x1002 => "AMD", 0x8086 => "Intel", _ => "NVIDIA" };
     public string? DriverVersion { get; init; }
     public bool IsRtx50 => Vendor == 0x10de && System.Text.RegularExpressions.Regex.IsMatch(Name, @"\bGeForce\s+RTX\s+50[0-9]{2}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    public string Key => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
+    public string ModelKey => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
+    public string Key => $"{ModelKey}|dxgi={Index}";
 }
 
 internal sealed record GraphicsChoice(string Name, GraphicsCard? Card)
@@ -25,12 +26,14 @@ internal sealed record Display(Forms.Screen Screen, string? Model = null)
     public int Width => Screen.Bounds.Width;
     public int Height => Screen.Bounds.Height;
     public bool IsPrimary => Screen.Primary;
+    public int RefreshHz { get; } = Hardware.RefreshRate(Screen.DeviceName);
     public string Label
     {
         get
         {
             string number = Key.Replace(@"\\.\DISPLAY", "Écran ");
-            string name = IsPrimary ? $"{number} — principal" : number;
+            string name = RefreshHz > 1 ? $"{number} · {RefreshHz} Hz" : number;
+            if (IsPrimary) name += " — principal";
             return string.IsNullOrWhiteSpace(Model) ? $"{name} ({Width} × {Height})" : $"{name} ({Model})";
         }
     }
@@ -72,6 +75,23 @@ internal sealed record MemoryInfo(ulong RamMiB, ulong CommitMiB, ulong LimitMiB,
 
 internal static class Hardware
 {
+    [StructLayout(LayoutKind.Explicit, Size = 220)]
+    private struct CurrentMode
+    {
+        [FieldOffset(68)] public ushort Size;
+        [FieldOffset(184)] public uint Frequency;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "EnumDisplaySettingsW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern bool ReadMode(string device, int number, ref CurrentMode mode);
+
+    internal static int RefreshRate(string device)
+    {
+        var mode = new CurrentMode { Size = (ushort)Marshal.SizeOf<CurrentMode>() };
+        return ReadMode(device, -1, ref mode) && mode.Frequency is > 1 and < 2000
+            ? (int)mode.Frequency : 0;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct PerformanceInfo
     {

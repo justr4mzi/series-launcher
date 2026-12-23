@@ -45,6 +45,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        foreach (var toggle in new[] { XeFg, FramePlus, DlssTriple, Limit20Fps })
+        {
+            toggle.Checked += (_, _) => RefreshCapLabel();
+            toggle.Unchecked += (_, _) => RefreshCapLabel();
+        }
         try
         {
             if (LauncherFiles.MediaPath("gta.ico") is { } icon)
@@ -86,6 +91,7 @@ public partial class MainWindow : Window
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
             FramePlus.IsChecked = saved.FramePlus;
+            Limit20Fps.IsChecked = saved.Limit20Fps;
             SeriesX.IsChecked = saved.SeriesX;
             MaxGraphics.IsChecked = saved.MaxGraphics;
             MouseSensitivity.Value = saved.MouseSensitivity;
@@ -110,6 +116,8 @@ public partial class MainWindow : Window
             if (choices.Count == 0) choices.Add(new GraphicsChoice("Aucun GPU détecté", null));
             Gpu.ItemsSource = choices;
             Gpu.SelectedItem = choices.FirstOrDefault(c => c.Card?.Key == saved.Gpu) ??
+                               choices.FirstOrDefault(c => c.Card is { } card &&
+                                   (saved.Gpu == card.ModelKey || saved.Gpu?.StartsWith(card.ModelKey + "|dxgi=", StringComparison.Ordinal) == true)) ??
                                choices.FirstOrDefault(c => c.Card?.Brand.Equals(saved.Gpu, StringComparison.OrdinalIgnoreCase) == true) ??
                                choices.FirstOrDefault(c => c.Card?.Vendor is 0x1002 or 0x10de) ?? choices[0];
             var monitorNames = Hardware.MonitorNames();
@@ -461,8 +469,25 @@ public partial class MainWindow : Window
             : Visibility.Collapsed;
     }
 
+    private void RefreshCapLabel()
+    {
+        bool dlss = (Gpu.SelectedItem as GraphicsChoice)?.Card?.IsRtx50 == true;
+        bool generated = dlss || XeFg.IsChecked == true;
+        bool triple = dlss ? DlssTriple.IsChecked == true : FramePlusModule.Native && FramePlus.IsChecked == true;
+        Limit20Fps.Content = generated
+            ? $"20 FPS natifs · cible { (triple ? 60 : 40) } FPS affichés"
+            : "Limiter à 20 FPS natifs";
+        int target = (Limit20Fps.IsChecked == true ? 20 : 30) * (generated ? (triple ? 3 : 2) : 1);
+        int hz = (Monitor.SelectedItem as Display)?.RefreshHz ?? 0;
+        ScreenLabel.Text = hz > 1 && hz + 1 < target
+            ? $"Écran · {hz} Hz pour une cible de {target} FPS" : "Écran";
+        ScreenLabel.ToolTip = hz > 1 && hz + 1 < target
+            ? $"Choisis un écran à {target} Hz ou plus pour afficher toutes les images." : null;
+    }
+
     private void RefreshGraphicsOptions()
     {
+        RefreshCapLabel();
         var choice = Gpu.SelectedItem as GraphicsChoice;
         bool rtx50 = choice?.Card?.IsRtx50 == true;
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
@@ -476,15 +501,19 @@ public partial class MainWindow : Window
 
     private void MonitorChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ready) PopulateResolutions("");
+        if (ready)
+        {
+            PopulateResolutions("");
+            RefreshCapLabel();
+        }
     }
 
     private void GpuChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice previous && previous.Card?.IsRtx50 != true)
-            saved = previous.Card?.Engine == "nvidia" ? saved with { NvidiaXeFg = XeFg.IsChecked == true } : saved with { XeFg = XeFg.IsChecked == true };
-        bool nvidia = (Gpu.SelectedItem as GraphicsChoice)?.Card?.Engine == "nvidia";
-        XeFg.IsChecked = nvidia ? saved.NvidiaXeFg : saved.XeFg;
+        if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice { Card: { } previous })
+            saved = saved.WithXeFg(previous, XeFg.IsChecked == true);
+        if (Gpu.SelectedItem is GraphicsChoice { Card: { } current })
+            XeFg.IsChecked = saved.XeFgFor(current);
         if (ready)
         {
             RefreshGraphicsOptions();
@@ -612,16 +641,46 @@ public partial class MainWindow : Window
         foreach (var item in button.ContextMenu.Items.OfType<MenuItem>())
         {
             if (!item.IsCheckable) continue;
-            if (item.Tag is "Distance")
+            if (item.Tag is "ViceNeon")
+            {
+                item.IsChecked = saved.ViceNeon;
+                item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
+            }
+            else if (item.Tag is "Distance")
             {
                 bool forced = MaxGraphics.IsChecked == true;
                 item.IsChecked = forced || saved.DrawDistance150;
                 item.IsEnabled = !forced;
                 item.Header = forced ? "Distance d’affichage 150 % (PS5 Pro)" : "Distance d’affichage 150 %";
             }
-            else item.IsChecked = item.Tag is "ViEmotes" ? saved.ViEmotesEnabled : saved.MenyooEnabled;
+            else item.IsChecked = item.Tag switch
+            {
+                "VintagePack" => saved.OwnsVintageViceCity,
+                "UltimatePack" => saved.OwnsUltimateUpgrade,
+                "ViEmotes" => saved.ViEmotesEnabled,
+                "Menyoo" => saved.MenyooEnabled,
+                _ => false
+            };
         }
         button.ContextMenu.IsOpen = true;
+    }
+
+    private void ToggleVivid(object sender, RoutedEventArgs e)
+    {
+        var item = (MenuItem)sender;
+        var config = saved with { ViceNeon = item.IsChecked };
+        try
+        {
+            LauncherFiles.Save(config);
+            saved = config;
+            Status.Text = config.ViceNeon ? "Vice City Neon SDR au prochain lancement." :
+                "Couleurs d’origine au prochain lancement.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item.IsChecked = saved.ViceNeon;
+            Status.Text = "Impossible d’enregistrer le réglage SDR.";
+        }
     }
 
     private void ToggleDistance(object sender, RoutedEventArgs e)
@@ -640,6 +699,27 @@ public partial class MainWindow : Window
         {
             item.IsChecked = saved.DrawDistance150;
             Status.Text = "Impossible d’enregistrer la distance d’affichage.";
+        }
+    }
+
+    private void ToggleOwnedPack(object sender, RoutedEventArgs e)
+    {
+        var item = (MenuItem)sender;
+        bool vintage = item.Tag is "VintagePack";
+        string name = vintage ? "Vintage Vice City" : "Édition Ultimate";
+        var config = vintage ? saved with { OwnsVintageViceCity = item.IsChecked }
+                             : saved with { OwnsUltimateUpgrade = item.IsChecked };
+        try
+        {
+            LauncherFiles.Save(config);
+            saved = config;
+            Status.Text = item.IsChecked ? $"{name} : déclaré au prochain lancement. Voir Pause → Boutique."
+                                         : $"{name} : désactivé au prochain lancement.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            item.IsChecked = vintage ? saved.OwnsVintageViceCity : saved.OwnsUltimateUpgrade;
+            Status.Text = $"Impossible d’enregistrer le réglage de {name}.";
         }
     }
 
@@ -725,7 +805,7 @@ public partial class MainWindow : Window
 
         if (error is null && Gpu.SelectedItem is GraphicsChoice { Card: { } gpu } && Monitor.SelectedItem is Display monitor && Resolution.SelectedItem is SizeChoice size)
         {
-            var config = saved with
+            var config = saved.WithXeFg(gpu, XeFg.IsChecked == true) with
             {
                 GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
@@ -733,9 +813,8 @@ public partial class MainWindow : Window
                 MaxGraphics = MaxGraphics.IsChecked == true,
                 Native1080p = Native1080p.IsChecked == true,
                 Native1440p = Native1440p.IsChecked == true,
-                XeFg = gpu.Engine == "amd" ? XeFg.IsChecked == true : saved.XeFg,
                 FramePlus = FramePlus.IsChecked == true,
-                NvidiaXeFg = gpu.Engine == "nvidia" && !gpu.IsRtx50 ? XeFg.IsChecked == true : saved.NvidiaXeFg,
+                Limit20Fps = Limit20Fps.IsChecked == true,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
                 MouseSensitivity = Math.Round(MouseSensitivity.Value, 2),
@@ -832,6 +911,11 @@ public partial class MainWindow : Window
         if (busy || checkingNvidia || !StoreSettings(requireGame: true)) return;
         if (LauncherFiles.GameRunning()) { Status.Text = "Un jeu est déjà en cours. Ferme-le avant de relancer."; return; }
         var gpu = ((GraphicsChoice)Gpu.SelectedItem).Card!;
+        if (gpu.Engine == "amd" && !System.Runtime.Intrinsics.X86.Avx2.IsSupported)
+        {
+            Status.Text = "Le moteur AMD 1441 nécessite un processeur compatible AVX2.";
+            return;
+        }
         var monitor = (Display)Monitor.SelectedItem;
         var size = (SizeChoice)Resolution.SelectedItem;
         launchInProgress = true;
@@ -844,7 +928,7 @@ public partial class MainWindow : Window
         {
             var config = saved;
             bool plus = FramePlusModule.UseX3(gpu, config);
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus));
             if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
             if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
@@ -872,6 +956,16 @@ public partial class MainWindow : Window
             }
             Status.Text = "Préparation du lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
             ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, config);
+            if (gpu.Engine == "amd" && File.Exists(Path.Combine(bin, "pipelines-list", "created-pipelines.bin")))
+            {
+                Status.Text = "Vérification des shaders dans tes fichiers du jeu…";
+                try { await LauncherFiles.IndexPipelinesAsync(info, config.GameFolder); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+                {
+                    Debug.WriteLine($"Index local indisponible : {ex.Message}");
+                }
+                Status.Text = "Préparation des shaders et des pipelines…";
+            }
             progressPath = LauncherFiles.ShaderProgress;
             using (File.Create(progressPath)) { }
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");

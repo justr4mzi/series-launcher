@@ -195,7 +195,7 @@
                             <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,8" />
                             <TextBlock Text="Carte graphique" Style="{StaticResource FieldLabel}" />
                             <ComboBox x:Name="Gpu" Margin="0,3,0,8" SelectionChanged="GpuChanged" AutomationProperties.Name="Carte graphique" />
-                            <TextBlock Text="Écran" Style="{StaticResource FieldLabel}" />
+                            <TextBlock x:Name="ScreenLabel" Text="Écran" Style="{StaticResource FieldLabel}" />
                             <ComboBox x:Name="Monitor" Margin="0,3,0,8" SelectionChanged="MonitorChanged" AutomationProperties.Name="Écran"
                                       ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}">
                                 <ComboBox.ItemTemplate>
@@ -213,6 +213,9 @@
                                         ToolTip="Profil communautaire pour Series S et X : distance d’affichage à 150 %, textures, éclairage et eau améliorés. Peut réduire les FPS et augmenter la mémoire vidéo utilisée. Au prochain lancement." />
                               <CheckBox x:Name="SeriesX" Foreground="#FFF5FC" Content="Mode Xbox Series X" Margin="0,2,0,10"
                                         ToolTip="S’applique au prochain lancement. Si la case est décochée, le jeu utilise le mode Xbox Series S." />
+                              <CheckBox x:Name="Limit20Fps" Foreground="#FFF5FC" Margin="0,2,0,10"
+                                        Content="Limiter à 20 FPS natifs"
+                                        ToolTip="Plafond de rendu : 20 FPS au lieu de 30. Avec la génération 2×, cible de 40 FPS affichés ; en 3×, 60 FPS. Le mode de génération reste inchangé." />
                               <WrapPanel Margin="0,2,0,12">
                                   <CheckBox x:Name="XeFg" IsChecked="True" Foreground="#FFF5FC" Content="XeFG 2×" Margin="0,0,14,0" />
                                   <CheckBox x:Name="FramePlus" IsChecked="False" Foreground="#FFF5FC" Content="XeFG 3× natif (expérimental)" Visibility="Collapsed" IsEnabled="{Binding IsChecked, ElementName=XeFg}"
@@ -250,7 +253,7 @@
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MouseSensitivity, StringFormat=F2}" />
                                          <TextBlock Text="Sensibilité de la souris" Style="{StaticResource FieldLabel}" />
                                      </DockPanel>
-                                     <Slider x:Name="MouseSensitivity" Minimum="0.10" Maximum="2" Value="0.40" TickFrequency="0.05"
+                                     <Slider x:Name="MouseSensitivity" Minimum="0.10" Maximum="2" Value="0.30" TickFrequency="0.05"
                                              IsSnapToTickEnabled="True" Margin="0,4,0,10" AutomationProperties.Name="Sensibilité de la souris" />
                                      <DockPanel>
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=AimSensitivity, StringFormat=F2}" />
@@ -309,11 +312,18 @@
                                    <MenuItem Header="Importer une sauvegarde…" Click="ShowImport" />
                                    <MenuItem Header="Importer une sauvegarde PS5…" Click="ShowPs5Import" />
                                    <MenuItem Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
+                                   <MenuItem Header="Vice City Neon (SDR)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
+                                             ToolTipService.ShowOnDisabled="True"
+                                             ToolTip="AMD · Couleurs plus intenses en SDR. Décochez pour revenir au rendu d’origine." />
                                   <MenuItem Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
                                             ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro." />
-                                  <MenuItem Header="Menyoo DX12 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
+                                  <MenuItem Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
                                   <MenuItem Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
+                                <MenuItem Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                          ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
+                                <MenuItem Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                          ToolTip="Édition Ultimate ou mise à niveau achetée sur Xbox. Appliqué au prochain lancement. Le lanceur ne vérifie pas ton compte." />
                                 <MenuItem Header="Changer le dossier du jeu…" Click="BrowseGame" />
                         </ContextMenu>
                     </Button.ContextMenu>

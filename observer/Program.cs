@@ -63,9 +63,15 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
             session = new(id, WindowsCrashEvidence.CurrentBoot()?.Id, DateTime.UtcNow, build);
             store.SaveSession(session);
             Directory.CreateDirectory(logDirectory);
-            if (build.Engine == "amd")
+            if (build.Engine == "amd" && isolated)
+            {
+                // The private Fusion runtime writes tracing events to stderr.
+                launch.Environment.Remove("LARP_LOG_FILE");
+                launch.RedirectStandardError = true;
+            }
+            else if (build.Engine == "amd")
                 launch.Environment["LARP_LOG_FILE"] = LogPath(id);
-            else if (build.Engine == "nvidia")
+            else if (build.Engine is "nvidia" or "intel")
                 launch.RedirectStandardError = true;
         }
     }

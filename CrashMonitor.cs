@@ -20,6 +20,7 @@ internal sealed record GameLaunchResult(Process? Process, int ExitCode = 0);
 
 internal static class CrashMonitor
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> PackageHashes = new();
     private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string DisplayDrivers = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     private static readonly Regex VersionNumber = new(@"^[0-9]+(?:\.[0-9]+){1,3}$", RegexOptions.CultureInvariant);
@@ -48,6 +49,8 @@ internal static class CrashMonitor
         foreach (string arg in game.ArgumentList) start.ArgumentList.Add(arg);
         start.Environment.Clear();
         foreach (var pair in game.Environment) start.Environment[pair.Key] = pair.Value;
+        if (LauncherFiles.IsolatedProfile)
+            start.Environment["LEONIDA_LAUNCHER_PROFILE"] = LauncherFiles.Root;
 
         Process? observer;
         try { observer = Process.Start(start); }
@@ -86,9 +89,11 @@ internal static class CrashMonitor
         try
         {
             var assembly = Assembly.GetExecutingAssembly();
-            using Stream? package = assembly.GetManifestResourceStream(gpu.Engine + ".zip");
+            string engine = gpu.Vendor == 0x8086 ? "intel" : gpu.Engine;
+            using Stream? package = assembly.GetManifestResourceStream(engine + ".zip");
             if (package is null || !InstallObserver(assembly)) return null;
-            string packageHash = Convert.ToHexString(SHA256.HashData(package)).ToLowerInvariant();
+            string packageHash = PackageHashes.GetOrAdd(engine, static (_, stream) =>
+                Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), package);
             string gamePath = game.ArgumentList[1];
             string? gameBuild = FileVersionInfo.GetVersionInfo(gamePath).FileVersion;
             if (!IsVersionNumber(gameBuild))
@@ -96,8 +101,12 @@ internal static class CrashMonitor
                 using var executable = File.OpenRead(gamePath);
                 gameBuild = Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant();
             }
-            string engineCommit = gpu.Engine == "amd" ? "87f901788e88df0760a3dc486fed022a2755e2e5"
-                : "ad61e45734ef790fe2de3f16e425eb566e48fc2d";
+            string engineCommit = engine switch
+            {
+                "amd" => "bcc6cc1b38b45ac727ff074632a1eade11641b05",
+                "intel" => "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf",
+                _ => "6a4f304a73eb96a7ba3504a956ec93f4d6527614"
+            };
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch
             {
                 "fsr" => "fsr",
@@ -110,10 +119,12 @@ internal static class CrashMonitor
             {
                 ("dlss", "3x") => "dlss-3x",
                 ("dlss", "2x") => "dlss-2x",
+                ("xefg" or "xess", "3x") => "xefg-3x",
+                ("xefg", "2x") when game.Environment.EnvironmentValue("SERIES_NATIVE_X3") == "1" => "xefg-3x",
                 ("xefg" or "xess", "2x") => "xefg-2x",
                 _ => "off"
             };
-            var metadata = new CrashBuild(assembly.GetName().Version!.ToString(3), gpu.Engine, engineCommit, packageHash,
+            var metadata = new CrashBuild(assembly.GetName().Version!.ToString(3), engine, engineCommit, packageHash,
                 gameBuild!, Environment.OSVersion.Version.Build, (ushort)gpu.Vendor, (ushort)gpu.Device, gpu.DriverVersion ?? FindDriver(gpu),
                 upscaler, frameGeneration, config.MenyooEnabled, game.Environment.EnvironmentValue("LARP_ASYNC_PIPELINES") == "1",
                 game.Environment.EnvironmentValue("LARP_D3D12_DRED") == "1");
@@ -128,7 +139,12 @@ internal static class CrashMonitor
         using Stream? resource = assembly.GetManifestResourceStream(CrashProtocol.ObserverResource);
         if (resource is null) return false;
         string destination = ObserverPath;
-        if (File.Exists(destination) && new FileInfo(destination).Length == resource.Length) return true;
+        if (File.Exists(destination) && new FileInfo(destination).Length == resource.Length)
+        {
+            using var current = File.OpenRead(destination);
+            if (SHA256.HashData(current).AsSpan().SequenceEqual(SHA256.HashData(resource))) return true;
+            resource.Position = 0;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         string staged = destination + $".{Guid.NewGuid():N}.tmp";
         try

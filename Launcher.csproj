@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <RootNamespace>LeonidaLauncher</RootNamespace>
     <ApplicationIcon Condition="'$(PrivateAssets)' == 'true'">gta.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -23,10 +23,12 @@
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
     <EmbeddedResource Include="amd.zip" LogicalName="amd.zip" />
     <EmbeddedResource Include="nvidia.zip" LogicalName="nvidia.zip" />
+    <EmbeddedResource Include="intel.zip" LogicalName="intel.zip" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">
     <EmbeddedResource Include="obj/native/SeriesNativeX3.exe" LogicalName="SeriesNativeX3.exe" />
     <EmbeddedResource Include="obj/native/SeriesNativeMfg.dll" LogicalName="SeriesNativeMfg.dll" />
+    <EmbeddedResource Include="obj/native/SeriesVodkaMfg.dll" LogicalName="SeriesVodkaMfg.dll" />
     <EmbeddedResource Include="obj/native/MFG-Unlocker-LICENSE.txt" LogicalName="MFG-Unlocker-LICENSE.txt" />
     <EmbeddedResource Include="obj/native/MinHook-LICENSE.txt" LogicalName="MinHook-LICENSE.txt" />
   </ItemGroup>
