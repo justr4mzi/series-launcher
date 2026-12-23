@@ -22,8 +22,10 @@ internal sealed record Preferences(
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
-    bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false)
+    bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
+    bool Limit25Fps = false)
 {
+    internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
 
     public bool XeFgFor(GraphicsCard card) => card.Vendor switch
@@ -423,7 +425,7 @@ internal static class LauncherFiles
         env["LARP_NO_SETTINGS_MENU"] = "1";
         env["LARP_PIPELINE_PROGRESS_LOADING_ONLY"] = "1";
         env["LARP_LAUNCHER_SHADER_PROGRESS"] = ShaderProgress;
-        env["LARP_FRAME_RATE"] = config.Limit20Fps ? "20" : "30";
+        env["LARP_FRAME_RATE"] = config.NativeFps.ToString(CultureInfo.InvariantCulture);
         env["LARP_GAMMA"] = "17";
         env["LARP_MOTION_BLUR"] = "off";
         bool useUltraQuality = size.Is1080p && !config.Native1080p;
@@ -492,7 +494,7 @@ internal static class LauncherFiles
             // standard 60-frame guard on other cards and rendering modes.
             if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df && !config.SeriesX
                 && size.Is1080p && config.Native1080p && !config.MaxGraphics && !config.DrawDistance150
-                && config.XeFg && triple && !config.Limit20Fps)
+                && config.XeFg && triple && config.NativeFps == 30)
             {
                 env["LARP_SERIES_ENTRY"] = "1";
                 env["LARP_SERIES_INDIRECT_WARM"] = "1";

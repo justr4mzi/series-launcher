@@ -369,6 +369,7 @@
                                  <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
                                      <UniformGrid Rows="1">
                                          <RadioButton x:Name="Limit20Fps" Content="20" AutomationProperties.Name="20 FPS natifs"/>
+                                         <RadioButton x:Name="Limit25Fps" Content="25" AutomationProperties.Name="25 FPS natifs"/>
                                          <RadioButton x:Name="Limit30Fps" Content="30" AutomationProperties.Name="30 FPS natifs" IsChecked="True"/>
                                      </UniformGrid>
                                  </Border>

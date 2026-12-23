@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        foreach (var toggle in new[] { XeOff, XeDouble, FramePlus, DlssDouble, DlssTriple, Limit20Fps, Limit30Fps })
+        foreach (var toggle in new[] { XeOff, XeDouble, FramePlus, DlssDouble, DlssTriple, Limit20Fps, Limit25Fps, Limit30Fps })
             toggle.Checked += (_, _) => RefreshCapLabel();
         FramePlus.Checked += (_, _) => preferTriple = true;
         XeDouble.Checked += (_, _) => preferTriple = false;
@@ -96,7 +96,7 @@ public partial class MainWindow : Window
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
             preferTriple = saved.FramePlus;
-            (saved.Limit20Fps ? Limit20Fps : Limit30Fps).IsChecked = true;
+            (saved.NativeFps switch { 20 => Limit20Fps, 25 => Limit25Fps, _ => Limit30Fps }).IsChecked = true;
             (saved.SeriesX ? SeriesX : SeriesS).IsChecked = true;
             MaxGraphics.IsChecked = saved.MaxGraphics;
             MouseSensitivity.Value = saved.MouseSensitivity;
@@ -508,7 +508,7 @@ public partial class MainWindow : Window
         bool dlss = (Gpu.SelectedItem as GraphicsChoice)?.Card?.IsRtx50 == true;
         bool generated = dlss || XeOff.IsChecked != true;
         bool triple = dlss ? DlssTriple.IsChecked == true : FramePlusModule.Native && FramePlus.IsChecked == true;
-        int target = (Limit20Fps.IsChecked == true ? 20 : 30) * (generated ? (triple ? 3 : 2) : 1);
+        int target = (Limit20Fps.IsChecked == true ? 20 : Limit25Fps.IsChecked == true ? 25 : 30) * (generated ? (triple ? 3 : 2) : 1);
         FpsTarget.Text = $"Cible : {target} FPS";
         int hz = (Monitor.SelectedItem as Display)?.RefreshHz ?? 0;
         ScreenLabel.Text = hz > 1 && hz + 1 < target
@@ -865,6 +865,7 @@ public partial class MainWindow : Window
                 Native1440p = Native1440p.IsChecked == true,
                 FramePlus = preferTriple,
                 Limit20Fps = Limit20Fps.IsChecked == true,
+                Limit25Fps = Limit25Fps.IsChecked == true,
                 DlssTriple = DlssTriple.IsChecked == true,
                 Input = ((InputChoice)InputMode.SelectedItem).Key,
                 MouseSensitivity = Math.Round(MouseSensitivity.Value, 2),
