@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace LeonidaLauncher;
 
-internal static class EngineCache
+internal static partial class EngineCache
 {
     public static string Current(uint vendor) => vendor switch
     {
@@ -32,9 +32,10 @@ internal static class EngineCache
         _ => $"{bytes} o"
     };
 
-    internal sealed record Entry(string Name, long Bytes, int Files, int Stamp)
+    internal sealed record Entry(string Name, long Bytes, int Files, int Stamp, bool Engine = false)
     {
         public string Size => Format(Bytes);
+        public string Label => (Engine ? "Moteur · " : "Cache · ") + Name;
     }
     internal sealed record Inventory(List<Entry> Entries, int Skipped, bool Running)
     {
@@ -56,6 +57,21 @@ internal static class EngineCache
             try { found.Add(Inspect(name, cancel)); }
             catch (Exception ex) when (Unavailable(ex)) { skipped++; }
         }
+        try
+        {
+            if (Directory.Exists(LegacyRoot))
+            {
+                foreach (var path in LegacyPaths())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    string name = Path.GetFileName(path);
+                    if (!LegacyName.IsMatch(name)) continue;
+                    try { found.Add(InspectEngine(name, cancel)); }
+                    catch (Exception ex) when (Unavailable(ex)) { skipped++; }
+                }
+            }
+        }
+        catch (Exception ex) when (Unavailable(ex)) { skipped++; }
         return new(found, skipped, false);
     }
 
@@ -69,9 +85,18 @@ internal static class EngineCache
         foreach (var item in preview.Entries)
         {
             if (cancel.IsCancellationRequested || (running = LauncherFiles.GameRunning())) break;
-            if (!Eligible(item.Name)) continue;
             try
             {
+                if (item.Engine)
+                {
+                    InspectEngine(item.Name, cancel, item);
+                    bytes += item.Bytes;
+                    files += item.Files;
+                    removed++;
+                    progress.Report((double)files / total);
+                    continue;
+                }
+                if (!Eligible(item.Name)) continue;
                 // Recheck the entire tree after confirmation. A changed, mixed or
                 // inaccessible cache is left alone. No recursive Directory.Delete.
                 if (Inspect(item.Name, cancel) != item) continue;
@@ -92,7 +117,7 @@ internal static class EngineCache
                 }, remove: true);
                 removed++;
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException) { running |= LauncherFiles.GameRunning(); break; }
             catch (Exception ex) when (Unavailable(ex)) { /* Locked or changed: allow a later retry. */ }
         }
         return new(bytes, removed, preview.Entries.Count - removed, running);

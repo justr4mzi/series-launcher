@@ -514,7 +514,7 @@
                                 <MenuItem Grid.Column="2" Grid.Row="2" Header="Importer une sauvegarde…" Click="ShowImport" />
                                 <MenuItem Grid.Column="2" Grid.Row="3" Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                 <Separator Grid.Column="2" Grid.Row="5" Style="{StaticResource MenuSection}" Tag="&#xE838;" AutomationProperties.Name="Dossiers et stockage" />
-                                <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les anciens caches…" Tag="Cleanup" Click="ShowCacheCleanup" />
+                                <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les caches et moteurs…" Tag="Cleanup" Click="ShowCacheCleanup" />
                                 <MenuItem Grid.Column="2" Grid.Row="7" Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
                                 <MenuItem Grid.Column="2" Grid.Row="8" Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
                                           ToolTip="En cas de crash, le lanceur envoie automatiquement des codes techniques. Les journaux détaillés restent sur ce PC." />
@@ -523,7 +523,7 @@
                     </Button.ContextMenu>
                 </Button>
                 <Button x:Name="CacheHint" DockPanel.Dock="Left" Margin="12,0,0,0" Style="{StaticResource FooterLink}" Foreground="#FFB7DF"
-                        Visibility="Collapsed" Click="ShowCacheCleanup" ToolTip="Voir les anciens caches avant de les supprimer" />
+                        Visibility="Collapsed" Click="ShowCacheCleanup" ToolTip="Examiner les anciens caches et moteurs avant suppression" />
                   <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
                          HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
@@ -532,20 +532,22 @@
          <Grid x:Name="CacheOverlay" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheKeyDown" KeyboardNavigation.TabNavigation="Cycle">
              <Border x:Name="CacheCard" Style="{StaticResource Dialog}">
                  <StackPanel>
-                     <TextBlock Text="Anciens caches" Style="{StaticResource DialogTitle}"/>
+                     <TextBlock Text="Anciens caches et moteurs" Style="{StaticResource DialogTitle}"/>
                      <Border Height="1" Background="#25FFCAE3" Margin="0,12,0,2"/>
                      <TextBlock x:Name="CacheSummary" FontSize="16" FontWeight="SemiBold" Foreground="#FFB7DF" Margin="0,10,0,6"
                                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                     <ScrollViewer MaxHeight="175" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                      <ItemsControl x:Name="CacheRows">
                          <ItemsControl.ItemTemplate>
                              <DataTemplate>
                                  <DockPanel Margin="0,4">
                                      <TextBlock DockPanel.Dock="Right" Text="{Binding Size}" Foreground="#E5D6EB" />
-                                     <TextBlock Text="{Binding Name}" />
+                                     <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
                                  </DockPanel>
                              </DataTemplate>
                          </ItemsControl.ItemTemplate>
                      </ItemsControl>
+                     </ScrollViewer>
                      <ProgressBar x:Name="CacheProgress" Height="5" Margin="0,10,0,0" Foreground="#FF90C0" Background="#452B46"
                                   Visibility="Collapsed" AutomationProperties.Name="Progression du nettoyage" />
                      <TextBlock x:Name="CacheDetails" TextWrapping="Wrap" Foreground="#DDCDDE" Margin="0,12,0,0" />

@@ -3,6 +3,7 @@ using LeonidaLauncher;
 
 using var lab = new Sandbox();
 LauncherFiles.Cache = Path.Combine(lab.Root, "cache");
+LauncherFiles.Root = lab.Root;
 string PathIn(string relative) => Path.Combine(LauncherFiles.Cache, relative);
 string Write(string relative, int bytes = 7)
 {
@@ -63,12 +64,12 @@ keep.Add(Write("nvidia/shaders/ff/file.fastresume"));
 Check(Remove(fresh).Skipped == 1 && Scan() is { Skipped: 3, Entries.Count: 0 }, "mixed or changed folder");
 Console.WriteLine("Changed, locked, unknown and protected files OK");
 
-void Junction(string link, string target)
+void Junction(string link, string target, string kind = "/J")
 {
     Directory.CreateDirectory(Path.GetDirectoryName(link)!);
     var psi = new ProcessStartInfo("cmd.exe") { UseShellExecute = false, RedirectStandardOutput = true };
-    psi.ArgumentList.Add("/c"); psi.ArgumentList.Add("mklink"); psi.ArgumentList.Add("/J");
-    psi.ArgumentList.Add(link); psi.ArgumentList.Add(target);
+    psi.ArgumentList.Add("/c"); psi.ArgumentList.Add("mklink"); psi.ArgumentList.Add(kind);
+    psi.ArgumentList.Add(Path.GetFullPath(link)); psi.ArgumentList.Add(Path.GetFullPath(target));
     using var p = Process.Start(psi)!;
     p.WaitForExit();
     Check(p.ExitCode == 0, "test junction");
@@ -92,6 +93,45 @@ Directory.Delete(LauncherFiles.Cache);
 Check(keep.All(File.Exists), "preserve controls");
 Console.WriteLine("Junctions before/after scan, active caches, saves, updates and downloads preserved OK");
 
+LauncherFiles.Cache = real;
+Directory.Delete(candidate, false); // Empty parent left by the junction test.
+string Engine(string name)
+{
+    string path = "../engines-v1/" + name + "/";
+    for (int i=0; i<85; i++) Write(path + $"shader-replace/{i:x16}.compute.dxil");
+    Write(path + "xess/LICENSE.txt");
+    return Write(path + "SDL3.dll");
+}
+foreach (string name in new[]{"series-202/amd-131-149004823","amd-131-menyoo-3.3.4-149004823",
+    "amd-lab202-session","nvidia-vodka-090-180920427","intel-vodka-075-180920427","amd-131-native-x3-v2-149004823"})
+    keep.Add(Engine(name));
+keep.Add(Engine("amd-100862893"));
+keep.Add(Write("../engines-v1/amd-100862893/custom.ini"));
+keep.Add(Write("../engines-v1/amd-131.txt"));
+var amd = Engine("amd-131-149004823");
+var nv = Engine("nvidia-vodka-075-180920427");
+var engines = Scan();
+Check(engines.Entries.Count==2 && engines.Bytes==2*87*7 && engines.Entries.All(e=>e.Engine),"engine inventory");
+LauncherFiles.Running = true;
+Check(Remove(engines).Running, "engine game guard");
+LauncherFiles.Running = false;
+Check(Remove(engines,new CancellationToken(true)).Removed==0,"engine cancel");
+File.AppendAllText(amd,"changed");
+using(File.Open(nv,FileMode.Open,FileAccess.Read,FileShare.None))
+    Check(Remove(engines).Removed==0 && File.Exists(amd),"changed and locked engines");
+var ready=Scan();
+var redirect=Path.Combine(Path.GetDirectoryName(amd)!,"source");
+Junction(redirect,target);
+Check(Remove(ready).Removed==1 && File.Exists(amd) && !File.Exists(nv),"nested junction and clean engine");
+Directory.Delete(redirect);
+Check(Remove(Scan()).Removed==1 && !File.Exists(amd) && keep.All(File.Exists),"protected profiles");
+var linked = Engine("nvidia-156700972");
+var stale = Scan();
+File.Delete(linked);
+Junction(linked, keep[0], "/H");
+Check(Remove(stale).Removed==0 && Scan().Entries.Count==0 && File.Exists(linked) && File.Exists(keep[0]),"shared files protected");
+Console.WriteLine("Legacy engines, locks, cancellation, changes, redirects and protected profiles OK");
+
 sealed class Sandbox : IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("cache-test-").FullName;
@@ -103,6 +143,7 @@ namespace LeonidaLauncher
     internal static class LauncherFiles
     {
         public static string Cache = "";
+        public static string Root = "";
         public static bool Running;
         public static bool GameRunning() => Running;
     }

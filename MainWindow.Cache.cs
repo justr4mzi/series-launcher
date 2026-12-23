@@ -21,8 +21,8 @@ public partial class MainWindow
         cachePreview = null;
         CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Collapsed;
         CacheRows.ItemsSource = null;
-        CacheSummary.Text = "Recherche des anciens caches…";
-        CacheDetails.Text = "Les caches des moteurs actuels sont conservés, même si tu changes de carte graphique.";
+        CacheSummary.Text = "Recherche des anciens caches et moteurs…";
+        CacheDetails.Text = "Les moteurs actuels et leurs caches sont conservés pour toutes les cartes graphiques.";
         CacheProgress.IsIndeterminate = true;
         CacheProgress.Visibility = Visibility.Visible;
         try
@@ -36,16 +36,18 @@ public partial class MainWindow
             }
             if (scan.Entries.Count == 0)
             {
-                CacheSummary.Text = "Aucun ancien cache à supprimer.";
+                CacheSummary.Text = "Aucun ancien cache ou moteur à supprimer.";
             }
             else
             {
                 cachePreview = scan;
                 CacheRows.ItemsSource = scan.Entries;
-                CacheSummary.Text = scan.Bytes == 0 ? "Anciens dossiers vides" : $"Environ {EngineCache.Format(scan.Bytes)} à libérer";
+                int engines = scan.Entries.FindAll(item => item.Engine).Count;
+                CacheSummary.Text = scan.Bytes == 0 ? "Anciens dossiers vides" :
+                    $"Environ {EngineCache.Format(scan.Bytes)} à libérer\nCaches : {scan.Entries.Count - engines} · Moteurs : {engines}";
                 CacheHint.Content = scan.Bytes == 0 ? "Anciens caches" : $"Libérer ≈ {EngineCache.Format(scan.Bytes)}";
                 CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Visible;
-                CacheDetails.Text = "Supprimer définitivement ces dossiers ? Une ancienne version du lanceur devra recréer ses caches. Les caches actuels, tes sauvegardes et tes téléchargements sont conservés.";
+                CacheDetails.Text = "Supprimer définitivement les dossiers listés ? Les anciennes versions pourront devoir les recréer. Les moteurs et caches actuels, les mods, les sauvegardes et les téléchargements sont conservés.";
             }
             if (scan.Skipped > 0) CacheDetails.Text += "\nCertains dossiers contiennent des éléments inconnus ou inaccessibles. Ils sont conservés.";
         }

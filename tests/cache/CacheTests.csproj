@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../EngineCache.cs" />
+    <Compile Include="../../EngineCache.Legacy.cs" />
   </ItemGroup>
 </Project>
