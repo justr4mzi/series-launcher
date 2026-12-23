@@ -530,6 +530,20 @@
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
              </DockPanel>
          </Grid>
+         <Grid x:Name="CacheOffer" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheOfferKeyDown" KeyboardNavigation.TabNavigation="Cycle">
+             <Border x:Name="CacheOfferCard" Style="{StaticResource Dialog}">
+                 <StackPanel>
+                     <TextBlock Text="De l’espace à récupérer" Style="{StaticResource DialogTitle}" />
+                     <TextBlock x:Name="CacheOfferSize" FontSize="30" FontWeight="Bold" Margin="0,14,0,2" Foreground="#FFF1F8" AutomationProperties.LiveSetting="Polite" />
+                     <TextBlock Text="Des caches ou moteurs d’anciennes versions sont encore sur ce PC. Tu peux examiner la liste avant de décider." TextWrapping="Wrap" Foreground="#E5D6EB" Margin="0,4,0,0" />
+                     <TextBlock Text="Tes sauvegardes, tes mods et tes téléchargements sont conservés." TextWrapping="Wrap" Foreground="#FFB7DF" Margin="0,10,0,0" />
+                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                         <Button x:Name="CacheLater" Content="Plus tard" ToolTip="Me le rappeler dans 7 jours" Click="DeferCacheOffer" />
+                         <Button x:Name="CacheReview" Content="Voir les détails" Style="{StaticResource Primary}" Margin="10,0,0,0" Click="ReviewCacheOffer" />
+                     </StackPanel>
+                 </StackPanel>
+             </Border>
+         </Grid>
          <Grid x:Name="CacheOverlay" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheKeyDown" KeyboardNavigation.TabNavigation="Cycle">
              <Border x:Name="CacheCard" Style="{StaticResource Dialog}">
                  <StackPanel>

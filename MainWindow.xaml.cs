@@ -67,6 +67,7 @@ public partial class MainWindow : Window
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Top + (area.Height - Height) / 2;
         Loaded += Initialize;
+        Activated += (_, _) => TryOfferCache();
         StateChanged += (_, _) =>
         {
             UpdateTrailer();
@@ -143,9 +144,9 @@ public partial class MainWindow : Window
             }
             if (cards.Count == 0) Status.Text = "Aucune carte AMD, NVIDIA ou Intel détectée.";
 
-            _ = CheckUpdates();
+            var updates = CheckUpdates();
             _ = CheckNvidia();
-            _ = ScanAfterStartup();
+            _ = ScanAfterStartup(updates);
             var (poster, logo) = await images;
             if (!IsLoaded) return;
             Poster.Source = poster;
@@ -173,11 +174,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ScanAfterStartup()
+    private async Task ScanAfterStartup(Task updates)
     {
         await Task.Delay(1500);
-        if (IsLoaded && WindowState != WindowState.Minimized && cachePreview == null &&
-            CacheOverlay.Visibility != Visibility.Visible) await ScanOldCaches();
+        if (!IsLoaded || cachePreview != null || cacheScanCancel != null || busy ||
+            CacheOverlay.Visibility == Visibility.Visible) return;
+        await ScanOldCaches();
+        if (cachePreview is not { Bytes: > 0 } preview) return;
+        await updates;
+        if (!IsLoaded || !ReferenceEquals(preview, cachePreview) || CacheOverlay.Visibility == Visibility.Visible) return;
+        cacheOfferPending = true;
+        TryOfferCache();
     }
 
     private static BitmapImage? ReadImage(string file)
@@ -216,7 +223,7 @@ public partial class MainWindow : Window
 
     private void OpenUpdateOffer()
     {
-        if (busy || checkingNvidia || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
+        if (busy || checkingNvidia || CacheOffer.Visibility == Visibility.Visible || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
             ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible ||
             availableUpdate is not { } update) return;
         updateOfferPending = false;
@@ -235,6 +242,7 @@ public partial class MainWindow : Window
         UpdateOverlay.Visibility = Visibility.Collapsed;
         MainContent.IsEnabled = true;
         ShowUpdate.Focus();
+        TryOfferCache();
     }
 
     private void UpdateKeyDown(object sender, KeyEventArgs e)
@@ -303,6 +311,7 @@ public partial class MainWindow : Window
             Play.IsEnabled = true;
             if (IsLoaded && (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) _ = CheckNvidia();
             if (IsLoaded && updateOfferPending) OpenUpdateOffer();
+            TryOfferCache();
         }
     }
 
@@ -950,7 +959,7 @@ public partial class MainWindow : Window
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
             GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible &&
-            CacheOverlay.Visibility != Visibility.Visible;
+            CacheOverlay.Visibility != Visibility.Visible && CacheOffer.Visibility != Visibility.Visible;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();

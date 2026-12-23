@@ -23,7 +23,7 @@ internal sealed record Preferences(
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
-    bool Limit25Fps = false)
+    bool Limit25Fps = false, DateTime CacheReminderUtc = default)
 {
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;

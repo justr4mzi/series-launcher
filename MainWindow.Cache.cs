@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -12,6 +13,55 @@ public partial class MainWindow
     private EngineCache.Inventory? cachePreview;
     private CancellationTokenSource? cacheScanCancel;
     private CancellationTokenSource? cacheRemovalCancel;
+    private bool cacheOfferPending;
+
+    private void TryOfferCache()
+    {
+        if (!cacheOfferPending || !IsLoaded || !IsActive || WindowState == WindowState.Minimized ||
+            !MainContent.IsEnabled || busy || checkingNvidia || updateOfferPending ||
+            MoreButton.ContextMenu.IsOpen || MouseOptions.Visibility == Visibility.Visible ||
+            cachePreview is not { Bytes: > 0 } preview || LauncherFiles.GameRunning()) return;
+        PresentCacheOffer(preview.Bytes);
+    }
+
+    private void PresentCacheOffer(long bytes)
+    {
+        cacheOfferPending = false;
+        if (bytes <= 0 || !MainContent.IsEnabled || DateTime.UtcNow < saved.CacheReminderUtc) return;
+        CacheOfferSize.Text = $"Environ {EngineCache.Format(bytes)}";
+        MainContent.IsEnabled = false;
+        CacheOffer.Visibility = Visibility.Visible;
+        CacheLater.Focus();
+    }
+
+    private void DeferCacheOffer(object sender, RoutedEventArgs e)
+    {
+        if (CacheOffer.Visibility != Visibility.Visible) return;
+        CacheOffer.Visibility = Visibility.Collapsed;
+        saved = saved with { CacheReminderUtc = DateTime.UtcNow.AddDays(7) };
+        try { LauncherFiles.Save(saved); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible d’enregistrer le report du rappel.";
+        }
+        SetBusy(false);
+        if (MainContent.IsEnabled) MoreButton.Focus();
+    }
+
+    private void CacheOfferKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        DeferCacheOffer(sender, e);
+        e.Handled = true;
+    }
+
+    private void ReviewCacheOffer(object sender, RoutedEventArgs e)
+    {
+        if (CacheOffer.Visibility != Visibility.Visible || busy) return;
+        CacheOffer.Visibility = Visibility.Collapsed;
+        MainContent.IsEnabled = true;
+        ShowCacheCleanup(sender, e);
+    }
 
     private async Task ScanOldCaches()
     {
@@ -66,6 +116,7 @@ public partial class MainWindow
     private void ShowCacheCleanup(object sender, RoutedEventArgs e)
     {
         if (busy || !MainContent.IsEnabled) return;
+        cacheOfferPending = false;
         MainContent.IsEnabled = false;
         CacheOverlay.Visibility = Visibility.Visible;
         CacheBack.Focus();
