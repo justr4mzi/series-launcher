@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.6
+
+[Notes de la 4.6](RELEASE_NOTES_v4.6.0.md) · Mise à jour de la radio musicale, priorité au premier bloc audio XMA sur AMD, retour à 16 lecteurs de textures et nouveau rendu Vice Nights.
+
 ## Series Launcher 4.5
 
 [Notes de la 4.5](RELEASE_NOTES_v4.5.0.md) · Réglages des touches et des manettes, radio Spotify ou Apple Music, ajustements de Vice Nights, de la lecture des textures et du son sur AMD.

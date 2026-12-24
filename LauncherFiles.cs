@@ -371,8 +371,8 @@ internal static class LauncherFiles
         if (legacy && !File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
         env.Remove("SERIES_EXTENDED_ENTRY");
-        if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "16")
-            env["LARP_DSTORAGE_MOVING_READERS"] = "16";
+        if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "8")
+            env["LARP_DSTORAGE_MOVING_READERS"] = "8";
         // Offline account declaration supported by the three XStore backends.
         var owned = new List<string>(2);
         if (config.OwnsVintageViceCity) owned.Add("9PLVSSH8849X");

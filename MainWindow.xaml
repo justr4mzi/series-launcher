@@ -331,7 +331,17 @@
                                            ToolTip="Cible théorique avec génération d’images. F8 indique les FPS réels et présentés."/>
                                 <TextBlock Text="Réglages" FontWeight="SemiBold" FontSize="21"/>
                             </DockPanel>
-                            <TextBlock Style="{StaticResource PinkTitle}"><Run FontFamily="Segoe MDL2 Assets" Text="&#xE7F4;"/>  Affichage</TextBlock>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                <Viewbox Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Canvas Width="16" Height="16">
+                                        <Rectangle Canvas.Left="1" Canvas.Top="1.5" Width="14" Height="10" RadiusX="1.2" RadiusY="1.2"
+                                                   Stroke="#FFACCF" StrokeThickness="1.25"/>
+                                        <Path Data="M8,11.5 V14.5 M5,14.5 H11" Stroke="#FFACCF" StrokeThickness="1.25"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Style="{StaticResource PinkTitle}" Margin="0" VerticalAlignment="Center" Text="Affichage"/>
+                            </StackPanel>
                             <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="170"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -415,7 +425,19 @@
                              <DockPanel>
                                  <TextBlock x:Name="AutoInputStatus" DockPanel.Dock="Right" Style="{StaticResource FieldLabel}"
                                             Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
-                                 <TextBlock Style="{StaticResource PinkTitle}"><Run FontFamily="Segoe MDL2 Assets" Text="&#xE7FC;"/>  Commandes</TextBlock>
+                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                     <Viewbox Width="16" Height="16" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center">
+                                         <Canvas Width="16" Height="16">
+                                             <Path Data="M5,3 H11 C13,3 14,4.4 14.5,7 L15.2,11 C15.6,13.4 13.7,14.2 12.2,12.7 L10.4,10.8 H5.6 L3.8,12.7 C2.3,14.2 0.4,13.4 0.8,11 L1.5,7 C2,4.4 3,3 5,3 Z"
+                                                   Stroke="#FFACCF" StrokeThickness="1.25" StrokeLineJoin="Round"/>
+                                             <Path Data="M3.3,7 H6.5 M4.9,5.4 V8.6" Stroke="#FFACCF" StrokeThickness="1.25"
+                                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                             <Ellipse Canvas.Left="9.1" Canvas.Top="7" Width="1.7" Height="1.7" Fill="#FFACCF"/>
+                                             <Ellipse Canvas.Left="11.1" Canvas.Top="5" Width="1.7" Height="1.7" Fill="#FFACCF"/>
+                                         </Canvas>
+                                     </Viewbox>
+                                     <TextBlock Style="{StaticResource PinkTitle}" Margin="0" VerticalAlignment="Center" Text="Commandes"/>
+                                 </StackPanel>
                              </DockPanel>
                               <DockPanel Margin="0,4,0,10">
                                   <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
@@ -480,16 +502,21 @@
                 </Border>
                 </Viewbox>
             </Grid>
-            <DockPanel Grid.Row="2" VerticalAlignment="Center" Margin="0,0,-15,0">
+            <DockPanel Grid.Row="2" VerticalAlignment="Center" Margin="-14,0,-14,0">
                 <Button x:Name="Sound" DockPanel.Dock="Right" Click="ToggleSound" Style="{StaticResource FooterButton}" Width="36" Padding="0"
                         ToolTip="Couper le son du trailer" AutomationProperties.Name="Couper le son du trailer">
-                    <Grid IsHitTestVisible="False">
+                    <Grid Width="20" Height="20" IsHitTestVisible="False">
                         <Path x:Name="SoundWaves" Data="M 2,7 L 5,7 L 10,3 L 10,17 L 5,13 L 2,13 Z M 13,7 Q 16,10 13,13 M 15,4 Q 21,10 15,16" Stroke="#FAE7F5" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         <Path x:Name="SoundCross" Visibility="Collapsed" Data="M 2,7 L 5,7 L 10,3 L 10,17 L 5,13 L 2,13 Z M 13,7.5 L 18,12.5 M 18,7.5 L 13,12.5" Stroke="#FAE7F5" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     </Grid>
                 </Button>
-                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterButton}" Content="⋯" Width="40" FontSize="20" Padding="0,0,0,3"
+                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterButton}" Width="36" Padding="0"
                         ToolTip="Options du lanceur" AutomationProperties.Name="Options du lanceur" Click="ShowFolders" ContextMenuOpening="MoreMenuOpening">
+                    <StackPanel Orientation="Horizontal" IsHitTestVisible="False">
+                        <Ellipse Width="3" Height="3" Fill="#FAE7F5"/>
+                        <Ellipse Width="3" Height="3" Margin="3,0" Fill="#FAE7F5"/>
+                        <Ellipse Width="3" Height="3" Fill="#FAE7F5"/>
+                    </StackPanel>
                     <Button.ContextMenu>
                             <ContextMenu Background="#211926" BorderBrush="#765579" BorderThickness="1" Padding="8,4,8,10"
                                          VerticalOffset="-6" ItemContainerStyle="{StaticResource FolderMenuItem}">
@@ -523,7 +550,7 @@
                                              ToolTipService.ShowOnDisabled="True"
                                              ToolTip="AMD · Couleurs plus intenses en SDR. Décochez pour revenir au rendu d’origine." />
                                 <MenuItem Grid.Row="2" Header="Vice Nights (rose et violet)" Tag="ViceNights" IsCheckable="True" Click="ToggleVivid"
-                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD · Pink Heat à 70 % en SDR. Décoche pour retrouver les couleurs d’origine." />
+                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD · Couleurs de Vice City Neon avec des reflets roses et violets en SDR. Décoche pour retrouver les couleurs d’origine." />
                                 <MenuItem Grid.Row="3" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
                                             ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro ou Graphismes maximaux." />
                                 <Separator Grid.Row="4" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
@@ -540,9 +567,9 @@
                                         ToolTip="Ta musique dans la voiture, sans compte à relier. L'application Apple Music du Microsoft Store doit être installée."/>
                                 </MenuItem>
                                 <Separator Grid.Row="9" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
-                                <MenuItem Grid.Row="10" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
-                                          ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
-                                <MenuItem Grid.Row="11" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <MenuItem Grid.Row="10" Header="Pack Vintage (précommande)" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                          ToolTip="Pack Vintage Vice City · Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
+                                <MenuItem Grid.Row="11" Header="Édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Édition Ultimate ou mise à niveau achetée sur Xbox. Appliqué au prochain lancement. Le lanceur ne vérifie pas ton compte." />
                                 <Separator Grid.Column="2" Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE74E;" AutomationProperties.Name="Sauvegardes" />
                                 <MenuItem Grid.Column="2" Grid.Row="1" Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />

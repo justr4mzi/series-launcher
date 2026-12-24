@@ -2,7 +2,7 @@
 
 ## Radio musicale
 
-Le module facultatif `spotify_radio.asi` est dérivé de [Spotify for GTA VI](https://github.com/MenfaMAN/gta-vi-spotify-radio) de mat.nikola et de ViceRadio. La variante fournie ajoute Apple Music et la prise en charge du français. La [distribution des sources du module](https://github.com/justr4mzi/series-launcher/releases/download/v4.5.0/spotify-radio-sources.zip) contient la licence AGPL-3.0, les instructions de compilation et l’avertissement d’utilisation. [VISE 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) est téléchargé séparément avec ses licences.
+Le module facultatif `spotify_radio.asi` est dérivé de [Spotify for GTA VI](https://github.com/MenfaMAN/gta-vi-spotify-radio) de mat.nikola et de ViceRadio. La variante fournie ajoute Apple Music et la prise en charge du français. La [distribution des sources du module](https://github.com/justr4mzi/series-launcher/releases/download/v4.6.0/spotify-radio-sources.zip) contient la licence AGPL-3.0, les instructions de compilation et l’avertissement d’utilisation. [VISE 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) est téléchargé séparément avec ses licences.
 
 ## Ancien module PS5
 
