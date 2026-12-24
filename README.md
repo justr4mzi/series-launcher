@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.8
+
+[Notes de la 4.8](RELEASE_NOTES_v4.8.0.md) · Maintien du ralenti dans le menu de la radio musicale et corrections d’affichage des pochettes.
+
 ## Series Launcher 4.7
 
 [Notes de la 4.7](RELEASE_NOTES_v4.7.0.md) · Décodage Opus et réverbération sur des fils dédiés, nouveaux indicateurs audio, radio Deezer et sélection automatique de l’écran principal.
