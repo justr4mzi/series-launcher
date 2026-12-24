@@ -6,6 +6,7 @@ Téléchargez **Grand.Theft.Auto.VI.exe** pour Windows x64 ou utilisez la mise �
 - **Vice Nights** dans **⋯ → Graphismes** sur AMD en SDR : coloration Pink Heat à 70 %, avec contraste local et halos. Vice City Neon reste disponible. Décochez le mode actif pour revenir aux couleurs d’origine.
 - **Plafonds natifs** : sur les versions du jeu reconnues, les modes 20 et 25 FPS visent 30 FPS pendant le chargement initial, dans les menus, en pause et sur la carte. Le plafond choisi revient en partie. La génération d’images reste indépendante.
 - **Nettoyage** : si d’anciens caches ou moteurs sont détectés au démarrage, le lanceur estime l’espace récupérable. Consultez le détail avant de confirmer ou reportez le rappel de sept jours. Aucune suppression automatique.
-- **AMD** : moteur recompilé avec le profil PGO de la 4.0.0, processeur x86-64-v3 requis. Les dossiers de cache sont conservés. Une recompilation partielle reste possible selon les réglages, le pilote et le matériel.
+- **AMD** : corrections ciblant les lignes pointillées sur la peau et les tatouages, notamment sur RX 7900 XT. Le moteur reconnaît les programmes de décoration par leur nom. Adaptations de Darner `fc9998f` et VODKA `1ccd338`. Résultat visuel à confirmer sur cette carte.
+- Moteur AMD recompilé avec le profil PGO de la 4.0.0, processeur x86-64-v3 requis. Les dossiers de cache sont conservés. Les changements de traduction des shaders peuvent entraîner une longue recompilation au premier lancement.
 
 Contrôles hors jeu. Le rendu de Vice Nights utilise une approximation des flous de la prévisualisation. Les transitions en jeu, la réutilisation effective des caches et le coût graphique restent à confirmer sur le matériel des joueurs.
