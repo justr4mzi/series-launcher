@@ -2,6 +2,12 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 5.0.2
+
+[Notes de la 5.0.2](RELEASE_NOTES_v5.0.2.md) · Précompilation hors jeu, panneau Paramètres et mises à jour différentielles. Depuis la 5.0.1, le [correctif Windows](https://github.com/justr4mzi/series-launcher/releases/download/v5.0.2/SeriesLauncher-5.0.1-to-5.0.2.exe) crée une nouvelle copie du lanceur.
+
+Pour produire un correctif, exécuter `python tools/make_delta.py ancien.exe nouveau.exe 5.0.1 dossier_de_sortie` en indiquant la version source. Tester avec `dotnet run --project tests/update/Delta.csproj -- ancien.exe dossier_de_sortie/from-5.0.1.sld nouveau.exe`. Publier le fichier `.sld` avec l’EXE complet. L’outil autonome `tools/patch501` est spécifique aux deux EXE publics 5.0.1 et 5.0.2 ; sa compilation prend `-p:DeltaFile=` suivi du chemin absolu du correctif. Le paquet AMD de la 5.0.2 ajoute `pipelines-list/created-pipelines.bin` et `pipelines-list/quad-pipelines.txt` au moteur de la 5.0.1, sans données de shaders compilés.
+
 ## Series Launcher 5.0.1
 
 [Notes de la 5.0.1](RELEASE_NOTES_v5.0.1.md) · Couleurs SDR sur NVIDIA, menu « ⋯ » qui reste ouvert entre deux réglages et maintien de la distance d’affichage intégré au profil Maximal sur AMD.

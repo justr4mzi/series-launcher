@@ -325,39 +325,6 @@ internal static class LauncherFiles
         return false;
     }
 
-    internal static async Task IndexPipelinesAsync(ProcessStartInfo game, string gameDir)
-    {
-        string shipped = Path.Combine(game.WorkingDirectory, "pipelines-list", "created-pipelines.bin");
-        if (!File.Exists(shipped) || !File.Exists(Path.Combine(gameDir, "shaders.rpf"))) return;
-        var cache = Path.Combine(game.Environment["LARP_CACHE_DIR"]!, "pipelines");
-        var marker = Path.Combine(cache, "series-index-v1.txt");
-        var archive = new FileInfo(Path.Combine(gameDir, "shaders.rpf"));
-        var exe = new FileInfo(Path.Combine(gameDir, GameName));
-        var data = new FileInfo(Path.Combine(cache, "created-shaders.bin"));
-        var list = new FileInfo(Path.Combine(cache, "created-pipelines.bin"));
-        string Identity() => $"{File.GetLastWriteTimeUtc(game.FileName).Ticks}:{archive.Length}:{archive.LastWriteTimeUtc.Ticks}:{exe.Length}:{exe.LastWriteTimeUtc.Ticks}:{File.GetLastWriteTimeUtc(shipped).Ticks}";
-        string version = Identity();
-        if (list.Exists && list.Length > 8 && data.Exists && data.Length > 8 && File.Exists(marker) &&
-            await File.ReadAllTextAsync(marker) == version) return;
-        var drive = new DriveInfo(Path.GetPathRoot(cache)!);
-        if (drive.AvailableFreeSpace < 11L << 30 || GameRunning()) return;
-        var prep = new ProcessStartInfo(game.FileName)
-        {
-            WorkingDirectory = game.WorkingDirectory, UseShellExecute = false, CreateNoWindow = true
-        };
-        prep.Environment.Clear();
-        foreach (var kv in game.Environment) prep.Environment[kv.Key] = kv.Value;
-        prep.ArgumentList.Add("index-pipelines");
-        prep.ArgumentList.Add(gameDir);
-        using var process = Process.Start(prep);
-        if (process is null) return;
-        await process.WaitForExitAsync();
-        data.Refresh();
-        list.Refresh();
-        if (process.ExitCode == 0 && data.Exists && data.Length > 8 && list.Exists && list.Length > 8)
-            await File.WriteAllTextAsync(marker, version);
-    }
-
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";

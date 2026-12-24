@@ -38,7 +38,7 @@ public partial class MainWindow
         { Status.Text = "Impossible d’enregistrer le choix du rappel mémoire."; }
 
         if (MessageBox.Show(this,
-            "Ton PC dispose d’au moins 32 Go de RAM. Nous te recommandons d’activer les grandes pages mémoire (2 Mo). Elles peuvent améliorer les performances. Si elles sont indisponibles, le jeu utilise les pages standard (4 Ko).\n\nWindows peut demander une autorisation administrateur et une reconnexion à ta session. Tu peux aussi activer cette option plus tard dans « ⋯ ».\n\nActiver les grandes pages mémoire ?",
+            "Ton PC dispose d’au moins 32 Go de RAM. Nous te recommandons d’activer les grandes pages mémoire (2 Mo). Elles peuvent améliorer les performances. Si elles sont indisponibles, le jeu utilise les pages standard (4 Ko).\n\nWindows peut demander une autorisation administrateur et une reconnexion à ta session. Tu peux aussi activer cette option plus tard dans Paramètres → Shaders et mémoire.\n\nActiver les grandes pages mémoire ?",
             "Grandes pages mémoire recommandées", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) == MessageBoxResult.Yes)
             SetLargePages(true);

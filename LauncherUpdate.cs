@@ -25,7 +25,10 @@ internal static class LauncherUpdate
     private static readonly string Downloads = Path.Combine(LauncherFiles.Root, "updates");
     private static readonly HttpClient Client = new() { Timeout = Timeout.InfiniteTimeSpan };
 
-    internal sealed record Release(Version Version, Uri Download, long Size, string Digest, bool RequiresLogin);
+    internal sealed record Release(Version Version, Uri Download, long Size, string Digest, bool RequiresLogin)
+    {
+        internal Release? Delta { get; init; }
+    }
 
     public static async Task<Release?> Check(string executable)
     {
@@ -113,12 +116,23 @@ internal static class LauncherUpdate
                 if (!asset.TryGetProperty("id", out var assetId) || !assetId.TryGetInt64(out long id) || id <= 0) continue;
                 uri = new Uri(FormattableString.Invariant($"https://api.github.com/repos/{Repository}/releases/assets/{id}"));
             }
-            return new Release(version, uri, size, digest[7..], requiresLogin);
+            var full = new Release(version, uri, size, digest[7..], requiresLogin);
+            if (requiresLogin) return full;
+            string patch = $"from-{current.ToString(3)}.sld";
+            var link = new Uri($"https://github.com/{Repository}/releases/download/{tag}/{patch}");
+            foreach (var a in release.GetProperty("assets").EnumerateArray())
+                if (a.GetProperty("name").GetString() == patch && a.GetProperty("state").GetString()=="uploaded" &&
+                    a.GetProperty("browser_download_url").GetString()==link.AbsoluteUri &&
+                    a.GetProperty("size").TryGetInt64(out long bytes) && bytes>36 && bytes<size &&
+                    a.TryGetProperty("digest",out var field) && field.GetString() is { Length:71 } sha &&
+                    sha.StartsWith("sha256:",StringComparison.Ordinal) && sha[7..].All(Uri.IsHexDigit))
+                    return full with { Delta = new(version,link,bytes,sha[7..],false) };
+            return full;
         }
         return null;
     }
 
-    public static async Task DownloadAndStart(Release release, string target, IProgress<(long Bytes, double Rate)> progress)
+    public static async Task DownloadAndStart(Release release, string target, IProgress<(long Bytes, long Total, double Rate)> progress)
     {
         EnsureGameClosed();
         Directory.CreateDirectory(Downloads);
@@ -131,12 +145,28 @@ internal static class LauncherUpdate
             string? token = release.RequiresLogin ? await GitHubToken(limit.Token) : null;
             if (release.RequiresLogin && token is null)
                 throw new InvalidOperationException("Connecte-toi de nouveau à GitHub CLI ou télécharge la mise à jour depuis GitHub.");
-            using var request = ReleaseRequest(release.Download, "application/octet-stream", token);
+            bool rebuilt = false;
+            if (release.Delta is { } delta)
+            {
+                try
+                {
+                    await Fetch(delta, staged+".sld");
+                    await Task.Run(()=>UpdateDelta.Apply(target, staged+".sld", staged, release.Size, release.Digest, limit.Token));
+                    rebuilt = true;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException)
+                { TryDelete(staged); }
+                finally { TryDelete(staged+".sld"); }
+            }
+            if (!rebuilt) await Fetch(release, staged);
+            async Task Fetch(Release file, string path)
+            {
+            using var request = ReleaseRequest(file.Download, "application/octet-stream", token);
             using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             response.EnsureSuccessStatusCode();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var input = await response.Content.ReadAsStreamAsync(limit.Token))
-            await using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
             {
                 byte[] buffer = new byte[65536];
                 long total = 0;
@@ -145,13 +175,14 @@ internal static class LauncherUpdate
                 while ((count = await input.ReadAsync(buffer, limit.Token)) != 0)
                 {
                     total += count;
-                    if (total > release.Size) throw new InvalidDataException("La mise à jour est trop volumineuse.");
+                    if (total > file.Size) throw new InvalidDataException("La mise à jour est trop volumineuse.");
                     hash.AppendData(buffer, 0, count);
                     await output.WriteAsync(buffer.AsMemory(0, count), limit.Token);
-                    if (meter.Sample(total, release.Size, out double rate)) progress.Report((total,rate));
+                    if (meter.Sample(total, file.Size, out double rate)) progress.Report((total,file.Size,rate));
                 }
-                if (total != release.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
+                if (total != file.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(file.Digest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Le fichier téléchargé ne correspond pas à la release GitHub.");
+            }
             }
             if (VersionOf(staged) != release.Version) throw new InvalidDataException("La version du fichier téléchargé ne correspond pas à la release.");
             await Task.Run(LauncherFiles.PreserveEmbeddedAssets);

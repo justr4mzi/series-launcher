@@ -1,0 +1,44 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using LeonidaLauncher;
+
+const string sha="B679AB42EE47FD977529BDF56F3D978903805CEA2FC4058516D361C39319D92A";
+const long size=652773055;
+const string title="Series Launcher • 5.0.1 → 5.0.2";
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]
+static extern int MessageBoxW(IntPtr owner,string message,string caption,uint flags);
+bool test=args.Length==2 && args[1]=="--verify";
+string here=AppContext.BaseDirectory;
+string? source=args.Length>0 ? Path.GetFullPath(args[0]) :
+    new[]{"Grand.Theft.Auto.VI.exe","Grand Theft Auto VI.exe","Series Launcher.exe"}
+        .Select(name=>Path.Combine(here,name)).FirstOrDefault(File.Exists);
+try
+{
+    if(source==null || !File.Exists(source)) throw new IOException(
+        "Glisse le fichier EXE du lanceur 5.0.1 sur ce correctif, ou place-les dans le même dossier.");
+    if(!test && MessageBoxW(0,"Créer le lanceur 5.0.2 à côté de ce fichier ?\n\n"+source+
+        "\n\nLe fichier d’origine restera intact. Prévois 700 Mo libres.",title,0x24)!=6) return 1;
+    string parent=Path.GetDirectoryName(source)!;
+    string folder=Path.Combine(parent,"Series Launcher 5.0.2");
+    string target=Path.Combine(folder,"Grand Theft Auto VI.exe");
+    if(Directory.Exists(folder) && File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
+        throw new IOException("Dossier de sortie redirigé.");
+    Directory.CreateDirectory(folder);
+    string temp=Path.Combine(folder,Guid.NewGuid().ToString("N"));
+    try
+    {
+        using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("from-5.0.1.sld")!)
+        using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write)) input.CopyTo(file);
+        UpdateDelta.Apply(source,temp,temp+".part",size,sha,default);
+        File.Move(temp+".part",target);
+    }
+    finally { File.Delete(temp);File.Delete(temp+".part"); }
+    if(!test) MessageBoxW(0,"Mise à jour vérifiée. Ouvre le nouveau lanceur :\n\n"+target,title,0x40);
+    return 0;
+}
+catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException)
+{
+    if(!test) MessageBoxW(0,ex.Message+"\n\nTu peux télécharger le lanceur complet sur GitHub.",title,0x10);
+    return 2;
+}

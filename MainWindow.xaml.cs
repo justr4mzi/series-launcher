@@ -223,7 +223,7 @@ public partial class MainWindow : Window
 
     private void OpenUpdateOffer()
     {
-        if (busy || checkingNvidia || CacheOffer.Visibility == Visibility.Visible || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
+        if (busy || checkingNvidia || SettingsOverlay.Visibility == Visibility.Visible || CacheOffer.Visibility == Visibility.Visible || CacheOverlay.Visibility == Visibility.Visible || GameInstallOverlay.Visibility == Visibility.Visible ||
             ImportOverlay.Visibility == Visibility.Visible || SaveSlotsOverlay.Visibility == Visibility.Visible ||
             availableUpdate is not { } update) return;
         updateOfferPending = false;
@@ -262,12 +262,13 @@ public partial class MainWindow : Window
             UpdateProgress.Value = 0;
             UpdateProgress.Visibility = Visibility.Visible;
             UpdateDescription.Text = "Téléchargement depuis GitHub…";
-            await LauncherUpdate.DownloadAndStart(update, executable, new Progress<(long Bytes, double Rate)>(sample =>
+            await LauncherUpdate.DownloadAndStart(update, executable, new Progress<(long Bytes, long Total, double Rate)>(sample =>
             {
                 if (!busy) return;
-                UpdateProgress.Value = 100d * sample.Bytes / update.Size;
-                UpdateDescription.Text = sample.Bytes == update.Size ? "Vérification et préparation de la mise à jour…" :
-                    $"GitHub · {DownloadMeter.Percent(sample.Bytes,update.Size)}\n{DownloadMeter.Details(sample.Bytes,update.Size,sample.Rate)}";
+                UpdateProgress.Value = 100d * sample.Bytes / sample.Total;
+                string kind = sample.Total < update.Size ? "Mise à jour différentielle" : "Téléchargement complet";
+                UpdateDescription.Text = sample.Bytes == sample.Total ? "Vérification et préparation de la mise à jour…" :
+                    $"{kind} · {DownloadMeter.Percent(sample.Bytes,sample.Total)}\n{DownloadMeter.Details(sample.Bytes,sample.Total,sample.Rate)}";
             }));
             restarting = true;
             busy = false;
@@ -694,14 +695,19 @@ public partial class MainWindow : Window
 
     private void ShowFolders(object sender, RoutedEventArgs e)
     {
-        var button = (Button)sender;
-        button.ContextMenu.PlacementTarget = button;
-        button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
-        RefreshMenu(button.ContextMenu);
-        button.ContextMenu.IsOpen = true;
+        if (busy) return;
+        RefreshMenu(MoreButton.ContextMenu);
+        MainContent.IsEnabled = false;
+        SettingsOverlay.Visibility = Visibility.Visible;
+        SelectSettingsTab(0);
+        CloseSettings.Focus();
     }
 
-    private void MoreMenuOpening(object sender, ContextMenuEventArgs e) => RefreshMenu(MoreButton.ContextMenu);
+    private void MoreMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        e.Handled = true;
+        ShowFolders(sender,e);
+    }
 
     private void RefreshMenu(ContextMenu menu)
     {
@@ -1009,14 +1015,18 @@ public partial class MainWindow : Window
         busy = value;
         MainContent.IsEnabled = !value && ImportOverlay.Visibility != Visibility.Visible && UpdateOverlay.Visibility != Visibility.Visible &&
             GameInstallOverlay.Visibility != Visibility.Visible && SaveSlotsOverlay.Visibility != Visibility.Visible &&
-            CacheOverlay.Visibility != Visibility.Visible && CacheOffer.Visibility != Visibility.Visible;
+            CacheOverlay.Visibility != Visibility.Visible && CacheOffer.Visibility != Visibility.Visible && SettingsOverlay.Visibility != Visibility.Visible;
+        SettingsOverlay.IsEnabled = !value;
         InstallUpdate.IsEnabled = !value;
         LaterUpdate.IsEnabled = !value;
         UpdateTrailer();
         if (!value && updateOfferPending) OpenUpdateOffer();
     }
 
-    private async void PlayGame(object sender, RoutedEventArgs e)
+    private async void PlayGame(object sender, RoutedEventArgs e) => await LaunchOrPrepare(false);
+    private async void PrepareOnly() => await LaunchOrPrepare(true);
+
+    private async Task LaunchOrPrepare(bool prepareOnly)
     {
         if (busy || checkingNvidia || !StoreSettings(requireGame: true)) return;
         if (LauncherFiles.GameRunning()) { Status.Text = "Un jeu est déjà en cours. Ferme-le avant de relancer."; return; }
@@ -1043,6 +1053,12 @@ public partial class MainWindow : Window
             bool plus = FramePlusModule.UseX3(gpu, config);
             string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus, config.CarLogosEnabled, config.MusicRadio));
             if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
+            if (prepareOnly)
+            {
+                var offline=LauncherFiles.GameStart(bin,gpu,monitor,size,config);
+                Status.Text=await ShaderPreparation.Run(offline,gpu,config,true,ShowPreparation);
+                return;
+            }
             if (config.MenyooEnabled || config.ViEmotesEnabled || config.MusicRadio!="")
             {
                 string mod = "Menyoo DX12";
@@ -1071,8 +1087,8 @@ public partial class MainWindow : Window
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
                     Status.Text = $"Impossible de préparer {mod} : {ex.Message}\n" + (mod=="Radio musicale"
-                        ? "Réessaie ou choisis ⋯ → Radio musicale → Aucune."
-                        : "Tu peux réessayer ou désactiver le mod dans ⋯.");
+                        ? "Réessaie ou choisis Paramètres → Mods et radio → Aucune."
+                        : "Tu peux réessayer ou désactiver le mod dans Paramètres → Mods et radio.");
                     return;
                 }
             }
@@ -1086,7 +1102,7 @@ public partial class MainWindow : Window
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    Status.Text = $"Impossible de préparer Real Car Logos : {ex.Message}\nTu peux réessayer ou désactiver le mod dans ⋯.";
+                    Status.Text = $"Impossible de préparer Real Car Logos : {ex.Message}\nTu peux réessayer ou désactiver le mod dans Paramètres → Mods et radio.";
                     return;
                 }
             }
@@ -1095,16 +1111,17 @@ public partial class MainWindow : Window
             var prepared = Path.Combine(info.Environment["LARP_CACHE_DIR"]!, "series-500.started");
             bool firstRadeon = gpu.Engine == "amd" && !File.Exists(prepared);
             const string firstMessage = "Préparation des shaders, une seule fois. Ce lancement est plus long.";
-            if (gpu.Engine == "amd" && File.Exists(Path.Combine(bin, "pipelines-list", "created-pipelines.bin")))
+            try
             {
-                Status.Text = firstRadeon ? firstMessage : "Vérification des shaders dans tes fichiers du jeu…";
-                try { await LauncherFiles.IndexPipelinesAsync(info, config.GameFolder); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
-                {
-                    Debug.WriteLine($"Index local indisponible : {ex.Message}");
-                }
-                Status.Text = "Préparation des shaders et des pipelines…";
+                await ShaderPreparation.Run(info,gpu,config,false,ShowPreparation);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
+            {
+                if (MessageBox.Show(this,ex.Message+"\nContinuer avec le cache disponible ?","Préparation des shaders",
+                    MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
+                { Status.Text="Lancement annulé."; return; }
+            }
+            LaunchProgress.IsIndeterminate=true;
             Status.Text = "Copie de secours de la partie active…";
             try { await Task.Run(SaveImport.BackupActive); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -1148,6 +1165,7 @@ public partial class MainWindow : Window
             Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{process.ExitCode:X8}).";
         }
         catch (InvalidOperationException ex) { Status.Text = ex.Message; }
+        catch (IOException ex) when (prepareOnly) { Status.Text = ex.Message; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or OperationCanceledException)
         {
             Status.Text = "Impossible de préparer ou de lancer le moteur sur ce PC.";
@@ -1163,6 +1181,13 @@ public partial class MainWindow : Window
             }
             if (IsLoaded) SetBusy(false);
         }
+    }
+
+    private void ShowPreparation(string text, double? percent)
+    {
+        Status.Text=text;
+        LaunchProgress.IsIndeterminate=percent==null;
+        if (percent.HasValue) LaunchProgress.Value=percent.Value;
     }
 
     private void RefreshLaunchProgress(string path)

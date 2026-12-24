@@ -387,7 +387,7 @@
                                  <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}" Width="190">
                                      <UniformGrid Rows="1">
                                          <RadioButton x:Name="NativeGraphics" Content="Natif" IsChecked="True"
-                                                      ToolTip="Profil de base Series S ou X. La distance d’affichage reste réglable dans ⋯."/>
+                                                      ToolTip="Profil de base Series S ou X. La distance d’affichage reste réglable dans Paramètres → Graphismes."/>
                                          <RadioButton x:Name="MaxGraphics" Content="PS5 Pro"
                                                       ToolTip="Profil communautaire : distance 150 %, textures, éclairage et eau améliorés."/>
                                          <RadioButton x:Name="MaximumQuality" Content="Maximal"
@@ -515,12 +515,11 @@
                         <Path x:Name="SoundCross" Visibility="Collapsed" Data="M 2,7 L 5,7 L 10,3 L 10,17 L 5,13 L 2,13 Z M 13,7.5 L 18,12.5 M 18,7.5 L 13,12.5" Stroke="#FAE7F5" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                     </Grid>
                 </Button>
-                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterButton}" Width="36" Padding="0"
+                <Button x:Name="MoreButton" DockPanel.Dock="Left" Style="{StaticResource FooterButton}" Padding="12,0"
                         ToolTip="Options du lanceur" AutomationProperties.Name="Options du lanceur" Click="ShowFolders" ContextMenuOpening="MoreMenuOpening">
                     <StackPanel Orientation="Horizontal" IsHitTestVisible="False">
-                        <Ellipse Width="3" Height="3" Fill="#FAE7F5"/>
-                        <Ellipse Width="3" Height="3" Margin="3,0" Fill="#FAE7F5"/>
-                        <Ellipse Width="3" Height="3" Fill="#FAE7F5"/>
+                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                        <TextBlock Text="Paramètres"/>
                     </StackPanel>
                     <Button.ContextMenu>
                             <ContextMenu Background="#211926" BorderBrush="#765579" BorderThickness="1" Padding="8,4,8,10"
@@ -603,6 +602,24 @@
                          HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
              </DockPanel>
+         </Grid>
+         <Grid x:Name="SettingsOverlay" Visibility="Collapsed" Background="#C4090710" PreviewKeyDown="SettingsKey" KeyboardNavigation.TabNavigation="Cycle">
+             <Border Style="{StaticResource Dialog}" Width="700" Height="420" Padding="24,18">
+                 <DockPanel>
+                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
+                         <Button x:Name="CloseSettings" DockPanel.Dock="Right" Content="Fermer" Click="HideSettings"/>
+                         <TextBlock Text="Paramètres" Style="{StaticResource DialogTitle}" VerticalAlignment="Center"/>
+                     </DockPanel>
+                     <TextBlock DockPanel.Dock="Bottom" Margin="0,12,0,0" Foreground="#DEC6DA" TextWrapping="Wrap" MaxHeight="44"
+                                Text="{Binding Text,ElementName=Status}"/>
+                     <StackPanel x:Name="SettingTabs" DockPanel.Dock="Left" Width="190" Margin="0,0,22,0"/>
+                     <Border Background="#52100816" CornerRadius="12" Padding="16,12">
+                         <ScrollViewer x:Name="SettingScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                             <StackPanel x:Name="SettingRows"/>
+                         </ScrollViewer>
+                     </Border>
+                 </DockPanel>
+             </Border>
          </Grid>
          <Grid x:Name="CacheOffer" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheOfferKeyDown" KeyboardNavigation.TabNavigation="Cycle">
              <Border x:Name="CacheOfferCard" Style="{StaticResource Dialog}">

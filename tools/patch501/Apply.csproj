@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>SeriesLauncher-5.0.1-to-5.0.2</AssemblyName>
+    <Version>5.0.2</Version>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishTrimmed>true</PublishTrimmed>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../UpdateDelta.cs" Link="UpdateDelta.cs"/>
+    <Compile Include="Apply.cs.txt"/>
+    <EmbeddedResource Include="$(DeltaFile)" LogicalName="from-5.0.1.sld"/>
+  </ItemGroup>
+</Project>
