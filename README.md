@@ -4,7 +4,7 @@
 
 ## Series Launcher 4.7
 
-[Notes de la 4.7](RELEASE_NOTES_v4.7.0.md) · Décodage Opus et réverbération sur des fils dédiés, nouveaux indicateurs audio et ajout de Deezer à la radio musicale.
+[Notes de la 4.7](RELEASE_NOTES_v4.7.0.md) · Décodage Opus et réverbération sur des fils dédiés, nouveaux indicateurs audio, radio Deezer et sélection automatique de l’écran principal.
 
 ## Series Launcher 4.6
 

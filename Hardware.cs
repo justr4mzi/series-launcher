@@ -30,13 +30,15 @@ internal sealed record Display(Forms.Screen Screen, string? Model = null)
     public int Height => Screen.Bounds.Height;
     public bool IsPrimary => Screen.Primary;
     public int RefreshHz { get; } = Hardware.RefreshRate(Screen.DeviceName);
-    public string Compact => Key.Replace(@"\\.\DISPLAY", "Écran ") + (RefreshHz > 1 ? $" · {RefreshHz} Hz" : "");
+    public string DeviceId { get; init; } = "";
+    public string Preference => IsPrimary ? "" : string.IsNullOrEmpty(DeviceId) ? Key : DeviceId;
+    private string Numbered => Key.Replace(@"\\.\DISPLAY", "Écran ");
+    public string Compact => (IsPrimary ? "Principal" : Numbered) + (RefreshHz > 1 ? $" · {RefreshHz} Hz" : "");
     public string Label
     {
         get
         {
-            string name = Compact;
-            if (IsPrimary) name += " — principal";
+            string name = IsPrimary ? $"{Numbered} — {Compact}" : Compact;
             return string.IsNullOrWhiteSpace(Model) ? $"{name} ({Width} × {Height})" : $"{name} ({Model})";
         }
     }
@@ -172,8 +174,11 @@ internal static class Hardware
     [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
     private static extern int GetDisplayTargetName(ref DisplayTargetName name);
 
-    public static Dictionary<string, string> MonitorNames()
+    public static Dictionary<string, string> MonitorNames() => MonitorNames(out _);
+
+    public static Dictionary<string, string> MonitorNames(out Dictionary<string, string> deviceIds)
     {
+        deviceIds = new(StringComparer.OrdinalIgnoreCase);
         const uint activePaths = 2;
         const int bufferTooSmall = 122;
         const int modeInfoSize = 64; // sizeof(DISPLAYCONFIG_MODE_INFO)
@@ -202,7 +207,10 @@ internal static class Hardware
                     AdapterLow = path.TargetAdapterLow, AdapterHigh = path.TargetAdapterHigh
                 } };
                 if (GetDisplaySourceName(ref source) != 0 || GetDisplayTargetName(ref target) != 0 ||
-                    string.IsNullOrWhiteSpace(source.GdiName) || string.IsNullOrWhiteSpace(target.FriendlyName)) continue;
+                    string.IsNullOrWhiteSpace(source.GdiName)) continue;
+                if (!string.IsNullOrWhiteSpace(target.DevicePath))
+                    deviceIds.TryAdd(source.GdiName, target.DevicePath);
+                if (string.IsNullOrWhiteSpace(target.FriendlyName)) continue;
                 string model = target.FriendlyName.Trim();
                 if (!names.TryAdd(source.GdiName, model) && !names[source.GdiName].Contains(model, StringComparison.OrdinalIgnoreCase))
                     names[source.GdiName] += " / " + model;

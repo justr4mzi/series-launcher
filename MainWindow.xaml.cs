@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         MainContent.IsEnabled = false;
         try
         {
-            var hardware = Task.Run(() => (Hardware.Cards(), Hardware.Memory(), Hardware.MonitorNames()));
+            var hardware = Task.Run(() => (Hardware.Cards(), Hardware.Memory(), ReadDisplays()));
             var images = Task.Run(() => (ReadImage("poster.jpg"), ReadImage("logo-download.png")));
             gameFolder = saved.GameFolder;
             Fullscreen.IsChecked = saved.Fullscreen;
@@ -110,7 +110,7 @@ public partial class MainWindow : Window
             InputMode.ItemsSource = LauncherFiles.InputChoices;
             InputMode.SelectedItem = LauncherFiles.InputChoices.FirstOrDefault(choice => choice.Key == saved.Input) ?? LauncherFiles.InputChoices[0];
 
-            var (cards, ram, monitorNames) = await hardware;
+            var (cards, ram, screens) = await hardware;
             if (!IsLoaded) return;
             if (ram is { Warn: true, MaxPageMiB: ulong page } memory)
             {
@@ -127,12 +127,8 @@ public partial class MainWindow : Window
                                    (saved.Gpu == card.ModelKey || saved.Gpu?.StartsWith(card.ModelKey + "|dxgi=", StringComparison.Ordinal) == true)) ??
                                choices.FirstOrDefault(c => c.Card?.Brand.Equals(saved.Gpu, StringComparison.OrdinalIgnoreCase) == true) ??
                                choices.FirstOrDefault(c => c.Card?.Vendor is 0x1002 or 0x10de) ?? choices[0];
-            var screens = Forms.Screen.AllScreens
-                .OrderByDescending(screen => screen.Primary)
-                .Select(screen => new Display(screen, monitorNames.GetValueOrDefault(screen.DeviceName))).ToArray();
             Monitor.ItemsSource = screens;
-            Monitor.SelectedItem = screens.FirstOrDefault(s => s.Key == saved.Screen) ??
-                                   screens.FirstOrDefault();
+            Monitor.SelectedItem = SelectDisplay(screens, saved.DisplayTarget);
             PopulateResolutions(saved.Resolution);
             ready = true;
             MainContent.IsEnabled = true;
@@ -489,6 +485,24 @@ public partial class MainWindow : Window
             SetBusy(false);
             if (closeAfterDownload) Close();
         }
+    }
+
+    private static Display[] ReadDisplays()
+    {
+        var names = Hardware.MonitorNames(out var ids);
+        return Forms.Screen.AllScreens.OrderByDescending(s => s.Primary)
+            .Select(s => new Display(s, names.GetValueOrDefault(s.DeviceName))
+                { DeviceId = ids.GetValueOrDefault(s.DeviceName) ?? "" }).ToArray();
+    }
+
+    private static Display? SelectDisplay(Display[] screens, string? target)
+    {
+        if (!string.IsNullOrEmpty(target))
+        {
+            var selected = screens.FirstOrDefault(s => string.Equals(s.Preference, target, StringComparison.OrdinalIgnoreCase));
+            if (selected != null) return selected;
+        }
+        return screens.FirstOrDefault(s => s.IsPrimary) ?? screens.FirstOrDefault();
     }
 
     private void PopulateResolutions(string preferred)
@@ -890,7 +904,7 @@ public partial class MainWindow : Window
         {
             var config = saved.WithXeFg(gpu, XeOff.IsChecked != true) with
             {
-                GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, Resolution = size.Key,
+                GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, DisplayTarget = monitor.Preference, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
                 SeriesX = SeriesX.IsChecked == true,
                 MaxGraphics = MaxGraphics.IsChecked == true,

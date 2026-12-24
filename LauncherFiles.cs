@@ -26,6 +26,9 @@ internal sealed record Preferences(
     bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false,
     bool PadOnly = false, string MusicRadio = "")
 {
+    // Older versions saved the Windows display number even for automatic selection.
+    // Only an explicit secondary display should override the current primary.
+    public string DisplayTarget { get; init; } = "";
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
 
