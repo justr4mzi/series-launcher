@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 5.0.1
+
+[Notes de la 5.0.1](RELEASE_NOTES_v5.0.1.md) · Couleurs SDR sur NVIDIA, menu « ⋯ » qui reste ouvert entre deux réglages et maintien de la distance d’affichage intégré au profil Maximal sur AMD.
+
 ## Series Launcher 5.0
 
 [Notes de la 5.0.0](RELEASE_NOTES_v5.0.0.md) · Radio corrigée, grandes pages mémoire facultatives et optimisations Radeon. Sur AMD, prévoyez un premier démarrage plus long pour les shaders. Le menu « ⋯ » permet aussi d’envoyer volontairement les trois derniers journaux complets après vérification.

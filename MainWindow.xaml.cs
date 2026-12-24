@@ -173,11 +173,15 @@ public partial class MainWindow : Window
     private async Task ScanAfterStartup(Task updates)
     {
         await Task.Delay(1500);
+        await updates;
+        if (!IsLoaded) return;
+        pageOfferPending = !LauncherFiles.IsolatedProfile &&
+            LargePagePolicy.Recommend(LargePagePolicy.InstalledMiB(), saved.LargePages, saved.LargePagesOfferSeen);
+        if (pageOfferPending) TryOfferCache();
         if (!IsLoaded || cachePreview != null || cacheScanCancel != null || busy ||
             CacheOverlay.Visibility == Visibility.Visible) return;
         await ScanOldCaches();
         if (cachePreview is not { Bytes: > 0 } preview) return;
-        await updates;
         if (!IsLoaded || !ReferenceEquals(preview, cachePreview) || CacheOverlay.Visibility == Visibility.Visible) return;
         cacheOfferPending = true;
         TryOfferCache();
@@ -706,18 +710,16 @@ public partial class MainWindow : Window
             if (item.Tag is "MusicRadio")
                 foreach (var service in item.Items.OfType<MenuItem>()) service.IsChecked = (string)service.Tag == saved.MusicRadio;
             if (!item.IsCheckable) continue;
-            if (item.Tag is "RadeonShaders" or "KeepDistance" or "LargePages")
+            if (item.Tag is "RadeonShaders" or "LargePages")
             {
                 bool available = item.Tag is "LargePages" ? LargePagePolicy.Supported :
                     Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
                 item.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-                item.IsChecked = available && (item.Tag switch {
-                    "LargePages" => saved.LargePages, "RadeonShaders" => saved.RadeonShaders, _ => saved.KeepDistance
-                });
+                item.IsChecked = available && (item.Tag is "LargePages" ? saved.LargePages : saved.RadeonShaders);
             }
             else if (item.Tag is "ViceNeon" or "ViceNights")
             {
-                item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
+                item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Vendor: 0x1002 or 0x10de };
                 item.IsChecked = item.IsEnabled && (item.Tag is "ViceNights" ? saved.ViceNights : saved.ViceNeon && !saved.ViceNights);
             }
             else if (item.Tag is "Distance")

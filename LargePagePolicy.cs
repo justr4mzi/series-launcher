@@ -12,6 +12,14 @@ namespace LeonidaLauncher;
 internal static class LargePagePolicy
 {
     internal static bool Supported => Hardware.Memory()?.RamMiB > 16 * 1024;
+    [DllImport("kernel32.dll")]
+    private static extern bool GetPhysicallyInstalledSystemMemory(out ulong kib);
+
+    internal static ulong InstalledMiB() => GetPhysicallyInstalledSystemMemory(out ulong kib)
+        ? kib / 1024 : Hardware.Memory()?.RamMiB ?? 0;
+
+    internal static bool Recommend(ulong installedMiB, bool enabled, bool seen) =>
+        installedMiB >= 32 * 1024 && !enabled && !seen;
     internal static bool Elevated
     {
         get

@@ -12,8 +12,7 @@ public partial class MainWindow
     {
         if (Gpu.SelectedItem is not GraphicsChoice { Card.Engine: "amd" }) return;
         var item = (MenuItem)sender;
-        var next = item.Tag is "KeepDistance" ? saved with { KeepDistance = item.IsChecked }
-                                             : saved with { RadeonShaders = item.IsChecked };
+        var next = saved with { RadeonShaders = item.IsChecked };
         try
         {
             LauncherFiles.Save(next);
@@ -27,9 +26,28 @@ public partial class MainWindow
         }
     }
 
-    private async void ToggleLargePages(object sender, RoutedEventArgs e)
+    private bool pageOfferPending;
+
+    private void OfferLargePages()
     {
-        bool enable = ((MenuItem)sender).IsChecked;
+        pageOfferPending = false;
+        if (saved.LargePages || saved.LargePagesOfferSeen || !LargePagePolicy.Supported) return;
+        saved = saved with { LargePagesOfferSeen = true };
+        try { LauncherFiles.Save(saved); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Status.Text = "Impossible d’enregistrer le choix du rappel mémoire."; }
+
+        if (MessageBox.Show(this,
+            "Ton PC dispose d’au moins 32 Go de RAM. Nous te recommandons d’activer les grandes pages mémoire (2 Mo). Elles peuvent améliorer les performances. Si elles sont indisponibles, le jeu utilise les pages standard (4 Ko).\n\nWindows peut demander une autorisation administrateur et une reconnexion à ta session. Tu peux aussi activer cette option plus tard dans « ⋯ ».\n\nActiver les grandes pages mémoire ?",
+            "Grandes pages mémoire recommandées", MessageBoxButton.YesNo, MessageBoxImage.Question,
+            MessageBoxResult.No) == MessageBoxResult.Yes)
+            SetLargePages(true);
+    }
+
+    private void ToggleLargePages(object sender, RoutedEventArgs e) => SetLargePages(((MenuItem)sender).IsChecked);
+
+    private async void SetLargePages(bool enable)
+    {
         if (busy || !LargePagePolicy.Supported || LauncherFiles.IsolatedProfile) { RefreshMenu(MoreButton.ContextMenu); return; }
         const string title = "Grandes pages mémoire (2 Mo)";
         bool Confirm(string message) => MessageBox.Show(this,message,title,MessageBoxButton.YesNo,
@@ -51,7 +69,7 @@ public partial class MainWindow
                 owner = "";
                 reconnect = true;
             }
-            var next = saved with { LargePages = enable, LargePagesGrantedSid = owner };
+            var next = saved with { LargePages = enable, LargePagesGrantedSid = owner, LargePagesOfferSeen = true };
             LauncherFiles.Save(next);
             saved = next;
             Status.Text = reconnect ? "Ferme puis rouvre ta session Windows pour appliquer le droit mémoire." :

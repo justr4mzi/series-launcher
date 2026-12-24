@@ -84,6 +84,11 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsCheckable" Value="True">
+                    <Setter Property="StaysOpenOnClick" Value="True" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="FooterButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Height" Value="36" />
@@ -386,7 +391,7 @@
                                          <RadioButton x:Name="MaxGraphics" Content="PS5 Pro"
                                                       ToolTip="Profil communautaire : distance 150 %, textures, éclairage et eau améliorés."/>
                                          <RadioButton x:Name="MaximumQuality" Content="Maximal"
-                                                      ToolTip="Profil PS5 Pro avec 17 réglages supplémentaires en Ultra. Ray tracing inchangé. Peut réduire les FPS."/>
+                                                      ToolTip="Profil PS5 Pro avec 17 réglages supplémentaires en Ultra. Sur AMD, maintient la distance à 150 % après le chargement. Ray tracing inchangé. Peut réduire les FPS."/>
                                      </UniformGrid>
                                  </Border>
                                  <TextBlock Text="Graphismes" VerticalAlignment="Center"/>
@@ -549,14 +554,12 @@
                                 <Separator Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE7F4;" AutomationProperties.Name="Graphismes" />
                                 <MenuItem Grid.Row="1" Header="Vice City Neon (couleurs vives)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
                                              ToolTipService.ShowOnDisabled="True"
-                                             ToolTip="AMD · Couleurs plus intenses en SDR. Décochez pour revenir au rendu d’origine." />
+                                             ToolTip="AMD et NVIDIA · Couleurs plus intenses en SDR. Décoche pour revenir au rendu d’origine." />
                                 <MenuItem Grid.Row="2" Header="Vice Nights (rose et violet)" Tag="ViceNights" IsCheckable="True" Click="ToggleVivid"
-                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD · Couleurs de Vice City Neon avec des reflets roses et violets en SDR. Décoche pour retrouver les couleurs d’origine." />
+                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD et NVIDIA · Reflets roses et violets en SDR. Décoche pour retrouver les couleurs d’origine." />
                                 <MenuItem Grid.Row="3" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
-                                            ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro ou Graphismes maximaux." />
+                                            ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Sur AMD, cocher cette case maintient aussi la distance après le chargement. Le profil Maximal inclut ce maintien." />
                                 <MenuItem Grid.Row="4" Header="Shaders Radeon réécrits (essai)" Tag="RadeonShaders" IsCheckable="True" Click="ToggleEngineOption" />
-                                <MenuItem Grid.Row="5" Header="Garder la distance d'affichage choisie" Tag="KeepDistance" IsCheckable="True" Click="ToggleEngineOption"
-                                          ToolTip="Conserve la distance choisie après chargement. Peut réduire les FPS." />
                                 <Separator Grid.Row="6" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
                                 <MenuItem Grid.Row="7" Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
                                 <MenuItem Grid.Row="8" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"

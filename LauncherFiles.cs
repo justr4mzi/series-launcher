@@ -21,7 +21,7 @@ internal sealed record Preferences(
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = false, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
-    bool Limit20Fps = false, bool ViceNeon = false,
+    bool Limit20Fps = false, bool ViceNeon = true,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
     bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false,
     bool PadOnly = false, string MusicRadio = "")
@@ -31,8 +31,8 @@ internal sealed record Preferences(
     public string DisplayTarget { get; init; } = "";
     public bool LargePages { get; init; }
     public string LargePagesGrantedSid { get; init; } = "";
-    public bool RadeonShaders { get; init; }
-    public bool KeepDistance { get; init; }
+    public bool LargePagesOfferSeen { get; init; }
+    public bool RadeonShaders { get; init; } = true;
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
 
@@ -386,7 +386,7 @@ internal static class LauncherFiles
             env["LARP_ALIAS_HEAP_MAX_MB"] = "512";
             env["LARP_WATER_DISTURBER_ORDER"] = "1";
             env["LARP_SMH_OPT"] = env["LARP_RDNA_OPT"] = config.RadeonShaders ? "1" : "0";
-            env["LARP_KEEP_DRAW_DISTANCE"] = config.KeepDistance ? "1" : "0";
+            env["LARP_KEEP_DRAW_DISTANCE"] = config.MaximumQuality || config.DrawDistance150 ? "1" : "0";
         }
         env.Remove("SERIES_EXTENDED_ENTRY");
         if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "8")
@@ -408,6 +408,12 @@ internal static class LauncherFiles
         env.Remove("SERIES_X3_CAMERA");
         env.Remove("SERIES_TIMING_LAB");
         env["LARP_CACHE_DIR"] = cache;
+        env.Remove("LARP_SERIES_VIVID");
+        if (gpu.Vendor is 0x1002 or 0x10de)
+        {
+            if (config.ViceNights) env["LARP_SERIES_VIVID"] = "4";
+            else if (config.ViceNeon) env["LARP_SERIES_VIVID"] = "3";
+        }
         // larp-amd 4.7.4: use the translated game programs on Navi 31–33 / 44 / 48.
         // The engine also fingerprints this list for its shader cache.
         if (gpu.Vendor == 0x1002 && gpu.Device is 0x73f0 or 0x744c or 0x747e or 0x7480 or 0x7550 or 0x7590)
@@ -493,9 +499,6 @@ internal static class LauncherFiles
             env["LARP_PIPELINE_BANNER"] = "startup";
             env["LARP_TEXTURE_DETAIL"] = "full";
             env["LARP_DRAW_SCALE"] = enhanced || config.DrawDistance150 ? "150%" : "100%";
-            if (config.ViceNights) env["LARP_SERIES_VIVID"] = "4";
-            else if (config.ViceNeon) env["LARP_SERIES_VIVID"] = "3";
-            else env.Remove("LARP_SERIES_VIVID");
             // Avoid oversubscribing six cores alongside streaming and game workers.
             if (Environment.ProcessorCount == 12)
             {

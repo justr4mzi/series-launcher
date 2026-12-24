@@ -1,5 +1,9 @@
 # Notices tierces
 
+## Couleurs SDR 5.0.1
+
+Les filtres AMD et NVIDIA utilisent des adaptations de SweetFX (3an et CeeJay.dk) et des paramètres de ViceTuner (HSgod). Les fichiers `SweetFX-LICENSE.txt` et `ViceTuner-NOTICE.txt` figurent dans les [archives de sources AMD et NVIDIA de la 5.0.1](https://github.com/justr4mzi/series-launcher/releases/tag/v5.0.1).
+
 ## Moteurs 5.0
 
 - [larp-more-better/larp-more-better](https://github.com/larp-more-better/larp-more-better/commit/82a3657a), v0.8.1, commit `82a3657a`, GPL-3.0-or-later. Gestion des grandes pages, allocations invitées et droits Windows.

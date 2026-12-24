@@ -17,10 +17,12 @@ public partial class MainWindow
 
     private void TryOfferCache()
     {
-        if (!cacheOfferPending || !IsLoaded || !IsActive || WindowState == WindowState.Minimized ||
+        if ((!pageOfferPending && !cacheOfferPending) || !IsLoaded || !IsActive || WindowState == WindowState.Minimized ||
             !MainContent.IsEnabled || busy || checkingNvidia || updateOfferPending ||
             MoreButton.ContextMenu.IsOpen || MouseOptions.Visibility == Visibility.Visible ||
-            cachePreview is not { Bytes: > 0 } preview || LauncherFiles.GameRunning()) return;
+            LauncherFiles.GameRunning()) return;
+        if (pageOfferPending) { OfferLargePages(); return; }
+        if (cachePreview is not { Bytes: > 0 } preview) return;
         PresentCacheOffer(preview.Bytes);
     }
 
