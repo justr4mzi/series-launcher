@@ -100,6 +100,7 @@ public partial class MainWindow : Window
             (saved.NativeFps switch { 20 => Limit20Fps, 25 => Limit25Fps, _ => Limit30Fps }).IsChecked = true;
             (saved.SeriesX ? SeriesX : SeriesS).IsChecked = true;
             MaxGraphics.IsChecked = saved.MaxGraphics;
+            MaxGraphics.IsEnabled = !saved.MaximumQuality;
             MouseSensitivity.Value = saved.MouseSensitivity;
             AimSensitivity.Value = saved.AimSensitivity;
             InvertMouseY.IsChecked = saved.InvertMouseY;
@@ -689,21 +690,23 @@ public partial class MainWindow : Window
         foreach (var item in menu.Items.OfType<MenuItem>())
         {
             if (!item.IsCheckable) continue;
-            if (item.Tag is "ViceNeon")
+            if (item.Tag is "ViceNeon" or "ViceNights")
             {
                 item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
-                item.IsChecked = item.IsEnabled && saved.ViceNeon;
+                item.IsChecked = item.IsEnabled && (item.Tag is "ViceNights" ? saved.ViceNights : saved.ViceNeon && !saved.ViceNights);
             }
             else if (item.Tag is "Distance")
             {
-                bool forced = MaxGraphics.IsChecked == true;
+                bool forced = saved.MaximumQuality || MaxGraphics.IsChecked == true;
                 item.IsChecked = forced || saved.DrawDistance150;
                 item.IsEnabled = !forced;
-                item.Header = forced ? "Distance d’affichage 150 % (PS5 Pro)" : "Distance d’affichage 150 %";
+                item.Header = saved.MaximumQuality ? "Distance d’affichage 150 % (Max)" :
+                    forced ? "Distance d’affichage 150 % (PS5 Pro)" : "Distance d’affichage 150 %";
             }
             else item.IsChecked = item.Tag switch
             {
                 "VintagePack" => saved.OwnsVintageViceCity,
+                "Maximum" => saved.MaximumQuality,
                 "UltimatePack" => saved.OwnsUltimateUpgrade,
                 "ViEmotes" => saved.ViEmotesEnabled,
                 "Menyoo" => saved.MenyooEnabled,
@@ -713,27 +716,49 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ToggleVivid(object sender, RoutedEventArgs e)
+    private void ToggleMaximum(object sender, RoutedEventArgs e)
     {
         var item = (MenuItem)sender;
-        var config = saved with { ViceNeon = item.IsChecked };
+        var config = saved with { MaximumQuality = item.IsChecked };
         try
         {
             LauncherFiles.Save(config);
             saved = config;
-            Status.Text = config.ViceNeon ? "Vice City Neon SDR au prochain lancement." :
+            MaxGraphics.IsEnabled = !saved.MaximumQuality;
+            Status.Text = saved.MaximumQuality ? "Graphismes maximaux au prochain lancement. Les FPS peuvent diminuer." :
+                "Profil graphique précédent rétabli.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = "Impossible d’enregistrer le profil graphique.";
+        }
+        RefreshMenu(MoreButton.ContextMenu);
+    }
+
+    private void ToggleVivid(object sender, RoutedEventArgs e)
+    {
+        var item = (MenuItem)sender;
+        var config = saved with { ViceNeon = item.Tag is "ViceNeon" && item.IsChecked,
+            ViceNights = item.Tag is "ViceNights" && item.IsChecked };
+        try
+        {
+            LauncherFiles.Save(config);
+            saved = config;
+            RefreshMenu(MoreButton.ContextMenu);
+            Status.Text = config.ViceNights ? "Vice Nights SDR au prochain lancement." :
+                config.ViceNeon ? "Vice City Neon SDR au prochain lancement." :
                 "Couleurs d’origine au prochain lancement.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            item.IsChecked = saved.ViceNeon;
+            RefreshMenu(MoreButton.ContextMenu);
             Status.Text = "Impossible d’enregistrer le réglage SDR.";
         }
     }
 
     private void ToggleDistance(object sender, RoutedEventArgs e)
     {
-        if (MaxGraphics.IsChecked == true) return;
+        if (saved.MaximumQuality || MaxGraphics.IsChecked == true) return;
         var item = (MenuItem)sender;
         var config = saved with { DrawDistance150 = item.IsChecked };
         try

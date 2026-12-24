@@ -23,7 +23,7 @@ internal sealed record Preferences(
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
-    bool Limit25Fps = false, DateTime CacheReminderUtc = default)
+    bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false)
 {
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
@@ -403,9 +403,12 @@ internal static class LauncherFiles
         env["LARP_LAUNCHER_ADAPTER"] = gpu.Index.ToString(CultureInfo.InvariantCulture);
         env["LARP_RESOLUTION"] = size.Key;
         env["LARP_DISPLAY_MODE"] = config.Fullscreen ? "borderless" : "windowed";
-        env["LARP_MAX_GRAPHICS"] = config.MaxGraphics ? "1" : "0";
-        if (config.MaxGraphics || config.DrawDistance150) env["LARP_DRAW_SCALE"] = "150%";
-        if (config.MaxGraphics) env["LARP_TEXTURE_DETAIL"] = "full";
+        bool enhanced = config.MaxGraphics || config.MaximumQuality;
+        env["LARP_MAX_GRAPHICS"] = enhanced ? "1" : "0";
+        if (config.MaximumQuality) env["LARP_SERIES_MAXIMUM"] = "1";
+        else env.Remove("LARP_SERIES_MAXIMUM");
+        if (enhanced || config.DrawDistance150) env["LARP_DRAW_SCALE"] = "150%";
+        if (enhanced) env["LARP_TEXTURE_DETAIL"] = "full";
         env["LARP_BORDERLESS_EXACT"] = "1";
         env["LARP_WINDOW_CENTER"] = FormattableString.Invariant($"{display.Screen.Bounds.Left + display.Width / 2},{display.Screen.Bounds.Top + display.Height / 2}");
         if (icon is not null) env["LARP_WINDOW_ICON"] = icon;
@@ -457,8 +460,9 @@ internal static class LauncherFiles
             env["LARP_MIP_EARLY"] = "1";
             env["LARP_PIPELINE_BANNER"] = "startup";
             env["LARP_TEXTURE_DETAIL"] = "full";
-            env["LARP_DRAW_SCALE"] = config.MaxGraphics || config.DrawDistance150 ? "150%" : "100%";
-            if (config.ViceNeon) env["LARP_SERIES_VIVID"] = "3";
+            env["LARP_DRAW_SCALE"] = enhanced || config.DrawDistance150 ? "150%" : "100%";
+            if (config.ViceNights) env["LARP_SERIES_VIVID"] = "4";
+            else if (config.ViceNeon) env["LARP_SERIES_VIVID"] = "3";
             else env.Remove("LARP_SERIES_VIVID");
             // Avoid oversubscribing six cores alongside streaming and game workers.
             if (Environment.ProcessorCount == 12)
@@ -489,7 +493,7 @@ internal static class LauncherFiles
             // Match the tested native Series S configuration. Keep the
             // standard 60-frame guard on other cards and rendering modes.
             if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df && !config.SeriesX
-                && size.Is1080p && config.Native1080p && !config.MaxGraphics && !config.DrawDistance150
+                && size.Is1080p && config.Native1080p && !enhanced && !config.DrawDistance150
                 && config.XeFg && triple && config.NativeFps == 30)
             {
                 env["LARP_SERIES_ENTRY"] = "1";

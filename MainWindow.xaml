@@ -481,6 +481,7 @@
                                                 <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                                 <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                                 <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
                                         </Grid>
                                     </ItemsPanelTemplate>
@@ -494,21 +495,23 @@
                                     </ControlTemplate>
                                 </ContextMenu.Template>
                                 <Separator Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE7F4;" AutomationProperties.Name="Graphismes" />
-                                <MenuItem Grid.Row="1" Header="Vice City Neon (SDR)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
+                                <MenuItem Grid.Row="1" Header="Vice City Neon (couleurs vives)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
                                              ToolTipService.ShowOnDisabled="True"
                                              ToolTip="AMD · Couleurs plus intenses en SDR. Décochez pour revenir au rendu d’origine." />
-                                <MenuItem Grid.Row="2" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
-                                            ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro." />
-                                <Separator Grid.Row="3" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
-                                <MenuItem Grid.Row="4" Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
-                                <MenuItem Grid.Row="5" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
+                                <MenuItem Grid.Row="2" Header="Vice Nights (rose et violet)" Tag="ViceNights" IsCheckable="True" Click="ToggleVivid"
+                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD · Pink Heat à 70 % en SDR. Décoche pour retrouver les couleurs d’origine." />
+                                <MenuItem Grid.Row="3" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
+                                            ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Activé automatiquement avec Graphismes PS5 Pro ou Graphismes maximaux." />
+                                <Separator Grid.Row="4" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
+                                <MenuItem Grid.Row="5" Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
+                                <MenuItem Grid.Row="6" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
-                                <MenuItem Grid.Row="6" Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
+                                <MenuItem Grid.Row="7" Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Logos réels sur 168 voitures, circulation comprise. Version Xbox 1.0.2.1. Première installation : 328 Mo à télécharger, prévoir 4 Go libres sur NTFS. Les patchs sont vérifiés avant chaque lancement et partagés entre profils si le disque le permet." />
-                                <Separator Grid.Row="7" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
-                                <MenuItem Grid.Row="8" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <Separator Grid.Row="8" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
+                                <MenuItem Grid.Row="9" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
-                                <MenuItem Grid.Row="9" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <MenuItem Grid.Row="10" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Édition Ultimate ou mise à niveau achetée sur Xbox. Appliqué au prochain lancement. Le lanceur ne vérifie pas ton compte." />
                                 <Separator Grid.Column="2" Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE74E;" AutomationProperties.Name="Sauvegardes" />
                                 <MenuItem Grid.Column="2" Grid.Row="1" Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />
@@ -520,6 +523,9 @@
                                 <MenuItem Grid.Column="2" Grid.Row="8" Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
                                           ToolTip="En cas de crash, le lanceur envoie automatiquement des codes techniques. Les journaux détaillés restent sur ce PC." />
                                 <MenuItem Grid.Column="2" Grid.Row="9" Header="Changer le dossier du jeu…" Click="BrowseGame" />
+                                <Separator Grid.Column="2" Grid.Row="10" Style="{StaticResource MenuSection}" Tag="&#xE790;" AutomationProperties.Name="Qualité visuelle" />
+                                <MenuItem Grid.Column="2" Grid.Row="11" Header="Graphismes maximaux" Tag="Maximum" IsCheckable="True" Click="ToggleMaximum"
+                                          ToolTip="17 réglages en Ultra au-delà du profil PS5 Pro, dont les miroirs, l’éclairage, l’eau et le relief. Distance 150 %, ray tracing inchangé. Peut réduire les FPS." />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>

@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.1.0
+
+[Notes de la 4.1.0](RELEASE_NOTES_v4.1.0.md) · Graphismes maximaux, Vice Nights sur AMD en SDR, plafond de FPS adapté aux menus et rappel de nettoyage facultatif.
+
 ## Series Launcher 4.0.0
 
 [Notes de la 4.0.0](RELEASE_NOTES_v4.0.0.md) · AMD 2305 PGO (processeur x86-64-v3 requis), NVIDIA VODKA 0.9.2 et Intel VODKA 0.7.5. Choisissez 20, 25 ou 30 FPS natifs. Le lanceur sauvegarde la partie active avant le lancement et propose de nettoyer les anciens caches après confirmation.
