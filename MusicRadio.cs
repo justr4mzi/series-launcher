@@ -10,7 +10,7 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="75e1ca86d10860e994cf9330bf6b642144771536bec61937aee4cfc3a7c29ac5";
+    private const string Plugin="623a6517dd64b68cb0c02bb27e9b189de9b4e121c594021ab56520b9beef5e20";
     private static readonly ModArchive Archive=new("VISE 0.9.5",
         $"https://github.com/letilav0/VISE/releases/download/v0.9.5/{Bundle}.zip",
         15_887_554,"d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e");
@@ -46,7 +46,7 @@ internal static class MusicRadio
     }
     internal static async Task PrepareAsync(string bin,string service,IProgress<string>? progress)
     {
-        if(service is not ("apple" or "spotify"))throw new InvalidDataException("Service radio inconnu.");
+        if(service is not ("apple" or "spotify" or "deezer"))throw new InvalidDataException("Service radio inconnu.");
         bool Ready(){
             foreach(var pair in Files)if(!Verified(Path.Combine(bin,pair.Key),pair.Value))return false;
             return Directory.Exists(Path.Combine(bin,"licenses"));

@@ -565,6 +565,8 @@
                                         ToolTip="Ta musique dans la voiture, sans compte à relier. L'application Spotify doit être installée."/>
                                     <MenuItem Header="Apple Music" Tag="apple" IsCheckable="True" Click="SelectRadio"
                                         ToolTip="Ta musique dans la voiture, sans compte à relier. L'application Apple Music du Microsoft Store doit être installée."/>
+                                    <MenuItem Header="Deezer" Tag="deezer" IsCheckable="True" Click="SelectRadio"
+                                        ToolTip="Ta musique dans la voiture. L'application Deezer doit être installée."/>
                                 </MenuItem>
                                 <Separator Grid.Row="9" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
                                 <MenuItem Grid.Row="10" Header="Pack Vintage (précommande)" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"

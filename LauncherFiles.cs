@@ -88,7 +88,7 @@ internal static class LauncherFiles
     {
         try {
             var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Config)) ?? new();
-            return p.ViEmotesEnabled || p.MusicRadio is not ("apple" or "spotify") ? p with { MusicRadio="" } : p;
+            return p.ViEmotesEnabled || p.MusicRadio is not ("apple" or "spotify" or "deezer") ? p with { MusicRadio="" } : p;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }
@@ -217,7 +217,7 @@ internal static class LauncherFiles
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
         if (carLogosEnabled) profile += $"-carswap-{RealCarLogos.Version}";
-        if (musicRadio is "spotify" or "apple")
+        if (musicRadio is "spotify" or "apple" or "deezer")
         {
             if (viEmotesEnabled) throw new InvalidOperationException(MusicRadio.Conflict);
             profile += "-radio-vise-0.9.5";
@@ -433,8 +433,8 @@ internal static class LauncherFiles
             env["LARP_PANEL_KEY"] = "f8";
             env["LARP_PIPELINE_BANNER"] = "startup";
         }
-        env["LARP_AUDIO_ASYNC"] = "0";
-        env["LARP_ASYNC_DSP"] = "0";
+        foreach (var key in new[] { "LARP_AUDIO_ASYNC", "LARP_ASYNC_DSP" })
+            if (Environment.GetEnvironmentVariable(key) == "0") env[key] = "0";
         env["LARP_NO_SETTINGS_MENU"] = "1";
         env["LARP_PIPELINE_PROGRESS_LOADING_ONLY"] = "1";
         env["LARP_LAUNCHER_SHADER_PROGRESS"] = ShaderProgress;

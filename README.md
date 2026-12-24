@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.7
+
+[Notes de la 4.7](RELEASE_NOTES_v4.7.0.md) · Décodage Opus et réverbération sur des fils dédiés, nouveaux indicateurs audio et ajout de Deezer à la radio musicale.
+
 ## Series Launcher 4.6
 
 [Notes de la 4.6](RELEASE_NOTES_v4.6.0.md) · Mise à jour de la radio musicale, priorité au premier bloc audio XMA sur AMD, retour à 16 lecteurs de textures et nouveau rendu Vice Nights.
