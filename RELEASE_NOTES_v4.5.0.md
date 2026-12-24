@@ -1,0 +1,14 @@
+## Series Launcher 4.5
+
+Téléchargez **Grand.Theft.Auto.VI.exe** pour Windows x64 ou utilisez la mise à jour intégrée. Le jeu n’est pas inclus.
+
+- **Conduite rapide sur AMD** : le moteur limite à huit le nombre de lecteurs qui peuvent lancer une nouvelle lecture de textures en mouvement. Il retrouve sa capacité habituelle à l’arrêt et pendant les chargements. Les lectures en cours se terminent. La qualité et la distance des textures sont conservées.
+- **Audio sur AMD** : le mixeur peut consulter les adresses pendant les allocations de mémoire. Le tampon reste à 150 ms par défaut. La ligne `FusionAudio` du journal `play.log` aide à comparer les ralentissements et les grésillements.
+- **Entrée en jeu** : ajustement de la protection de l’éclairage à 20, 25 et 30 FPS pour limiter les taches roses. Sur AMD en SDR, **Vice Nights** réserve la teinte rose et violette aux lumières colorées. Original et Vice City Neon restent inchangés.
+- **Touches et manette** : ouvrez les réglages des commandes pour réaffecter les touches, régler l’accélération au clavier ou sélectionner « Manette seule ». Les options DualSense apparaissent avec une manette PS5 connectée. AMD et NVIDIA utilisent de nouveaux fichiers de touches séparés pour AZERTY et QWERTY. Vos anciens fichiers restent en place. Intel conserve son fonctionnement précédent.
+- **⋯ → Mods → Radio musicale** : choisissez Spotify ou Apple Music avec l’application Windows installée. Pour Apple Music, utilisez la version du Microsoft Store. VISE 0.9.5 se télécharge à la première activation (environ 16 Mo). « Aucune » est le choix par défaut. La radio et VI Emotes s’excluent. Real Car Logos reste indépendant.
+- **Caches AMD** : la compatibilité avec la 4.1.0 conserve les contrôles du matériel, du pilote, des composants D3D12 et des réglages de shaders. Une modification de ces éléments peut nécessiter une nouvelle compilation. Processeur x86-64-v3 requis pour AMD.
+
+Les contrôles ont été réalisés hors jeu. L’effet sur les saccades, les grésillements et le délai d’apparition des textures en conduite rapide reste à confirmer. Pour comparer, lancez le programme avec `LARP_DSTORAGE_MOVING_READERS=16`. Supprimez cette variable pour rétablir la limite en mouvement. Le rendu, la réutilisation des caches sur votre matériel et le comportement de la radio en jeu restent à vérifier.
+
+La radio est un mod non officiel, réservé au jeu solo, sans garantie ni approbation de Spotify, Apple, Rockstar Games ou Take-Two. Son utilisation peut contrevenir aux conditions des services ou du jeu et entraîner des restrictions de compte. Consultez `DISCLAIMER.md` dans `spotify-radio-sources.zip`. Ce module dérivé de ViceRadio et du [projet de mat.nikola](https://github.com/MenfaMAN/gta-vi-spotify-radio) est fourni sous licence AGPL-3.0 avec ses sources.

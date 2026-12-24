@@ -63,6 +63,11 @@
                                     <Path x:Name="CheckMark" HorizontalAlignment="Center" VerticalAlignment="Center" Data="M 0,4 L 3,7 L 9,0"
                                           Stroke="#2A152A" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" />
                                 </Border>
+                                <Popup x:Name="PART_Popup" IsOpen="{Binding IsSubmenuOpen,RelativeSource={RelativeSource TemplatedParent}}" Placement="Right" PlacementTarget="{Binding ElementName=Row}" AllowsTransparency="True">
+                                    <Border Background="#291C2B" BorderBrush="#60455E" BorderThickness="1" CornerRadius="8" Padding="5">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                    </Border>
+                                </Popup>
                                 <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
                             </DockPanel>
                         </Border>
@@ -415,12 +420,16 @@
                               <DockPanel Margin="0,4,0,10">
                                   <Button x:Name="MouseOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
                                           Width="34" Height="34" Margin="7,0,0,0" Padding="0" Background="Transparent" BorderBrush="#503A52"
-                                          Click="ToggleMouseOptions" ToolTip="Réglages de la souris" AutomationProperties.Name="Réglages de la souris">
+                                          Click="ToggleMouseOptions" ToolTip="Touches, souris et manette" AutomationProperties.Name="Réglages des commandes">
                                       <Viewbox Width="16" Height="16" IsHitTestVisible="False">
                                           <Path Stroke="#DBC5DC" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                                 Data="M 9.7,3 H 14.3 L 15,5.7 L 16.7,6.7 L 19.4,6 L 21.7,10 L 19.7,12 L 19.7,14 L 21.7,16 L 19.4,20 L 16.7,19.3 L 15,20.3 L 14.3,23 H 9.7 L 9,20.3 L 7.3,19.3 L 4.6,20 L 2.3,16 L 4.3,14 L 4.3,12 L 2.3,10 L 4.6,6 L 7.3,6.7 L 9,5.7 Z M 15.1,13 A 3.1,3.1 0 1 1 8.9,13 A 3.1,3.1 0 1 1 15.1,13 Z" />
                                       </Viewbox>
                                   </Button>
+                                   <Button x:Name="PadOptionsButton" DockPanel.Dock="Right" Style="{StaticResource FooterButton}"
+                                           Width="34" Height="34" Margin="7,0,0,0" Padding="0" Background="Transparent" BorderBrush="#503A52"
+                                           Visibility="Collapsed" Click="EditPad" ToolTip="Réglages de la manette" AutomationProperties.Name="Réglages de la manette"
+                                           FontFamily="Segoe MDL2 Assets" Content="&#xE713;" />
                                    <ComboBox x:Name="InputMode" Margin="0" SelectionChanged="InputChanged" AutomationProperties.Name="Commandes"
                                              ToolTip="Automatique : en jeu, les icônes suivent le clavier, la souris ou la manette utilisée, sans redémarrer.">
                                       <ComboBox.ItemTemplate>
@@ -430,6 +439,10 @@
                               </DockPanel>
                             </StackPanel>
                             <StackPanel x:Name="MouseOptions" Visibility="Collapsed" Margin="0,0,0,12">
+                                     <UniformGrid Columns="2" Margin="0,0,0,10">
+                                         <Button Content="Touches" Click="EditKeys" Margin="0,0,4,0" Padding="6"/>
+                                         <Button Content="Manette" Click="EditPad" Margin="4,0,0,0" Padding="6"/>
+                                     </UniformGrid>
                                      <TextBlock Text="Souris" FontWeight="SemiBold" FontSize="19" Margin="0,0,0,16" />
                                      <DockPanel>
                                          <TextBlock DockPanel.Dock="Right" Text="{Binding Value, ElementName=MouseSensitivity, StringFormat=F2}" />
@@ -519,10 +532,17 @@
                                             ToolTip="Maintiens B ou la direction gauche de la croix pour ouvrir la roue. Dans la roue : R, Carré ou X pour te débloquer. Premier téléchargement : VI Emotes et VISE (507 Mo)." />
                                 <MenuItem Grid.Row="7" Header="Real Car Logos 1.9" Tag="CarLogos" IsCheckable="True" Click="ToggleMod"
                                             ToolTip="Logos réels sur 168 voitures, circulation comprise. Version Xbox 1.0.2.1. Première installation : 328 Mo à télécharger, prévoir 4 Go libres sur NTFS. Les patchs sont vérifiés avant chaque lancement et partagés entre profils si le disque le permet." />
-                                <Separator Grid.Row="8" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
-                                <MenuItem Grid.Row="9" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <MenuItem Grid.Row="8" Header="Radio musicale" Tag="MusicRadio" ItemContainerStyle="{StaticResource FolderMenuItem}">
+                                    <MenuItem Header="Aucune" Tag="" IsCheckable="True" Click="SelectRadio"/>
+                                    <MenuItem Header="Spotify" Tag="spotify" IsCheckable="True" Click="SelectRadio"
+                                        ToolTip="Ta musique dans la voiture, sans compte à relier. L'application Spotify doit être installée."/>
+                                    <MenuItem Header="Apple Music" Tag="apple" IsCheckable="True" Click="SelectRadio"
+                                        ToolTip="Ta musique dans la voiture, sans compte à relier. L'application Apple Music du Microsoft Store doit être installée."/>
+                                </MenuItem>
+                                <Separator Grid.Row="9" Style="{StaticResource MenuSection}" Tag="&#xE7B8;" AutomationProperties.Name="Contenus possédés" />
+                                <MenuItem Grid.Row="10" Header="Je possède le pack Vintage Vice City" Tag="VintagePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Bonus de précommande. Coche uniquement si tu possèdes ce pack sur Xbox. Déclaration hors ligne au prochain lancement, sans activation de GTA+." />
-                                <MenuItem Grid.Row="10" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
+                                <MenuItem Grid.Row="11" Header="Je possède l’édition Ultimate" Tag="UltimatePack" IsCheckable="True" Click="ToggleOwnedPack"
                                           ToolTip="Édition Ultimate ou mise à niveau achetée sur Xbox. Appliqué au prochain lancement. Le lanceur ne vérifie pas ton compte." />
                                 <Separator Grid.Column="2" Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE74E;" AutomationProperties.Name="Sauvegardes" />
                                 <MenuItem Grid.Column="2" Grid.Row="1" Header="Gérer les sauvegardes…" Click="ShowSaveSlots" />

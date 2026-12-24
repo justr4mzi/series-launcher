@@ -263,7 +263,9 @@ internal static class Hardware
         return null;
     }
 
-    private static bool HasPlayStationController()
+    internal static bool HasDualSense() => HasPlayStationController(true);
+    internal static bool HasDualSenseEdge() => HasPlayStationController(true,true);
+    private static bool HasPlayStationController(bool dualSenseOnly=false,bool edgeOnly=false)
     {
         const uint hidDevice = 2;
         const uint deviceInfo = 0x2000000B;
@@ -283,7 +285,8 @@ internal static class Hardware
                 uint size = infoSize;
                 if (GetRawInputDeviceInfo(devices[i].Handle, deviceInfo, ref info, ref size) != uint.MaxValue &&
                     info.UsagePage == 1 && info.Usage is 4 or 5 && info.Vendor == 0x054C &&
-                    info.Product is 0x05C4 or 0x09CC or 0x0BA0 or 0x0CE6 or 0x0DF2)
+                    (info.Product==0x0DF2 || (!edgeOnly && info.Product==0x0CE6) ||
+                    (!dualSenseOnly && info.Product is 0x05C4 or 0x09CC or 0x0BA0)))
                     return true;
             }
             return false;

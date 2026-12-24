@@ -296,7 +296,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
             if (IsLoaded && result is not null) SettingsError.Text = result;
@@ -574,6 +574,7 @@ public partial class MainWindow : Window
         }
         bool supportsMouse = choice is { Mode: not "pad" };
         MouseOptionsButton.Visibility = supportsMouse ? Visibility.Visible : Visibility.Collapsed;
+        PadOptionsButton.Visibility = choice is { Mode: "pad" } ? Visibility.Visible : Visibility.Collapsed;
         if (!supportsMouse) ShowMouseOptions(false);
         if (!ready || choice is null || saved.Input == choice.Key) return;
         try
@@ -688,6 +689,8 @@ public partial class MainWindow : Window
     {
         foreach (var item in menu.Items.OfType<MenuItem>())
         {
+            if (item.Tag is "MusicRadio")
+                foreach (var service in item.Items.OfType<MenuItem>()) service.IsChecked = (string)service.Tag == saved.MusicRadio;
             if (!item.IsCheckable) continue;
             if (item.Tag is "ViceNeon" or "ViceNights")
             {
@@ -775,14 +778,29 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SelectRadio(object sender, RoutedEventArgs e)
+    {
+        var item=(MenuItem)sender;
+        string service=(string)item.Tag;
+        bool conflict=service!="" && saved.ViEmotesEnabled;
+        var next=saved with { MusicRadio=service, ViEmotesEnabled=saved.ViEmotesEnabled && service=="" };
+        try {
+            LauncherFiles.Save(next);
+            saved=next;
+            Status.Text=conflict ? MusicRadio.Conflict : $"Radio musicale : {item.Header}";
+        } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {Status.Text=ex.Message;}
+        RefreshMenu(MoreButton.ContextMenu);
+    }
+
     private void ToggleMod(object sender, RoutedEventArgs e)
     {
         var item = (MenuItem)sender;
         string tag = item.Tag as string ?? "";
         string mod = tag switch { "ViEmotes" => "VI Emotes et VISE", "CarLogos" => "Real Car Logos", _ => "Menyoo DX12" };
+        bool conflict=tag=="ViEmotes" && item.IsChecked && saved.MusicRadio!="";
         var config = tag switch
         {
-            "ViEmotes" => saved with { ViEmotesEnabled = item.IsChecked },
+            "ViEmotes" => saved with { ViEmotesEnabled = item.IsChecked, MusicRadio=item.IsChecked?"":saved.MusicRadio },
             "CarLogos" => saved with { CarLogosEnabled = item.IsChecked },
             _ => saved with { MenyooEnabled = item.IsChecked }
         };
@@ -797,6 +815,8 @@ public partial class MainWindow : Window
                     "CarLogos" => "Real Car Logos sera vérifié au prochain lancement. Première installation : 328 Mo à télécharger.",
                     _ => "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
                 };
+            if(conflict)Status.Text=MusicRadio.Conflict;
+            RefreshMenu(MoreButton.ContextMenu);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -996,9 +1016,9 @@ public partial class MainWindow : Window
         {
             var config = saved;
             bool plus = FramePlusModule.UseX3(gpu, config);
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus, config.CarLogosEnabled));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus, config.CarLogosEnabled, config.MusicRadio));
             if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
-            if (config.MenyooEnabled || config.ViEmotesEnabled)
+            if (config.MenyooEnabled || config.ViEmotesEnabled || config.MusicRadio!="")
             {
                 string mod = "Menyoo DX12";
                 try
@@ -1016,10 +1036,18 @@ public partial class MainWindow : Window
                         var progress = new Progress<string>(text => Status.Text = text);
                         await Task.Run(() => ViEmotes.PrepareAsync(bin, progress));
                     }
+                    if (config.MusicRadio!="")
+                    {
+                        mod="Radio musicale";
+                        var progress = new Progress<string>(text => Status.Text = text);
+                        await Task.Run(() => MusicRadio.PrepareAsync(bin,config.MusicRadio,progress));
+                    }
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    Status.Text = $"Impossible de préparer {mod} : {ex.Message}\nTu peux réessayer ou désactiver le mod dans ⋯.";
+                    Status.Text = $"Impossible de préparer {mod} : {ex.Message}\n" + (mod=="Radio musicale"
+                        ? "Réessaie ou choisis ⋯ → Radio musicale → Aucune."
+                        : "Tu peux réessayer ou désactiver le mod dans ⋯.");
                     return;
                 }
             }

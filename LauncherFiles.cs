@@ -23,7 +23,8 @@ internal sealed record Preferences(
     bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
     bool Limit20Fps = false, bool ViceNeon = false,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
-    bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false)
+    bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false,
+    bool PadOnly = false, string MusicRadio = "")
 {
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
@@ -85,7 +86,10 @@ internal static class LauncherFiles
 
     public static Preferences Load()
     {
-        try { return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Config)) ?? new(); }
+        try {
+            var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Config)) ?? new();
+            return p.ViEmotesEnabled || p.MusicRadio is not ("apple" or "spotify") ? p with { MusicRadio="" } : p;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
     }
 
@@ -203,7 +207,7 @@ internal static class LauncherFiles
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false)
+    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false, string musicRadio = "")
     {
         if (engine is not ("amd" or "nvidia" or "intel")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
@@ -213,6 +217,11 @@ internal static class LauncherFiles
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
         if (viEmotesEnabled) profile += $"-emotes-{ViEmotes.Version}-vise-{ViEmotes.ViseVersion}";
         if (carLogosEnabled) profile += $"-carswap-{RealCarLogos.Version}";
+        if (musicRadio is "spotify" or "apple")
+        {
+            if (viEmotesEnabled) throw new InvalidOperationException(MusicRadio.Conflict);
+            profile += "-radio-vise-0.9.5";
+        }
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
@@ -358,8 +367,12 @@ internal static class LauncherFiles
         string? icon = MediaPath("gta.ico");
 
         string controlsIni = Path.Combine(Root, "controls-auto.ini");
-        if (!File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
+        bool legacy = gpu.Vendor == 0x8086;
+        if (legacy && !File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
+        env.Remove("SERIES_EXTENDED_ENTRY");
+        if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "16")
+            env["LARP_DSTORAGE_MOVING_READERS"] = "16";
         // Offline account declaration supported by the three XStore backends.
         var owned = new List<string>(2);
         if (config.OwnsVintageViceCity) owned.Add("9PLVSSH8849X");
@@ -383,7 +396,8 @@ internal static class LauncherFiles
             env["LARP_NATIVE_SHADERS"] = "0873f80dd84a3c5c 32ed072b9f845048 3592426e3e9142d8 36f04a4ed0ad1d9b b58eb3ca6ee46427 f22a76fcb967ee59 f607780aa8e502d0";
         env["LARP_DATA_DIR"] = Data;
         if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
-        env["LARP_CONTROLS_INI"] = controlsIni;
+        if (legacy) env["LARP_CONTROLS_INI"] = controlsIni;
+        else env.Remove("LARP_CONTROLS_INI");
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
         env["LARP_CONTROLS"] = input.Mode;
         env["LARP_PROMPTS"] = input.Prompts;
@@ -453,7 +467,7 @@ internal static class LauncherFiles
             env["LARP_GAME_DIR"] = config.GameFolder;
             env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace");
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
-            env["LARP_MNK_BINDINGS"] = Path.Combine(Root, "bindings-amd-fusion.ini");
+            env["LARP_MNK_BINDINGS"] = BindingPath(azerty);
             env["LARP_MNK"] = input.Mode == "pad" ? "0" : "1";
             env["LARP_TEXTURE_BIAS"] = "off";
             env["LARP_DSTORAGE_CACHE_GB"] = "2";
@@ -494,9 +508,10 @@ internal static class LauncherFiles
             // standard 60-frame guard on other cards and rendering modes.
             if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df && !config.SeriesX
                 && size.Is1080p && config.Native1080p && !enhanced && !config.DrawDistance150
-                && config.XeFg && triple && config.NativeFps == 30)
+                && config.XeFg && triple)
             {
                 env["LARP_SERIES_ENTRY"] = "1";
+                if (config.NativeFps is 20 or 25) env["SERIES_EXTENDED_ENTRY"] = "1";
                 env["LARP_SERIES_INDIRECT_WARM"] = "1";
                 env["LARP_SERIES_XEFG_CUT"] = "0";
                 if (gpu.DriverVersion == "32.0.21045.35002") env["LARP_SERIES_FSR_CLEAN"] = "1";
@@ -514,7 +529,7 @@ internal static class LauncherFiles
         {
             env["LARP_GAME_DIR"] = config.GameFolder;
             env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace");
-            env["LARP_MNK_BINDINGS"] = Path.Combine(Root, "bindings-vodka.ini");
+            env["LARP_MNK_BINDINGS"] = legacy ? Path.Combine(Root, "bindings-vodka.ini") : BindingPath(azerty);
             if (input.Mode == "pad") env["LARP_MNK"] = "0";
             env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
             env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
@@ -540,7 +555,7 @@ internal static class LauncherFiles
             }
         }
 
-        if (azerty && input.Mode != "pad")
+        if (legacy && azerty && input.Mode != "pad")
         {
             string live = env["LARP_MNK_BINDINGS"]!;
             string target = Path.ChangeExtension(live, "azerty.ini");
@@ -563,6 +578,11 @@ internal static class LauncherFiles
             }
             env["LARP_MNK_BINDINGS"] = target;
         }
+        if (!legacy && config.PadOnly) env["LARP_MNK"]="0";
+        if (!legacy && (!env.TryGetValue("LARP_MNK",out var mnk) || mnk != "0")) {
+            string path=BindingPath(azerty);
+            if (!File.Exists(path)) WriteLayoutCopy(path,BindingDefaults(azerty));
+        }
         string console = config.SeriesX ? "series-x" : "series-s";
         foreach (string arg in new[] { "run", Path.Combine(config.GameFolder, GameName), "--execute", "--console", console, "--" })
             info.ArgumentList.Add(arg);
@@ -582,6 +602,16 @@ internal static class LauncherFiles
     }
 
     // Translate the physical WASD layout once. Keep custom movement sets intact.
+    internal static string BindingPath(bool azerty) => Path.Combine(Root, azerty ? "bindings-092.azerty.ini" : "bindings-092.ini");
+
+    internal static string BindingDefaults(bool azerty)
+    {
+        using var reader=new StreamReader(typeof(LauncherFiles).Assembly.GetManifestResourceStream("bindings-092.ini")!);
+        string template=reader.ReadToEnd();
+        return azerty ? template.Replace("MoveUp = W","MoveUp = Z").Replace("MoveLeft = A","MoveLeft = Q")
+            .Replace("AircraftYawLeft = Q","AircraftYawLeft = A").Replace("RB = Q,","RB = A,") : template;
+    }
+
     private static string AzertyKeys(string text)
     {
         var assignment = new System.Text.RegularExpressions.Regex(
