@@ -15,6 +15,12 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        if (LargePagePolicy.Elevated)
+        {
+            MessageBox.Show("Relance Series Launcher sans « Exécuter en tant qu’administrateur ».", "Series Launcher");
+            Shutdown();
+            return;
+        }
         string? executable = Environment.ProcessPath;
         (string Source, string Digest)? desktopMove = null;
         if (executable is not null && e.Args is ["--finish-desktop-shortcut", var original, var digest, var parentText] &&

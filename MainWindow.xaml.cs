@@ -706,7 +706,16 @@ public partial class MainWindow : Window
             if (item.Tag is "MusicRadio")
                 foreach (var service in item.Items.OfType<MenuItem>()) service.IsChecked = (string)service.Tag == saved.MusicRadio;
             if (!item.IsCheckable) continue;
-            if (item.Tag is "ViceNeon" or "ViceNights")
+            if (item.Tag is "RadeonShaders" or "KeepDistance" or "LargePages")
+            {
+                bool available = item.Tag is "LargePages" ? LargePagePolicy.Supported :
+                    Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
+                item.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+                item.IsChecked = available && (item.Tag switch {
+                    "LargePages" => saved.LargePages, "RadeonShaders" => saved.RadeonShaders, _ => saved.KeepDistance
+                });
+            }
+            else if (item.Tag is "ViceNeon" or "ViceNights")
             {
                 item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
                 item.IsChecked = item.IsEnabled && (item.Tag is "ViceNights" ? saved.ViceNights : saved.ViceNeon && !saved.ViceNights);
@@ -1081,9 +1090,12 @@ public partial class MainWindow : Window
             }
             Status.Text = "Préparation du lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
             ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, config);
+            var prepared = Path.Combine(info.Environment["LARP_CACHE_DIR"]!, "series-500.started");
+            bool firstRadeon = gpu.Engine == "amd" && !File.Exists(prepared);
+            const string firstMessage = "Préparation des shaders, une seule fois. Ce lancement est plus long.";
             if (gpu.Engine == "amd" && File.Exists(Path.Combine(bin, "pipelines-list", "created-pipelines.bin")))
             {
-                Status.Text = "Vérification des shaders dans tes fichiers du jeu…";
+                Status.Text = firstRadeon ? firstMessage : "Vérification des shaders dans tes fichiers du jeu…";
                 try { await LauncherFiles.IndexPipelinesAsync(info, config.GameFolder); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
                 {
@@ -1102,7 +1114,8 @@ public partial class MainWindow : Window
                     return;
                 }
             }
-            Status.Text = "Préparation des shaders et des pipelines…";
+            Status.Text = firstRadeon ? firstMessage : "Préparation des shaders et des pipelines…";
+            if (firstRadeon) await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             progressPath = LauncherFiles.ShaderProgress;
             using (File.Create(progressPath)) { }
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
@@ -1118,6 +1131,11 @@ public partial class MainWindow : Window
                 process.Refresh();
                 if (process.MainWindowHandle != IntPtr.Zero)
                 {
+                    if (firstRadeon)
+                    {
+                        try { using var marker = new FileStream(prepared, FileMode.CreateNew, FileAccess.Write); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
                     busy = false;
                     Close();
                     return;

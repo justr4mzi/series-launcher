@@ -1,12 +1,18 @@
 # Notices tierces
 
+## Moteurs 5.0
+
+- [larp-more-better/larp-more-better](https://github.com/larp-more-better/larp-more-better/commit/82a3657a), v0.8.1, commit `82a3657a`, GPL-3.0-or-later. Gestion des grandes pages, allocations invitées et droits Windows.
+- [VGLALALA/vodka-rdna](https://github.com/VGLALALA/vodka-rdna/commit/1d2fbcffa9939dcb1b10f65b361c951e1e4b0cd5), VODKA-RDNA v1.5.0-pre.4, commit `1d2fbcffa9939dcb1b10f65b361c951e1e4b0cd5`, GPL-3.0-or-later. Correctifs et optimisations pour le moteur AMD. Les attributions individuelles figurent dans les sources.
+- [Sources correspondantes de la 5.0.0](https://github.com/justr4mzi/series-launcher/releases/tag/v5.0.0) : `larp-amd-sources.zip`, `vodka-nvidia-sources.zip` et `vodka-intel-sources.zip`.
+
 ## Audio
 
 VODKA/larp (GPL-3.0-or-later) : réverbération de VODKA 0.9.2. Ordre des paquets Opus : LarpCity #3858.
 
 ## Radio musicale
 
-Le module facultatif `spotify_radio.asi` est dérivé de [Spotify for GTA VI](https://github.com/MenfaMAN/gta-vi-spotify-radio) de mat.nikola et de ViceRadio. La variante fournie ajoute Apple Music, Deezer et la prise en charge du français. La [distribution des sources du module](https://github.com/justr4mzi/series-launcher/releases/download/v4.8.1/spotify-radio-sources.zip) contient la licence AGPL-3.0, les instructions de compilation et l’avertissement d’utilisation. [VISE 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) est téléchargé séparément avec ses licences.
+Le module facultatif `spotify_radio.asi` est dérivé de [Spotify for GTA VI](https://github.com/MenfaMAN/gta-vi-spotify-radio) de mat.nikola et de ViceRadio. La variante fournie ajoute Apple Music, Deezer et la prise en charge du français. La [distribution des sources du module](https://github.com/justr4mzi/series-launcher/releases/download/v5.0.0/spotify-radio-sources.zip) contient la licence AGPL-3.0, les instructions de compilation et l’avertissement d’utilisation. [VISE 0.9.5](https://github.com/letilav0/VISE/releases/tag/v0.9.5) est téléchargé séparément avec ses licences.
 
 ## Ancien module PS5
 

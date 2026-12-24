@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 5.0
+
+[Notes de la 5.0.0](RELEASE_NOTES_v5.0.0.md) · Radio corrigée, grandes pages mémoire facultatives et optimisations Radeon. Sur AMD, prévoyez un premier démarrage plus long pour les shaders. Le menu « ⋯ » permet aussi d’envoyer volontairement les trois derniers journaux complets après vérification.
+
 ## Series Launcher 4.8.1
 
 [Notes de la 4.8.1](RELEASE_NOTES_v4.8.1.md) · Caméra immobilisée dans le panneau musical et fermeture du panneau quand la radio est éteinte.

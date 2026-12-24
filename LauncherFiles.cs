@@ -29,6 +29,10 @@ internal sealed record Preferences(
     // Older versions saved the Windows display number even for automatic selection.
     // Only an explicit secondary display should override the current primary.
     public string DisplayTarget { get; init; } = "";
+    public bool LargePages { get; init; }
+    public string LargePagesGrantedSid { get; init; } = "";
+    public bool RadeonShaders { get; init; }
+    public bool KeepDistance { get; init; }
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
 
@@ -358,6 +362,7 @@ internal static class LauncherFiles
     {
         bool nvidia = gpu.Engine == "nvidia";
         string cache = Path.Combine(Cache, EngineCache.Current(gpu.Vendor));
+        if (gpu.Engine == "amd" && config.RadeonShaders) cache += "-experimental";
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
         var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
@@ -373,6 +378,16 @@ internal static class LauncherFiles
         bool legacy = gpu.Vendor == 0x8086;
         if (legacy && !File.Exists(controlsIni)) File.WriteAllText(controlsIni, "[global]\r\n");
         var env = info.Environment;
+        bool pages = config.LargePages && LargePagePolicy.Supported;
+        LargePagePolicy.Configure(env, pages, pages && LargePagePolicy.TokenHasRight());
+        if (gpu.Engine == "amd")
+        {
+            env["LARP_PLACE_VALUES"] = env["LARP_DEFER_FSR"] = env["LARP_PIPELINE_CLAIM_DIRECT"] = "1";
+            env["LARP_ALIAS_HEAP_MAX_MB"] = "512";
+            env["LARP_WATER_DISTURBER_ORDER"] = "1";
+            env["LARP_SMH_OPT"] = env["LARP_RDNA_OPT"] = config.RadeonShaders ? "1" : "0";
+            env["LARP_KEEP_DRAW_DISTANCE"] = config.KeepDistance ? "1" : "0";
+        }
         env.Remove("SERIES_EXTENDED_ENTRY");
         if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "8")
             env["LARP_DSTORAGE_MOVING_READERS"] = "8";

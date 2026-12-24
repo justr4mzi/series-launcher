@@ -15,7 +15,7 @@ internal static partial class EngineCache
 {
     public static string Current(uint vendor) => vendor switch
     {
-        0x1002 => "amd-fusion-202", 0x8086 => "intel-vodka", _ => "nvidia-vodka-090"
+        0x1002 => "amd-rdna-500", 0x8086 => "intel-vodka", _ => "nvidia-vodka-090"
     };
 
     // Historical LauncherFiles.GameStart paths only. Never infer obsolescence from

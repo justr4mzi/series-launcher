@@ -10,7 +10,7 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="dbac107c89b1b29a8a02491d512eefbaef5f1b1c3fcead47752ed31c410d72af";
+    private const string Plugin="4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625";
     private static readonly ModArchive Archive=new("VISE 0.9.5",
         $"https://github.com/letilav0/VISE/releases/download/v0.9.5/{Bundle}.zip",
         15_887_554,"d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e");
@@ -69,7 +69,9 @@ internal static class MusicRadio
         }
         string ini=Path.Combine(plugins,"spotify_radio.ini");
         string original=File.Exists(ini)?File.ReadAllText(ini):"";
-        string next=Ini45.Change(original,null,new(StringComparer.OrdinalIgnoreCase){{"service",service},{"direct","yes"}});
+        var choices=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){{"service",service}};
+        if(original.Length==0) choices["direct"]="yes";
+        string next=Ini45.Change(original,null,choices);
         if(next!=original)Ini45.Save(ini,next);
         string vise=Path.Combine(bin,"vise.ini");
         if(!File.Exists(vise)||File.ReadAllText(vise)!=Settings)Ini45.Save(vise,Settings);

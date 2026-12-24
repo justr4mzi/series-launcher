@@ -1,5 +1,11 @@
 # Construire et publier une version
 
+## Series Launcher 5.0.0
+
+Utiliser le tag `v5.0.0`, les trois archives de moteurs de cette version et leurs instructions `BUILD.txt` ou `SERIES-BUILD.txt`. La procédure d’assemblage reste celle de la 4.0.0. Les neuf shaders Radeon facultatifs sont intégrés dans le binaire AMD. Conserver les six fichiers `shaders/series-481` et le contenu du dossier `shader-replace` de la distribution. Les identifiants de compatibilité des pipelines ne s’appliquent qu’aux sources et dépendances correspondantes. Retirer ces identifiants pour une version modifiant les entrées graphiques.
+
+Le fichier `spotify_radio.asi` fourni fait 3 574 272 octets (SHA-256 `4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625`). Les sources et la licence figurent dans `spotify-radio-sources.zip`.
+
 ## Series Launcher 4.1.0
 
 Utiliser le tag v4.1.0 et les trois archives de sources de la même version. Les noms des paquets et les étapes d’assemblage restent ceux de la 4.0.0 ci-dessous. Le moteur AMD fourni est compilé avec le profil PGO existant. Laisser `SERIES_COMPATIBLE_PIPELINE_BLAKE3` non défini : les correctifs de rendu changent la traduction des shaders.

@@ -20,14 +20,14 @@ EngineCache.Inventory Scan() => EngineCache.Scan(default);
 EngineCache.Result Remove(EngineCache.Inventory preview, CancellationToken token = default) =>
     EngineCache.Remove(preview, new Progress<double>(), token);
 Check(Scan().Entries.Count == 0 && !Directory.Exists(LauncherFiles.Cache), "missing cache");
-var keep = new[] { "amd-fusion-202", "nvidia-vodka-090", "intel-vodka", "amd-before-201", "amd-copy", "other", "qbittorrent" }
+var keep = new[] { "amd-rdna-500", "amd-fusion-202", "nvidia-vodka-090", "intel-vodka", "amd-before-201", "amd-copy", "other", "qbittorrent" }
     .Select(x => Write(x + "/dstorage/data.bin")).ToList();
 keep.Add(Write("qbittorrent/file.fastresume"));
 keep.Add(Write("verified-resume.txt"));
 keep.Add(Write("../data/saves/save.bin"));
 keep.Add(Write("../updates/archive.zip"));
 keep.Add(Write("../engines-v1/mods/carswap.dll"));
-Check(EngineCache.Current(0x1002) == "amd-fusion-202" && EngineCache.Current(0x8086) == "intel-vodka" &&
+Check(EngineCache.Current(0x1002) == "amd-rdna-500" && EngineCache.Current(0x8086) == "intel-vodka" &&
     EngineCache.Current(0x10de) == "nvidia-vodka-090", "current paths");
 string blobs = "pipelines/blobs-windows-v1-" + new string('a',64) + "-002000005235714b-plain/";
 string[] legacy = { "amd", "amd-before-200", "nvidia-vodka" };
