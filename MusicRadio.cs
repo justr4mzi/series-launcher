@@ -10,7 +10,7 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="965c7286c20bbb10079af7cdd5abe197efd881ef817a622fdf1aaf581d534085";
+    private const string Plugin="dbac107c89b1b29a8a02491d512eefbaef5f1b1c3fcead47752ed31c410d72af";
     private static readonly ModArchive Archive=new("VISE 0.9.5",
         $"https://github.com/letilav0/VISE/releases/download/v0.9.5/{Bundle}.zip",
         15_887_554,"d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e");

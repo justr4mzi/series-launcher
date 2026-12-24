@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 4.8.1
+
+[Notes de la 4.8.1](RELEASE_NOTES_v4.8.1.md) · Caméra immobilisée dans le panneau musical et fermeture du panneau quand la radio est éteinte.
+
 ## Series Launcher 4.8
 
 [Notes de la 4.8](RELEASE_NOTES_v4.8.0.md) · Maintien du ralenti dans le menu de la radio musicale et corrections d’affichage des pochettes.
