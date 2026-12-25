@@ -15,9 +15,10 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        ShutdownMode=ShutdownMode.OnExplicitShutdown;
         if (LargePagePolicy.Elevated)
         {
-            MessageBox.Show("Relance Series Launcher sans « Exécuter en tant qu’administrateur ».", "Series Launcher");
+            LauncherDialog.ShowPrompt("Relance Series Launcher sans « Exécuter en tant qu’administrateur ».", "Series Launcher");
             Shutdown();
             return;
         }
@@ -53,7 +54,7 @@ public partial class App : Application
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or OperationCanceledException)
             {
-                MessageBox.Show("Impossible de terminer la mise à jour. Tu peux rouvrir le lanceur habituel.", "Mise à jour");
+                LauncherDialog.ShowPrompt("Impossible de terminer la mise à jour. Tu peux rouvrir le lanceur habituel.", "Mise à jour");
             }
             Shutdown();
             return;
@@ -62,7 +63,7 @@ public partial class App : Application
         instance = new Mutex(false, MutexName);
         if (!TryAcquire(instance))
         {
-            MessageBox.Show("Le lanceur est déjà ouvert.", "Grand Theft Auto VI");
+            LauncherDialog.ShowPrompt("Le lanceur est déjà ouvert.", "Grand Theft Auto VI");
             Shutdown();
             return;
         }
@@ -78,7 +79,7 @@ public partial class App : Application
                 try { LauncherUpdate.Relaunch(targetPath); }
                 catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
                 {
-                    MessageBox.Show("Mise à jour installée. Rouvre le lanceur habituel.", "Mise à jour");
+                    LauncherDialog.ShowPrompt("Mise à jour installée. Rouvre le lanceur habituel.", "Mise à jour");
                 }
             }
             Shutdown();
@@ -95,6 +96,8 @@ public partial class App : Application
             LauncherUpdate.Remember(executable);
         }
         var window = new MainWindow();
+        MainWindow=window;
+        ShutdownMode=ShutdownMode.OnLastWindowClose;
         if (executable is not null && !LauncherFiles.IsolatedProfile)
         {
             void RegisterAfterRender(object? sender, EventArgs args)

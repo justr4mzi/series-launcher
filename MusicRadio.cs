@@ -10,8 +10,9 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61";
-    private const long PluginSize=3_598_848;
+    private const string Plugin="3a92de640472b68e8b0b5af8f2538e9fb9509cf727af3d1bef0a2eeaa3a954aa";
+    private const long PluginSize=3_604_480;
+    private const string Ambiance="2951a9ffc9c2f57654a0a8643e393b881c360bfcfa9cc480113ca0c01c5f11c0";
     private static readonly HashSet<string> PreviousPlugins=new(StringComparer.OrdinalIgnoreCase)
     {
         "75e1ca86d10860e994cf9330bf6b642144771536bec61937aee4cfc3a7c29ac5",
@@ -19,7 +20,8 @@ internal static class MusicRadio
         "623a6517dd64b68cb0c02bb27e9b189de9b4e121c594021ab56520b9beef5e20",
         "965c7286c20bbb10079af7cdd5abe197efd881ef817a622fdf1aaf581d534085",
         "dbac107c89b1b29a8a02491d512eefbaef5f1b1c3fcead47752ed31c410d72af",
-        "4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625"
+        "4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625",
+        "d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61"
     };
 
     // Engine packages get a new directory. Keep the original profile untouched.
@@ -85,36 +87,50 @@ internal static class MusicRadio
         string file=name[(Bundle.Length+1)..];
         return Files.ContainsKey(file)||file.StartsWith("licenses/",StringComparison.Ordinal)?file:null;
     }
-    internal static async Task PrepareAsync(string bin,string service,IProgress<string>? progress)
+    private static async Task PrepareVise(string bin,IProgress<string>? progress)
     {
-        if(service is not ("apple" or "spotify" or "deezer"))throw new InvalidDataException("Service radio inconnu.");
         bool Ready(){
             foreach(var pair in Files)if(!Verified(Path.Combine(bin,pair.Key),pair.Value))return false;
             return Directory.Exists(Path.Combine(bin,"licenses"));
         }
         if(!Ready())await Archive.InstallAsync(bin,Select,progress);
         if(!Ready())throw new InvalidDataException("Échec du contrôle de VISE 0.9.5.");
-        string plugins=Path.Combine(bin,"plugins");
+        string vise=Path.Combine(bin,"vise.ini");
+        if(!File.Exists(vise)||File.ReadAllText(vise)!=Settings)Ini45.Save(vise,Settings);
+    }
+
+    private static async Task InstallPlugin(string plugins,string name,long size,string hash)
+    {
         Directory.CreateDirectory(plugins);
-        string target=Path.Combine(plugins,"spotify_radio.asi");
-        if(!File.Exists(target) || new FileInfo(target).Length!=PluginSize || !Verified(target,Plugin))
+        string target=Path.Combine(plugins,name);
+        if(!File.Exists(target) || new FileInfo(target).Length!=size || !Verified(target,hash))
         {
-            using var source=typeof(MusicRadio).Assembly.GetManifestResourceStream("spotify_radio.asi")
-                ?? throw new InvalidDataException("Plugin radio absent.");
+            using var source=typeof(MusicRadio).Assembly.GetManifestResourceStream(name)
+                ?? throw new InvalidDataException($"Plugin absent : {name}.");
             string stage=target+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var file=File.Create(stage))await source.CopyToAsync(file);
-                if(new FileInfo(stage).Length!=PluginSize || !Verified(stage,Plugin))throw new InvalidDataException("Empreinte du plugin radio incorrecte.");
+                if(new FileInfo(stage).Length!=size || !Verified(stage,hash))throw new InvalidDataException($"Empreinte incorrecte : {name}.");
                 File.Move(stage,target,true);
             }finally{File.Delete(stage);}
         }
+    }
+    internal static async Task PrepareAsync(string bin,string service,IProgress<string>? progress,int mode=0)
+    {
+        if(service is not ("" or "apple" or "spotify" or "deezer") || mode is <0 or >3)
+            throw new InvalidDataException("Choix de radio ou de couleurs inconnu.");
+        string plugins=Path.Combine(bin,"plugins");
+        string colourIni=Path.Combine(plugins,"ambiance_vice_city.ini");
+        if(mode!=0 || service!="") await PrepareVise(bin,progress);
+        if(mode!=0) await InstallPlugin(plugins,"ambiance_vice_city.asi",161_280,Ambiance);
+        if(mode!=0 || File.Exists(colourIni)) Ini45.Save(colourIni,$"mode={mode}\r\n");
+        if(service=="") return; // Dedicated colour profile never receives the radio ASI.
+        await InstallPlugin(plugins,"spotify_radio.asi",PluginSize,Plugin);
         string ini=Path.Combine(plugins,"spotify_radio.ini");
         string original=File.Exists(ini)?File.ReadAllText(ini):"";
         var choices=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){{"service",service}};
         if(original.Length==0) choices["direct"]="yes";
         string next=Ini45.Change(original,null,choices);
         if(next!=original)Ini45.Save(ini,next);
-        string vise=Path.Combine(bin,"vise.ini");
-        if(!File.Exists(vise)||File.ReadAllText(vise)!=Settings)Ini45.Save(vise,Settings);
     }
 }

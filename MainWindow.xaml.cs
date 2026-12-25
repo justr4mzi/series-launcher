@@ -138,7 +138,7 @@ public partial class MainWindow : Window
             {
                 ShowMissingGame();
             }
-            if (cards.Count == 0) Status.Text = "Aucune carte AMD, NVIDIA ou Intel détectée.";
+            if (cards.Count == 0) Status.Text = "Aucune carte AMD ou NVIDIA détectée.";
 
             var updates = CheckUpdates();
             _ = CheckNvidia();
@@ -175,6 +175,7 @@ public partial class MainWindow : Window
         await Task.Delay(1500);
         await updates;
         if (!IsLoaded) return;
+        RefreshPageStatus();
         pageOfferPending = !LauncherFiles.IsolatedProfile &&
             LargePagePolicy.Recommend(LargePagePolicy.InstalledMiB(), saved.LargePages, saved.LargePagesOfferSeen);
         if (pageOfferPending) TryOfferCache();
@@ -297,7 +298,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio,saved.ColourMode!=0));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
             if (IsLoaded && result is not null) SettingsError.Text = result;
@@ -716,17 +717,18 @@ public partial class MainWindow : Window
             if (item.Tag is "MusicRadio")
                 foreach (var service in item.Items.OfType<MenuItem>()) service.IsChecked = (string)service.Tag == saved.MusicRadio;
             if (!item.IsCheckable) continue;
-            if (item.Tag is "RadeonShaders" or "LargePages")
+            if (item.Tag is "LargePages")
             {
-                bool available = item.Tag is "LargePages" ? LargePagePolicy.Supported :
-                    Gpu.SelectedItem is GraphicsChoice { Card.Engine: "amd" };
+                bool available = LargePagePolicy.Supported;
                 item.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-                item.IsChecked = available && (item.Tag is "LargePages" ? saved.LargePages : saved.RadeonShaders);
+                item.IsChecked = available && saved.LargePages;
             }
-            else if (item.Tag is "ViceNeon" or "ViceNights")
+            else if (item.Tag is "ViceNeon" or "ViceNights" or "ViceHybrid")
             {
-                item.IsEnabled = Gpu.SelectedItem is GraphicsChoice { Card.Vendor: 0x1002 or 0x10de };
-                item.IsChecked = item.IsEnabled && (item.Tag is "ViceNights" ? saved.ViceNights : saved.ViceNeon && !saved.ViceNights);
+                item.IsChecked = item.Tag switch {
+                    "ViceHybrid"=>saved.ViceHybrid,
+                    "ViceNights"=>!saved.ViceHybrid && saved.ViceNights,
+                    _=>!saved.ViceHybrid && !saved.ViceNights && saved.ViceNeon };
             }
             else if (item.Tag is "Distance")
             {
@@ -751,21 +753,24 @@ public partial class MainWindow : Window
     private void ToggleVivid(object sender, RoutedEventArgs e)
     {
         var item = (MenuItem)sender;
-        var config = saved with { ViceNeon = item.Tag is "ViceNeon" && item.IsChecked,
+        var config = saved with { ViceHybrid = item.Tag is "ViceHybrid" && item.IsChecked,
+            ViceNeon = item.Tag is "ViceNeon" && item.IsChecked,
             ViceNights = item.Tag is "ViceNights" && item.IsChecked };
         try
         {
             LauncherFiles.Save(config);
             saved = config;
             RefreshMenu(MoreButton.ContextMenu);
-            Status.Text = config.ViceNights ? "Vice Nights SDR au prochain lancement." :
-                config.ViceNeon ? "Vice City Neon SDR au prochain lancement." :
+            Status.Text = config.ViEmotesEnabled && item.IsChecked ? EmotesColourNotice :
+                config.ViceHybrid ? "Vice Hybride au prochain lancement." :
+                config.ViceNights ? "Vice Nights au prochain lancement." :
+                config.ViceNeon ? "Vice City Neon au prochain lancement." :
                 "Couleurs d’origine au prochain lancement.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             RefreshMenu(MoreButton.ContextMenu);
-            Status.Text = "Impossible d’enregistrer le réglage SDR.";
+            Status.Text = "Impossible d'enregistrer le mode de couleurs.";
         }
     }
 
@@ -1051,15 +1056,41 @@ public partial class MainWindow : Window
         {
             var config = saved;
             bool plus = FramePlusModule.UseX3(gpu, config);
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Vendor == 0x8086 ? "intel" : gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus, config.CarLogosEnabled, config.MusicRadio));
-            if (plus && gpu.Vendor != 0x8086) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
+            ColourStatus.Visibility=Visibility.Collapsed;
+            string Engine(bool colours)=>LauncherFiles.EnginePath(gpu.Engine,
+                config.MenyooEnabled,config.ViEmotesEnabled,plus,config.CarLogosEnabled,config.MusicRadio,colours);
+            string bin = await Task.Run(() => Engine(config.ColourMode!=0));
+            if (!prepareOnly)
+            {
+                string notice=config.ViEmotesEnabled && (config.ViceHybrid || config.ViceNights || config.ViceNeon)
+                    ? EmotesColourNotice : "";
+                try
+                {
+                    var progress=new Progress<string>(text=>Status.Text=text);
+                    await Task.Run(()=>MusicRadio.PrepareAsync(bin,config.MusicRadio,progress,config.ColourMode));
+                }
+                catch(Exception ex) when(ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    if(config.MusicRadio!="" || config.ColourMode==0)
+                    {
+                        Status.Text=$"Impossible de préparer la radio ou les couleurs : {ex.Message}\nRéessaie ou choisis Paramètres → Radio → Pas de radio.";
+                        return;
+                    }
+                    // A partially installed VISE must not be loaded on fallback.
+                    bin=await Task.Run(()=>Engine(false));
+                    notice="VISE ou le mode de couleurs est indisponible. Lancement avec les couleurs d’origine.";
+                }
+                ColourStatus.Text=notice;
+                ColourStatus.Visibility=notice=="" ? Visibility.Collapsed : Visibility.Visible;
+            }
+            if (plus) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
             if (prepareOnly)
             {
                 var offline=LauncherFiles.GameStart(bin,gpu,monitor,size,config);
                 Status.Text=await ShaderPreparation.Run(offline,gpu,config,true,ShowPreparation);
                 return;
             }
-            if (config.MenyooEnabled || config.ViEmotesEnabled || config.MusicRadio!="")
+            if (config.MenyooEnabled || config.ViEmotesEnabled)
             {
                 string mod = "Menyoo DX12";
                 try
@@ -1077,18 +1108,10 @@ public partial class MainWindow : Window
                         var progress = new Progress<string>(text => Status.Text = text);
                         await Task.Run(() => ViEmotes.PrepareAsync(bin, progress));
                     }
-                    if (config.MusicRadio!="")
-                    {
-                        mod="Radio musicale";
-                        var progress = new Progress<string>(text => Status.Text = text);
-                        await Task.Run(() => MusicRadio.PrepareAsync(bin,config.MusicRadio,progress));
-                    }
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    Status.Text = $"Impossible de préparer {mod} : {ex.Message}\n" + (mod=="Radio musicale"
-                        ? "Réessaie ou choisis Paramètres → Mods et radio → Aucune."
-                        : "Tu peux réessayer ou désactiver le mod dans Paramètres → Mods et radio.");
+                    Status.Text = $"Impossible de préparer {mod} : {ex.Message}\nTu peux réessayer ou désactiver le mod dans Paramètres → Mods.";
                     return;
                 }
             }
@@ -1102,7 +1125,7 @@ public partial class MainWindow : Window
                 }
                 catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    Status.Text = $"Impossible de préparer Real Car Logos : {ex.Message}\nTu peux réessayer ou désactiver le mod dans Paramètres → Mods et radio.";
+                    Status.Text = $"Impossible de préparer Real Car Logos : {ex.Message}\nTu peux réessayer ou désactiver le mod dans Paramètres → Mods.";
                     return;
                 }
             }
@@ -1117,7 +1140,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception)
             {
-                if (MessageBox.Show(this,ex.Message+"\nContinuer avec le cache disponible ?","Préparation des shaders",
+                if (LauncherDialog.ShowPrompt(this,ex.Message+"\nContinuer avec le cache disponible ?","Préparation des shaders",
                     MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
                 { Status.Text="Lancement annulé."; return; }
             }
@@ -1126,7 +1149,7 @@ public partial class MainWindow : Window
             try { await Task.Run(SaveImport.BackupActive); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                if (MessageBox.Show(this, "La copie automatique a échoué. Lancer quand même le jeu sans nouvelle copie ?",
+                if (LauncherDialog.ShowPrompt(this, "La copie automatique a échoué. Lancer quand même le jeu sans nouvelle copie ?",
                     "Sauvegarde de secours", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
                 {
                     Status.Text = "Lancement annulé. Vérifie la sauvegarde et l’espace disponible.";
@@ -1183,6 +1206,7 @@ public partial class MainWindow : Window
         }
     }
 
+    private const string EmotesColourNotice="VI Emotes est actif. Le jeu utilisera les couleurs d’origine.";
     private void ShowPreparation(string text, double? percent)
     {
         Status.Text=text;

@@ -137,9 +137,6 @@ public partial class MainWindow
     });
     private void ControlsPage(string title,Func<Window,StackPanel,StackPanel,Action> populate)
     {
-        if ((Gpu.SelectedItem as GraphicsChoice)?.Card?.Vendor==0x8086) {
-            MessageBox.Show(this,"Ces réglages nécessitent le moteur AMD ou NVIDIA.",title); return;
-        }
         var page=new Window {Owner=this,Title=title,Width=530,Height=Math.Min(670,SystemParameters.WorkArea.Height-35),
             MinWidth=460,MinHeight=340,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Background=new SolidColorBrush(Color.FromRgb(32,20,33)),Foreground=Brushes.White,FontSize=14};
@@ -152,10 +149,10 @@ public partial class MainWindow
         try {
             var save=populate(page,rows,bar);
             var ok=new Button{Content="Enregistrer",Padding=new Thickness(12,6,12,6),Margin=new Thickness(8,0,0,0),Background=Brushes.LightPink};
-            ok.Click+=(_,_)=>{try {save();page.Close();} catch(Exception ex){MessageBox.Show(page,ex.Message,title);}};
+            ok.Click+=(_,_)=>{try {save();page.Close();} catch(Exception ex){LauncherDialog.ShowPrompt(page,ex.Message,title);}};
             bar.Children.Add(ok);
             page.ShowDialog();
-        } catch(Exception ex){MessageBox.Show(this,ex.Message,title);}
+        } catch(Exception ex){LauncherDialog.ShowPrompt(this,ex.Message,title);}
     }
     private static void ControlRow(StackPanel rows,string caption,Control input)
     {
@@ -197,7 +194,7 @@ public partial class MainWindow
                 or ("Ctrl","LS","Dive") or ("Ctrl","Dive","LS");
             var conflict=actions.FirstOrDefault(x=>x.id!=id && !Shared(x.id) && (x.context&context)!=0 &&
                 Value(x.id).Split(',',StringSplitOptions.TrimEntries).Contains(token,StringComparer.OrdinalIgnoreCase));
-            if(conflict.id==null || MessageBox.Show(page,$"Déjà utilisée pour « {conflict.label} ». Utiliser aussi cette touche ?","Conflit",MessageBoxButton.YesNo)==MessageBoxResult.Yes)
+            if(conflict.id==null || LauncherDialog.ShowPrompt(page,$"Déjà utilisée pour « {conflict.label} ». Utiliser aussi cette touche ?","Conflit",MessageBoxButton.YesNo)==MessageBoxResult.Yes)
                 edits[id]=token;
             Refresh();
         }
@@ -216,7 +213,7 @@ public partial class MainWindow
                 Key.CapsLock=>"CapsLock",Key.Return=>"Enter",Key.Back=>"Backspace",
                 >=Key.D0 and <=Key.D9=>key.ToString()[1..],>=Key.A and <=Key.Z or Key.Tab or Key.Space or Key.Up or Key.Down or Key.Left or Key.Right=>key.ToString(),
                 _=>""};
-            if(token!="")Capture(token);else MessageBox.Show(page,"Touche indisponible. Échap pour annuler.");
+            if(token!="")Capture(token);else LauncherDialog.ShowPrompt(page,"Touche indisponible. Échap pour annuler.");
         };
         page.PreviewMouseDown+=(_,ev)=>{if(pending!=null){ev.Handled=true;Capture(ev.ChangedButton switch{
             MouseButton.Left=>"Mouse1",MouseButton.Right=>"Mouse2",MouseButton.Middle=>"Mouse3",MouseButton.XButton1=>"Mouse4",_=>"Mouse5"});}};

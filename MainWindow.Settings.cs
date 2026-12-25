@@ -27,7 +27,7 @@ public partial class MainWindow
 
     private void SelectSettingsTab(int selected)
     {
-        string[] labels = ["Graphismes", "Shaders et mémoire", "Mods et radio", "Contenus possédés", "Sauvegardes", "Dossiers et stockage"];
+        string[] labels = ["Graphismes", "Shaders et mémoire", "Mods", "Radio", "Contenus possédés", "Sauvegardes", "Dossiers et stockage"];
         SettingTabs.Children.Clear();
         SettingRows.Children.Clear();
         SettingScroll.ScrollToTop();
@@ -42,6 +42,7 @@ public partial class MainWindow
         }
         void Caption(string text) => SettingRows.Children.Add(new TextBlock { Text=text,
             Foreground=System.Windows.Media.Brushes.MistyRose, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,5,0,10) });
+        if(selected==3) { ShowRadio(MusicApps.Installed); return; }
         if (selected==1)
         {
             Caption("Le premier lancement prépare les shaders et les pipelines disponibles pour ta carte. Tu peux relancer cette étape sans ouvrir le jeu. Les caches existants sont conservés.");
@@ -53,16 +54,11 @@ public partial class MainWindow
         foreach (var item in MoreButton.ContextMenu.Items.OfType<MenuItem>())
         {
             int group=item.Tag switch {
-                "LargePages"=>1, "Menyoo" or "ViEmotes" or "CarLogos" or "MusicRadio"=>2,
-                "VintagePack" or "UltimatePack"=>3, _ when item.IsCheckable=>0,
-                _=>Grid.GetRow(item)<5 ? 4 : 5 };
+                "LargePages"=>1, "Menyoo" or "ViEmotes" or "CarLogos"=>2, "MusicRadio"=>3,
+                "VintagePack" or "UltimatePack"=>4, _ when item.IsCheckable=>0,
+                _=>Grid.GetRow(item)<5 ? 5 : 6 };
             if (group!=selected || item.Visibility!=Visibility.Visible) continue;
-            if (item.Tag is "MusicRadio")
-            {
-                Caption("Radio musicale");
-                foreach (MenuItem service in item.Items) Switch(service);
-            }
-            else if (item.IsCheckable) Switch(item);
+            if (item.IsCheckable) Switch(item);
             else
             {
                 var button=new Button { Content=item.Header, ToolTip=item.ToolTip, Margin=new Thickness(0,2,0,4),
@@ -71,7 +67,8 @@ public partial class MainWindow
                 SettingRows.Children.Add(button);
             }
         }
-        if (selected==0) Caption("Les filtres SDR sont exclusifs. Désactive le filtre sélectionné pour retrouver les couleurs d’origine.");
+        if (selected==0) Caption("Un seul mode de couleurs à la fois. Désactive-le pour retrouver les couleurs d’origine.");
+        if (selected==1 && PageStatus.Visibility==Visibility.Visible) Caption(PageStatus.Text);
         void Switch(MenuItem item)
         {
             var control=new CheckBox { Content=item.Header, Tag=item.Tag, Style=(Style)FindResource("PinkSwitch"),

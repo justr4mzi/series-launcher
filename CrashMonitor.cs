@@ -88,7 +88,7 @@ internal static class CrashMonitor
         try
         {
             var assembly = Assembly.GetExecutingAssembly();
-            string engine = gpu.Vendor == 0x8086 ? "intel" : gpu.Engine;
+            string engine = gpu.Engine;
             using Stream? package = assembly.GetManifestResourceStream(engine + ".zip");
             if (package is null || !InstallObserver(assembly)) return null;
             string packageHash = LauncherFiles.PackageHash(engine, package);
@@ -102,7 +102,6 @@ internal static class CrashMonitor
             string engineCommit = engine switch
             {
                 "amd" => "7cc1cdba2bfc5f5f7719afa2be60ef01e567c76f", // AMD 2305 source manifest
-                "intel" => "926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf",
                 _ => LauncherFiles.NvidiaRevision
             };
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch

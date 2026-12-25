@@ -81,7 +81,7 @@ internal static class ShaderPreparation
         // Keep 5.0.2 translation IDs. The new GeForce catalog changes only its
         // preparation marker, never the existing shader or pipeline cache.
         long shaderBuild=gpu.Vendor switch {
-            0x1002=>34_209_792, 0x10de=>40_490_496, 0x8086=>30_303_744,
+            0x1002=>34_209_792, 0x10de=>40_490_496,
             _=>new FileInfo(launch.FileName).Length
         };
         string identity=string.Join("|",gpu.ModelKey,gpu.DriverVersion,config.SeriesX,config.MaximumQuality,

@@ -34,7 +34,7 @@ internal static class DesktopShortcut
             string question = move
                 ? "Mettre un raccourci sur le Bureau ? Le lanceur sera déplacé dans ton dossier d’applications local, puis rouvert depuis cet emplacement."
                 : "Créer un raccourci sur le Bureau pour ouvrir ce lanceur ?";
-            if (MessageBox.Show(question, Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            if (LauncherDialog.ShowPrompt(question, Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
                 Directory.CreateDirectory(LauncherFiles.Root);
                 File.WriteAllText(Dismissal, "");
@@ -55,7 +55,7 @@ internal static class DesktopShortcut
         }
         catch (Exception ex) when (LocalFailure(ex))
         {
-            MessageBox.Show("Le déplacement ou le raccourci n’a pas pu être terminé. L’EXE d’origine a été conservé.", Title);
+            LauncherDialog.ShowPrompt("Le déplacement ou le raccourci n’a pas pu être terminé. L’EXE d’origine a été conservé.", Title);
             return false;
         }
     }
@@ -73,7 +73,7 @@ internal static class DesktopShortcut
         }
         catch (Exception ex) when (LocalFailure(ex))
         {
-            MessageBox.Show("Le raccourci fonctionne. L’ancien EXE n’a pas pu être retiré du Bureau.", Title);
+            LauncherDialog.ShowPrompt("Le raccourci fonctionne. L’ancien EXE n’a pas pu être retiré du Bureau.", Title);
         }
     }
 

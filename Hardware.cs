@@ -7,8 +7,8 @@ namespace LeonidaLauncher;
 
 internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint Subsystem, string Name, ulong DedicatedVideoBytes)
 {
-    public string Engine => Vendor == 0x1002 ? "amd" : "nvidia";
-    public string Brand => Vendor switch { 0x1002 => "AMD", 0x8086 => "Intel", _ => "NVIDIA" };
+    public string Engine => Vendor switch { 0x1002 => "amd", 0x10de => "nvidia", _ => throw new NotSupportedException() };
+    public string Brand => Vendor switch { 0x1002 => "AMD", _ => "NVIDIA" };
     public string? DriverVersion { get; init; }
     public bool IsRtx50 => Vendor == 0x10de && System.Text.RegularExpressions.Regex.IsMatch(Name, @"\bGeForce\s+RTX\s+50[0-9]{2}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     public string ModelKey => $"{Vendor:x}:{Device:x}:{Subsystem:x}:{Name}";
@@ -18,7 +18,7 @@ internal sealed record GraphicsCard(uint Index, uint Vendor, uint Device, uint S
 internal sealed record GraphicsChoice(string Name, GraphicsCard? Card)
 {
     public string Compact => Card is null ? Name :
-        Card.Name.Replace("AMD Radeon ", "").Replace("NVIDIA GeForce ", "").Replace("Intel(R) ", "") +
+        Card.Name.Replace("AMD Radeon ", "").Replace("NVIDIA GeForce ", "") +
         (Name.Contains("(GPU ") ? $" · GPU {Card.Index}" : "");
     public override string ToString() => Name;
 }
@@ -355,7 +355,7 @@ internal static class Hardware
                 {
                     // IDXGIAdapter1::GetDesc1.
                     if (Method<GetDescription>(adapter, 10)(adapter, out var desc) >= 0 &&
-                        (desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de or 0x8086)
+                        (desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de)
                         result.Add(new GraphicsCard(index, desc.Vendor, desc.Device, desc.Subsystem, desc.Name.Trim(), (ulong)desc.DedicatedVideo)
                             { DriverVersion = DriverPackage(adapter) });
                 }

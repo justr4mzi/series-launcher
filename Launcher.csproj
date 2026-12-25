@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>5.0.3</Version>
+    <Version>5.5.0</Version>
     <!-- Keep the preview below the final release for the Windows updater. -->
     <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
     <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>
@@ -27,12 +27,10 @@
     <Amd2305Bundle Condition="'$(Amd2305Bundle)' == ''">amd2305.zip</Amd2305Bundle>
     <Amd2305Exe Condition="'$(Amd2305Exe)' == ''">obj/native/SeriesNativeX3.exe</Amd2305Exe>
     <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia092.zip</Nvidia092Bundle>
-    <Intel25Bundle Condition="'$(Intel25Bundle)' == ''">intel25.zip</Intel25Bundle>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
     <EmbeddedResource Include="$(Amd2305Bundle)" LogicalName="amd.zip" />
     <EmbeddedResource Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
-    <EmbeddedResource Include="$(Intel25Bundle)" LogicalName="intel.zip" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">
     <EmbeddedResource Include="$(Amd2305Exe)" LogicalName="SeriesNativeX3.exe" />
@@ -52,6 +50,7 @@
   </Target>
   <ItemGroup>
     <EmbeddedResource Include="bindings-092.ini" LogicalName="bindings-092.ini" />
+    <EmbeddedResource Include="ambiance_vice_city.asi" LogicalName="ambiance_vice_city.asi" />
     <EmbeddedResource Include="spotify_radio.asi" LogicalName="spotify_radio.asi" />
     <Compile Remove="observer\**\*.cs" />
     <Compile Remove="tests\**\*.cs" />

@@ -356,20 +356,20 @@ internal static class LauncherUpdate
             Version current = VersionOf(target);
             if (next <= current)
             {
-                MessageBox.Show($"Ce lanceur est déjà à jour ({current.ToString(3)}).", Title);
+                LauncherDialog.ShowPrompt($"Ce lanceur est déjà à jour ({current.ToString(3)}).", Title);
                 return null;
             }
 
-            if (MessageBox.Show($"Passer de la version {current.ToString(3)} à {next.ToString(3)} ?\n\nLes réglages, sauvegardes et caches restent à leur emplacement.",
+            if (LauncherDialog.ShowPrompt($"Passer de la version {current.ToString(3)} à {next.ToString(3)} ?\n\nLes réglages, sauvegardes et caches restent à leur emplacement.",
                     Title, MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return null;
 
             await Task.Run(() => Replace(source, target));
             return target;
         }
-        catch (InvalidOperationException e) { MessageBox.Show(e.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
+        catch (InvalidOperationException e) { LauncherDialog.ShowPrompt(e.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            MessageBox.Show("Impossible d’appliquer la mise à jour. Ferme l’ancien lanceur et vérifie que son dossier est accessible en écriture.", Title);
+            LauncherDialog.ShowPrompt("Impossible d’appliquer la mise à jour. Ferme l’ancien lanceur et vérifie que son dossier est accessible en écriture.", Title);
         }
         return null;
     }

@@ -10,25 +10,38 @@
         <shell:WindowChrome CaptionHeight="43" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0" />
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
-        <Style TargetType="Button">
-            <Setter Property="Foreground" Value="#FFF5FC" />
-            <Setter Property="Background" Value="#26202D" />
-            <Setter Property="BorderBrush" Value="#4C3653" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="14,8" />
-            <Setter Property="Cursor" Value="Hand" />
+        <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="DialogTheme.xaml"/>
+            <ResourceDictionary Source="RadioLogos.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
+        <Style x:Key="MusicCard" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="#FFF5FC"/>
+            <Setter Property="Margin" Value="3"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Shape" Background="{TemplateBinding Background}" CornerRadius="8"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Tile" CornerRadius="12" Background="#291D2C" BorderBrush="#59415B" BorderThickness="2" Padding="12,9">
+                            <Grid>
+                                <ContentPresenter/>
+                                <Border x:Name="Mark" Background="Transparent" BorderBrush="#A38B9F" BorderThickness="1" CornerRadius="10"
+                                        Width="20" Height="20" HorizontalAlignment="Right" VerticalAlignment="Top">
+                                    <Path x:Name="Tick" Visibility="Hidden" Stroke="#381123" StrokeThickness="2" Data="M0,4 L4,8 11,0"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Shape" Property="Opacity" Value="0.84" /></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Shape" Property="Opacity" Value="0.68" /></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Shape" Property="Opacity" Value="0.45" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Shape" Property="BorderBrush" Value="#F7DEFB" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="Background" Value="#3D273C"/></Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="#492138"/>
+                                <Setter TargetName="Tile" Property="BorderBrush" Value="#FF90C0"/>
+                                <Setter TargetName="Mark" Property="Background" Value="#FF90C0"/>
+                                <Setter TargetName="Mark" Property="BorderBrush" Value="#FF90C0"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#FFF1FA"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -198,33 +211,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="Dialog" TargetType="Border">
-            <Setter Property="Width" Value="480"/>
-            <Setter Property="Padding" Value="24,22"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="CornerRadius" Value="17"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="BorderBrush" Value="#66FFC5E2"/>
-            <Setter Property="Background">
-                <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint=".8,1">
-                        <GradientStop Color="#281725" Offset="0"/>
-                        <GradientStop Color="#160E1B" Offset=".85"/>
-                    </LinearGradientBrush>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="DialogTitle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="21"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="#FFACCF"/>
-        </Style>
-        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#FF90C0"/>
-            <Setter Property="Foreground" Value="#381123"/>
-            <Setter Property="BorderBrush" Value="#FFACCF"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
+        </ResourceDictionary>
     </Window.Resources>
     <Grid ClipToBounds="True">
         <Canvas ClipToBounds="True" IsHitTestVisible="False" SizeChanged="TrailerViewportChanged">
@@ -264,6 +251,8 @@
                           <Button x:Name="ChooseGame" Content="J’ai déjà le jeu / Reprendre…" Click="BrowseGame" HorizontalAlignment="Center" Margin="0,8,0,0" />
                         <TextBlock x:Name="GameFolderError" Foreground="#F4BCD4" TextAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
+                     <TextBlock x:Name="PageStatus" Foreground="#FFE3AC" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed"/>
+                     <TextBlock x:Name="ColourStatus" Foreground="#FFE3AC" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed"/>
                      <TextBlock x:Name="Status" MinHeight="54" Foreground="#F4D6EF" TextAlignment="Center" TextWrapping="Wrap" Margin="6,14,6,0" />
                      <StackPanel x:Name="MemoryWarning" Visibility="Collapsed" Margin="10,4">
                          <TextBlock x:Name="MemoryAdvice" Foreground="#FFE3AC" TextWrapping="Wrap" TextAlignment="Center" />
@@ -551,14 +540,14 @@
                                     </ControlTemplate>
                                 </ContextMenu.Template>
                                 <Separator Grid.Row="0" Style="{StaticResource MenuSection}" Tag="&#xE7F4;" AutomationProperties.Name="Graphismes" />
-                                <MenuItem Grid.Row="1" Header="Vice City Neon (couleurs vives)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
-                                             ToolTipService.ShowOnDisabled="True"
-                                             ToolTip="AMD et NVIDIA · Couleurs plus intenses en SDR. Décoche pour revenir au rendu d’origine." />
-                                <MenuItem Grid.Row="2" Header="Vice Nights (rose et violet)" Tag="ViceNights" IsCheckable="True" Click="ToggleVivid"
-                                          ToolTipService.ShowOnDisabled="True" ToolTip="AMD et NVIDIA · Reflets roses et violets en SDR. Décoche pour retrouver les couleurs d’origine." />
-                                <MenuItem Grid.Row="3" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
+                                <MenuItem Grid.Row="1" Header="Vice Nights (violet, la nuit)" Tag="ViceNights" IsCheckable="True" Click="ToggleVivid"
+                                          ToolTip="Une lumière violette la nuit, sans modifier la mini-carte." />
+                                <MenuItem Grid.Row="2" Header="Vice City Neon (couleurs éclatantes)" Tag="ViceNeon" IsCheckable="True" Click="ToggleVivid"
+                                          ToolTip="Des couleurs éclatantes dans le jeu, sans modifier les menus." />
+                                <MenuItem Grid.Row="3" Header="Vice Hybride (néon le jour, violet la nuit)" Tag="ViceHybrid" IsCheckable="True" Click="ToggleVivid"
+                                          ToolTip="Passe automatiquement du néon au violet à la tombée de la nuit." />
+                                <MenuItem Grid.Row="4" Header="Distance d’affichage 150 %" Tag="Distance" IsCheckable="True" Click="ToggleDistance"
                                             ToolTipService.ShowOnDisabled="True" ToolTip="Objets et herbe à 150 % de la distance d’origine. Sur AMD, cocher cette case maintient aussi la distance après le chargement. Le profil Maximal inclut ce maintien." />
-                                <MenuItem Grid.Row="4" Header="Shaders Radeon réécrits (essai)" Tag="RadeonShaders" IsCheckable="True" Click="ToggleEngineOption" />
                                 <Separator Grid.Row="6" Style="{StaticResource MenuSection}" Tag="&#xE7FC;" AutomationProperties.Name="Mods" />
                                 <MenuItem Grid.Row="7" Header="Menyoo DX12 3.3.4 (F7)" Tag="Menyoo" IsCheckable="True" Click="ToggleMod" />
                                 <MenuItem Grid.Row="8" Header="VI Emotes (B / croix gauche)" Tag="ViEmotes" IsCheckable="True" Click="ToggleMod"
@@ -604,7 +593,7 @@
              </DockPanel>
          </Grid>
          <Grid x:Name="SettingsOverlay" Visibility="Collapsed" Background="#C4090710" PreviewKeyDown="SettingsKey" KeyboardNavigation.TabNavigation="Cycle">
-             <Border Style="{StaticResource Dialog}" Width="700" Height="420" Padding="24,18">
+             <Border Style="{StaticResource Dialog}" Width="736" Height="498" Padding="24,18">
                  <DockPanel>
                      <DockPanel DockPanel.Dock="Top" Margin="0,0,0,18">
                          <Button x:Name="CloseSettings" DockPanel.Dock="Right" Content="Fermer" Click="HideSettings"/>

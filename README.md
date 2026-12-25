@@ -2,6 +2,16 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 5.5.0
+
+**Carte graphique AMD ou NVIDIA requise.** Les processeurs Intel restent pris en charge. Avec une Radeon, le processeur doit prendre en charge x86-64-v3. Si ta seule carte graphique est une Intel, garde la [5.0.3](https://github.com/justr4mzi/series-launcher/releases/tag/v5.0.3).
+
+[Télécharger le lanceur](https://github.com/justr4mzi/series-launcher/releases/download/v5.5.0/Grand.Theft.Auto.VI.exe) · [Notes de version](RELEASE_NOTES_v5.5.0.md). Depuis la 5.0.3, le bouton de mise à jour propose le correctif différentiel.
+
+Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride sur AMD ou NVIDIA. Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer. Radio 7 permet aussi de retrouver les titres likés avec Spotify officiel. Les grandes pages mémoire restent facultatives.
+
+Les moteurs sont issus de larp, VODKA et VODKA-RDNA. La mention « by justr4mzi » identifie cette distribution. Le partage de mémoire sur AMD vient de [xSavunBeyHD, vodka-rdna #35](https://github.com/VGLALALA/vodka-rdna/pull/35) (GPL-3.0-or-later). Les archives de la version contiennent les sources des moteurs et des deux plugins, avec leurs licences et crédits.
+
 ## Series Launcher 5.0.3
 
 [Notes de la 5.0.3](RELEASE_NOTES_v5.0.3.md) · Radio 6, filtrage des commandes manette pendant l’utilisation de la radio et préparation des combinaisons graphiques sur GeForce avant le lancement du jeu.

@@ -1,5 +1,18 @@
 # Construire et publier une version
 
+## Assemblage 5.5.0
+
+Partir du tag `v5.5.0` et des deux archives moteur AMD et NVIDIA de cette version. Suivre leurs instructions de compilation et conserver les catalogues, shaders de remplacement et identifiants de compatibilité de la 5.0.3. Vérifier les exports `series_pad_read` et `series_pad_hold`. Le correctif AMD de [xSavunBeyHD, PR 35](https://github.com/VGLALALA/vodka-rdna/pull/35), GPL-3.0-or-later, est déjà appliqué dans `poolheap.rs` et `pipeline/manifest.rs`.
+
+Intégrer tels quels les deux ASI à la racine du projet. Vérifier avant et après publication :
+
+| Fichier | Octets | SHA-256 | Sources |
+|---|---:|---|---|
+| `ambiance_vice_city.asi` | 161 280 | `2951a9ffc9c2f57654a0a8643e393b881c360bfcfa9cc480113ca0c01c5f11c0` | `ambiance-vice-city-sources.zip` (GPL-3.0-or-later) |
+| `spotify_radio.asi` | 3 604 480 | `3a92de640472b68e8b0b5af8f2538e9fb9509cf727af3d1bef0a2eeaa3a954aa` | `spotify-radio-sources.zip` |
+
+VISE 0.9.5 est installé à la demande. Le profil réservé aux couleurs est distinct du profil radio. Vérifier `plugins/ambiance_vice_city.ini` : `mode=0` (origine), `1` (Nights), `2` (Neon), `3` (Hybride). Pour le correctif différentiel, utiliser l’EXE public 5.0.3 comme base et vérifier la reconstruction intégrale avec `tests/update`.
+
 ## Assemblage 5.0.3
 
 Utiliser les sources 5.0.3 des trois moteurs. Pour AMD et NVIDIA, conserver dans chaque ZIP le dossier `pipelines-list` du paquet AMD 5.0.2 (`created-pipelines.bin` et `quad-pipelines.txt`). Il contient les descriptions de rendu communes, sans les shaders du jeu ni les résultats compilés du pilote. Pour tester la lecture avec le moteur NVIDIA, définir `SERIES_CATALOG_TEST` sur ce dossier puis exécuter `cargo test --release --locked -p larp-gpu --lib series_catalog`.
