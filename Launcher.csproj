@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>5.0.2</Version>
+    <Version>5.0.3</Version>
     <!-- Keep the preview below the final release for the Windows updater. -->
     <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
     <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>

@@ -273,6 +273,13 @@ internal static class LauncherFiles
                 zip.Position = 0;
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(staged);
+                if (profile.EndsWith("-radio-vise-0.9.5",StringComparison.Ordinal) && File.Exists(marker))
+                {
+                    string old=File.ReadAllText(marker).Trim();
+                    if (old.StartsWith(profile+"-",StringComparison.Ordinal) && old==Path.GetFileName(old) &&
+                        !old.Contains(':') && old!=Path.GetFileName(bin))
+                        MusicRadio.CopySettings(Path.Combine(Engines,old),staged);
+                }
                 if (!File.Exists(Path.Combine(staged, executable)))
                     throw new InvalidDataException("Le paquet moteur est incomplet.");
                 try { RetryEngineMove(() => Directory.Move(staged, bin)); }

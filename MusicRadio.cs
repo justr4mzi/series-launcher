@@ -10,7 +10,48 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625";
+    private const string Plugin="d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61";
+    private const long PluginSize=3_598_848;
+    private static readonly HashSet<string> PreviousPlugins=new(StringComparer.OrdinalIgnoreCase)
+    {
+        "75e1ca86d10860e994cf9330bf6b642144771536bec61937aee4cfc3a7c29ac5",
+        "cbb2a6d53fc6b96fcb63355901225c722a95385e39ca171737673db30453ce3e",
+        "623a6517dd64b68cb0c02bb27e9b189de9b4e121c594021ab56520b9beef5e20",
+        "965c7286c20bbb10079af7cdd5abe197efd881ef817a622fdf1aaf581d534085",
+        "dbac107c89b1b29a8a02491d512eefbaef5f1b1c3fcead47752ed31c410d72af",
+        "4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625"
+    };
+
+    // Engine packages get a new directory. Keep the original profile untouched.
+    internal static void CopySettings(string previous, string staged)
+    {
+        string plugins=Path.Combine(previous,"plugins");
+        string ini=Path.Combine(plugins,"spotify_radio.ini");
+        string asi=Path.Combine(plugins,"spotify_radio.asi");
+        if (!File.Exists(ini) || !File.Exists(asi)) return;
+        foreach (var path in new[]{previous,plugins,ini,asi})
+            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) return;
+        using var stream=File.OpenRead(asi);
+        string sha=Convert.ToHexString(SHA256.HashData(stream));
+        if (!PreviousPlugins.Contains(sha) && !sha.Equals(Plugin,StringComparison.OrdinalIgnoreCase)) return;
+        string dest=Directory.CreateDirectory(Path.Combine(staged,"plugins")).FullName;
+        File.Copy(ini,Path.Combine(dest,"spotify_radio.ini"));
+        string data=Path.Combine(plugins,"spotify_radio");
+        if (Directory.Exists(data) && !File.GetAttributes(data).HasFlag(FileAttributes.ReparsePoint))
+            CopyData(new DirectoryInfo(data),Path.Combine(dest,"spotify_radio"));
+
+        static void CopyData(DirectoryInfo source,string target)
+        {
+            Directory.CreateDirectory(target);
+            foreach (var item in source.EnumerateFileSystemInfos())
+            {
+                if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                string path=Path.Combine(target,item.Name);
+                if (item is DirectoryInfo child) CopyData(child,path);
+                else File.Copy(item.FullName,path);
+            }
+        }
+    }
     private static readonly ModArchive Archive=new("VISE 0.9.5",
         $"https://github.com/letilav0/VISE/releases/download/v0.9.5/{Bundle}.zip",
         15_887_554,"d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e");
@@ -56,14 +97,14 @@ internal static class MusicRadio
         string plugins=Path.Combine(bin,"plugins");
         Directory.CreateDirectory(plugins);
         string target=Path.Combine(plugins,"spotify_radio.asi");
-        if(!Verified(target,Plugin))
+        if(!File.Exists(target) || new FileInfo(target).Length!=PluginSize || !Verified(target,Plugin))
         {
             using var source=typeof(MusicRadio).Assembly.GetManifestResourceStream("spotify_radio.asi")
                 ?? throw new InvalidDataException("Plugin radio absent.");
             string stage=target+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
                 using(var file=File.Create(stage))await source.CopyToAsync(file);
-                if(!Verified(stage,Plugin))throw new InvalidDataException("Empreinte du plugin radio incorrecte.");
+                if(new FileInfo(stage).Length!=PluginSize || !Verified(stage,Plugin))throw new InvalidDataException("Empreinte du plugin radio incorrecte.");
                 File.Move(stage,target,true);
             }finally{File.Delete(stage);}
         }

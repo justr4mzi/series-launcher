@@ -2,6 +2,12 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 5.0.3
+
+[Notes de la 5.0.3](RELEASE_NOTES_v5.0.3.md) · Radio 6, filtrage des commandes manette pendant l’utilisation de la radio et préparation des combinaisons graphiques sur GeForce avant le lancement du jeu.
+
+Depuis la 5.0.2, utilise le bouton de mise à jour du lanceur pour télécharger le correctif de 74,52 Mo. Pour une première installation, télécharge [le lanceur complet](https://github.com/justr4mzi/series-launcher/releases/download/v5.0.3/Grand.Theft.Auto.VI.exe).
+
 ## Series Launcher 5.0.2
 
 [Notes de la 5.0.2](RELEASE_NOTES_v5.0.2.md) · Précompilation hors jeu, panneau Paramètres et mises à jour différentielles. Depuis la 5.0.1, le [correctif Windows](https://github.com/justr4mzi/series-launcher/releases/download/v5.0.2/SeriesLauncher-5.0.1-to-5.0.2.exe) crée une nouvelle copie du lanceur.

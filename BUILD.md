@@ -1,10 +1,16 @@
 # Construire et publier une version
 
+## Assemblage 5.0.3
+
+Utiliser les sources 5.0.3 des trois moteurs. Pour AMD et NVIDIA, conserver dans chaque ZIP le dossier `pipelines-list` du paquet AMD 5.0.2 (`created-pipelines.bin` et `quad-pipelines.txt`). Il contient les descriptions de rendu communes, sans les shaders du jeu ni les résultats compilés du pilote. Pour tester la lecture avec le moteur NVIDIA, définir `SERIES_CATALOG_TEST` sur ce dossier puis exécuter `cargo test --release --locked -p larp-gpu --lib series_catalog`.
+
+Sur NVIDIA, le lanceur passe `LARP_SERIES_GRAPHICS_CATALOG` uniquement à `prepare-shaders --pipelines`. La préparation conserve les traductions existantes et ajoute une passe de création des combinaisons graphiques sur le matériel local. Le changement de catalogue invalide le marqueur de préparation de la 5.0.2 pour ce profil.
+
+Le fichier `spotify_radio.asi` fourni fait 3 598 848 octets (SHA-256 `d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61`). Les sources et la licence figurent dans `spotify-radio-sources.zip`. Les moteurs AMD, NVIDIA et Intel doivent chacun exporter `series_pad_read` et `series_pad_hold`.
+
 ## Series Launcher 5.0.0
 
 Utiliser le tag `v5.0.0`, les trois archives de moteurs de cette version et leurs instructions `BUILD.txt` ou `SERIES-BUILD.txt`. La procédure d’assemblage reste celle de la 4.0.0. Les neuf shaders Radeon facultatifs sont intégrés dans le binaire AMD. Conserver les six fichiers `shaders/series-481` et le contenu du dossier `shader-replace` de la distribution. Les identifiants de compatibilité des pipelines ne s’appliquent qu’aux sources et dépendances correspondantes. Retirer ces identifiants pour une version modifiant les entrées graphiques.
-
-Le fichier `spotify_radio.asi` fourni fait 3 574 272 octets (SHA-256 `4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625`). Les sources et la licence figurent dans `spotify-radio-sources.zip`.
 
 ## Series Launcher 4.1.0
 
