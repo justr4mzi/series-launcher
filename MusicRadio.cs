@@ -10,9 +10,9 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
     private const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
-    private const string Plugin="3a92de640472b68e8b0b5af8f2538e9fb9509cf727af3d1bef0a2eeaa3a954aa";
-    private const long PluginSize=3_604_480;
-    private const string Ambiance="2951a9ffc9c2f57654a0a8643e393b881c360bfcfa9cc480113ca0c01c5f11c0";
+    private const string Plugin="57596688d01853dd4a9a96a92048b8145a34b161be2e8239ef188c0066d0671d";
+    private const long PluginSize=3_607_040;
+    private const string Ambiance="c1e7650e0f582a8b380bc43b786cca729e7a701c15cd4e63620750887686414f";
     private static readonly HashSet<string> PreviousPlugins=new(StringComparer.OrdinalIgnoreCase)
     {
         "75e1ca86d10860e994cf9330bf6b642144771536bec61937aee4cfc3a7c29ac5",
@@ -21,7 +21,8 @@ internal static class MusicRadio
         "965c7286c20bbb10079af7cdd5abe197efd881ef817a622fdf1aaf581d534085",
         "dbac107c89b1b29a8a02491d512eefbaef5f1b1c3fcead47752ed31c410d72af",
         "4808c87be8e43c1f5d5d26f86031739e8bade2496e5fad5dae04a2bbddce6625",
-        "d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61"
+        "d0add66db053c8a12e7193f29c1893ced039e5d4d376769a01aa59b6c8c95a61",
+        "3a92de640472b68e8b0b5af8f2538e9fb9509cf727af3d1bef0a2eeaa3a954aa"
     };
 
     // Engine packages get a new directory. Keep the original profile untouched.
@@ -122,7 +123,7 @@ internal static class MusicRadio
         string plugins=Path.Combine(bin,"plugins");
         string colourIni=Path.Combine(plugins,"ambiance_vice_city.ini");
         if(mode!=0 || service!="") await PrepareVise(bin,progress);
-        if(mode!=0) await InstallPlugin(plugins,"ambiance_vice_city.asi",161_280,Ambiance);
+        if(mode!=0) await InstallPlugin(plugins,"ambiance_vice_city.asi",161_792,Ambiance);
         if(mode!=0 || File.Exists(colourIni)) Ini45.Save(colourIni,$"mode={mode}\r\n");
         if(service=="") return; // Dedicated colour profile never receives the radio ASI.
         await InstallPlugin(plugins,"spotify_radio.asi",PluginSize,Plugin);

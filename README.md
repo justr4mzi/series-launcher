@@ -2,15 +2,21 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
-## Series Launcher 5.5.0
+## Series Launcher 5.5.1
 
 **Carte graphique AMD ou NVIDIA requise.** Les processeurs Intel restent pris en charge. Avec une Radeon, le processeur doit prendre en charge x86-64-v3. Si ta seule carte graphique est une Intel, garde la [5.0.3](https://github.com/justr4mzi/series-launcher/releases/tag/v5.0.3).
 
-[Télécharger le lanceur](https://github.com/justr4mzi/series-launcher/releases/download/v5.5.0/Grand.Theft.Auto.VI.exe) · [Notes de version](RELEASE_NOTES_v5.5.0.md). Depuis la 5.0.3, le bouton de mise à jour propose le correctif différentiel.
+[Télécharger le lanceur](https://github.com/justr4mzi/series-launcher/releases/download/v5.5.1/Grand.Theft.Auto.VI.exe) · [Notes de version](RELEASE_NOTES_v5.5.1.md). Depuis la 5.5.0, le bouton de mise à jour propose le correctif différentiel.
 
-Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride sur AMD ou NVIDIA. Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer. Radio 7 permet aussi de retrouver les titres likés avec Spotify officiel. Les grandes pages mémoire restent facultatives.
+Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride. La deuxième version des couleurs réduit le jaune au coucher du soleil et atténue les halos des phares et des lampadaires.
+
+Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer. Avec **Radio 8**, la rangée des stations reste visible quand tu relâches la croix gauche si le panneau musical est ouvert. Utilise le joystick droit pour changer de station et les flèches pour naviguer dans l’application. Les titres likés sont accessibles avec Spotify officiel.
 
 Les moteurs sont issus de larp, VODKA et VODKA-RDNA. La mention « by justr4mzi » identifie cette distribution. Le partage de mémoire sur AMD vient de [xSavunBeyHD, vodka-rdna #35](https://github.com/VGLALALA/vodka-rdna/pull/35) (GPL-3.0-or-later). Les archives de la version contiennent les sources des moteurs et des deux plugins, avec leurs licences et crédits.
+
+## Series Launcher 5.5.0
+
+[Notes de la 5.5.0](RELEASE_NOTES_v5.5.0.md) · Trois modes de couleurs, Radio 7, grandes pages mémoire facultatives et optimisations Radeon.
 
 ## Series Launcher 5.0.3
 
