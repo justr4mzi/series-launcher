@@ -61,7 +61,7 @@ Write("../updates/opti-f6-old/extra.dll");
 Write("../updates/VI-Emotes-v1.0.zip");
 keep.Add(Write("../updates/VI-Emotes-v1.1.zip"));
 Write("../crash-reports/SeriesLauncher.CrashObserver-v5.5.1.exe");
-keep.Add(Write("../crash-reports/SeriesLauncher.CrashObserver-v6.0.0.exe"));
+keep.Add(Write("../crash-reports/SeriesLauncher.CrashObserver-v6.0.1.exe"));
 Check(Remove(Scan()).Removed==8 && keep.All(File.Exists),"modern cleanup");
 string packs="amd-hustler-beta7/pack/"+new string('A',32)+"/render-";
 foreach(var stem in new[]{"beta7","series-2","series-3"})

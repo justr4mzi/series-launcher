@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.0.1
+
+**Correctif AMD** : si la préparation refuse l’archive CoinToss, installe la 6.0.1 et clique sur **Jouer**. Les deux fichiers de rendu sont vérifiés individuellement. Les fichiers déjà valides sont conservés. [Notes de version](RELEASE_NOTES_v6.0.1.md).
+
 ## Series Launcher 6.0.0
 
 Moteurs fournis : Hustler AMD (crédits : Bogdy 3.2.0 Deluxe) et NVIDIA (Tequila et Darner). [Notes de version et comparatif historique](RELEASE_NOTES_v6.0.0.md).

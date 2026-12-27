@@ -1,6 +1,8 @@
 # Construire et publier une version
 
-## Assemblage 6.0.0
+## Assemblage 6.0.1
+
+Les paquets moteur restent ceux de la 6.0.0. Pour les tests CoinToss, passer à `dotnet run --project tests/cointoss -c Release --` le chemin d’un dossier contenant les deux fichiers de base vérifiés. Avec `--live CHEMIN_INEXISTANT`, ce test effectue un téléchargement réel dans un nouveau profil. Ne jamais joindre les fichiers de rendu aux sources ou aux distributions.
 
 Utiliser le SDK .NET 8 x64 sous Windows. Extraire `Hustler-AMD-beta7.1-source.zip` et, à la racine `hustler-amd-beta7.1`, appliquer `git apply --ignore-whitespace -p2 chemin/series-launcher.patch`. Voir les instructions Rust du projet amont. Pour l’assemblage avec les binaires fournis, ne pas recompiler les ASI ni les moteurs.
 
