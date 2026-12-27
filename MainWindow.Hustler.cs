@@ -97,7 +97,8 @@ public partial class MainWindow
                     Close();
                     return;
                 }
-                throw new InvalidOperationException($"Hustler s’est arrêté (0x{code:X8}). Consulte les journaux AMD.");
+                string? failure=await Hustler.LaunchFailure(launch);
+                throw new InvalidOperationException(failure??$"Hustler s’est arrêté (0x{code:X8}). Consulte les journaux AMD.");
             }
         }
         finally

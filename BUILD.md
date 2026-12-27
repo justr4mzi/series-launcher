@@ -1,6 +1,6 @@
 # Construire et publier une version
 
-## Assemblage 6.0.1
+## Assemblage 6.0.2
 
 Les paquets moteur restent ceux de la 6.0.0. Pour les tests CoinToss, passer à `dotnet run --project tests/cointoss -c Release --` le chemin d’un dossier contenant les deux fichiers de base vérifiés. Avec `--live CHEMIN_INEXISTANT`, ce test effectue un téléchargement réel dans un nouveau profil. Ne jamais joindre les fichiers de rendu aux sources ou aux distributions.
 

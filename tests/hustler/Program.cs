@@ -16,6 +16,19 @@ if(Path.GetFileName(Environment.ProcessPath)=="tequila.exe" && Environment.GetEn
 if(Path.GetFileName(Environment.ProcessPath)=="hustler.exe" && Environment.GetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE") is string mock)
 {
     if(args.Length!=0 || Environment.CurrentDirectory!=Path.Combine(mock,"data")) Environment.Exit(8);
+    if(Environment.GetEnvironmentVariable("TEST_AMD_LINE") is string line)
+    {
+        Console.Error.WriteLine(line);
+        Console.Error.WriteLine("engine shutdown");
+        Environment.Exit(1);
+    }
+    if(Environment.GetEnvironmentVariable("TEST_COLLECT") is string shaders)
+    {
+        Console.Error.WriteLine("PC renderer: card family rdna3 maker=0x1002");
+        Console.Error.WriteLine("19039 of the game's own programs are kept");
+        File.WriteAllText(shaders,"test");
+        Environment.Exit(0);
+    }
     Thread.Sleep(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="0"?3000:1100);
     Environment.Exit(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="1"?75:0);
 }
@@ -173,6 +186,47 @@ try
     var files=Directory.GetFiles(Path.Combine(lab.FullName,"crash-reports"));
     Console.WriteLine(string.Join(", ",files.Select(Path.GetFileName)));
     Require(files.Any(f=>f.EndsWith(".exe")) && files.Count(f=>f.EndsWith(".report"))==1,"one real error");
+    const string bar="PC renderer: AMD Radeon RX 7900 XT does not have memory the processor writes in place (is Resizable BAR on in the computer's firmware?)";
+    string shaders=Path.Combine(lab.FullName,"created-shaders.bin");
+    Action<int,string,double?> progress=(_,_,_)=>{};
+    Directory.CreateDirectory(Path.Combine(lab.FullName,"logs"));
+    foreach(var (reason,expected) in new[]{
+        (bar,"Resizable BAR est désactivé sur ce PC. Active-le dans le BIOS (Above 4G Decoding + Re-Size BAR), puis relance."),
+        (bar+" Developer Mode","Mets Windows 11 à jour (24H2 ou plus récent), ou active le Mode développeur de Windows, puis relance. Vérifie aussi que Resizable BAR est activé dans le BIOS."),
+        ("PC renderer: unsupported driver","PC renderer: unsupported driver")})
+    {
+        var start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
+        start.Environment["TEST_AMD_LINE"]="ERROR hustler_pc: the game cannot start: "+reason+"\u001b[0m";
+        try { await (Task<string>)Call("Hustler","RunCollection",start,shaders,progress,CancellationToken.None); throw new Exception("expected failure"); }
+        catch(InvalidOperationException ex) { Require(ex.Message==expected,ex.Message); }
+        start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
+        start.Environment["TEST_AMD_LINE"]="the game cannot start: "+reason;
+        var task=(Task)Call("CrashMonitor","StartGameAsync",start,card,config);
+        await task;
+        var result=task.GetType().GetProperty("Result")!.GetValue(task)!;
+        using var process=(Process?)result.GetType().GetProperty("Process")!.GetValue(result);
+        if(process!=null) await process.WaitForExitAsync();
+        Require(await (Task<string?>)Call("Hustler","LaunchFailure",result)==expected,"observer "+reason);
+        var direct=Call("CrashMonitor","StartDirect",start);
+        using var child=(Process)direct.GetType().GetProperty("Process")!.GetValue(direct)!;
+        await child.WaitForExitAsync();
+        Require(await (Task<string?>)Call("Hustler","LaunchFailure",direct)==expected,"direct "+reason);
+    }
+    var normal=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
+    normal.Environment["TEST_COLLECT"]=shaders;
+    Require(await (Task<string>)Call("Hustler","RunCollection",normal,shaders,progress,CancellationToken.None)=="rdna3","normal collection");
+    Console.WriteLine("AMD: 3 diagnostics (collection, observer and direct), normal collection OK");
     Console.WriteLine($"OK: 36 configurations, 4 familles, {args.Length-1} migrations.");
 }
-finally { lab.Delete(true); }
+finally
+{
+    // The observer can still be writing a report after the engine exits.
+    for(int i=0;;i++)
+    {
+        try { lab.Delete(true); break; }
+        catch(Exception ex) when(i<100 && ex is UnauthorizedAccessException or IOException)
+        {
+            await Task.Delay(150);
+        }
+    }
+}

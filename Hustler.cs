@@ -170,6 +170,73 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
         return m.Success?m.Groups[1].Value:null;
     }
 
+    internal static string? StartFailure(string line)
+    {
+        const string prefix="the game cannot start:";
+        int at=line.IndexOf(prefix,StringComparison.OrdinalIgnoreCase);
+        if(at<0) return null;
+        string reason=Regex.Replace(line[(at+prefix.Length)..],@"\x1b\[[0-9;]*m","").Trim();
+        if(reason.Length==0) return null;
+        if(!reason.Contains("Resizable BAR",StringComparison.OrdinalIgnoreCase)) return reason;
+        return reason.Contains("Developer Mode",StringComparison.OrdinalIgnoreCase)
+            ? "Mets Windows 11 à jour (24H2 ou plus récent), ou active le Mode développeur de Windows, puis relance. Vérifie aussi que Resizable BAR est activé dans le BIOS."
+            : "Resizable BAR est désactivé sur ce PC. Active-le dans le BIOS (Above 4G Decoding + Re-Size BAR), puis relance.";
+    }
+
+    internal static async Task<string?> ReadFailure(StreamReader reader)
+    {
+        string? reason=null;
+        try
+        {
+            while(await reader.ReadLineAsync().ConfigureAwait(false) is string line)
+                reason=StartFailure(line)??reason;
+        }
+        catch(IOException) { }
+        catch(ObjectDisposedException) { }
+        return reason;
+    }
+
+    internal static async Task<string?> LaunchFailure(GameLaunchResult result)
+    {
+        if(result.DirectFailure!=null) return await result.DirectFailure;
+        if(result.LogPath==null) return null;
+        // Only this launch's log. The observer closes its writer after draining stderr.
+        for(int i=0;i<45;i++)
+        {
+            try
+            {
+                using var reader=new StreamReader(new FileStream(result.LogPath,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true));
+                return await ReadFailure(reader);
+            }
+            catch(IOException) { await Task.Delay(50); }
+            catch(UnauthorizedAccessException) { break; }
+        }
+        return null;
+    }
+
+    internal static async Task<string> RunCollection(ProcessStartInfo p,string shaders,Action<int,string,double?> progress,CancellationToken token)
+    {
+        string card="amd";
+        bool complete=false;
+        string? failure=null;
+        progress(1,"Charge ta partie dans la petite fenêtre. Elle se fermera après la collecte.",null);
+        int exit=await Run(p,Path.Combine(LauncherFiles.Logs,"collect.log"),s=>{
+            failure=StartFailure(s)??failure;
+            card=Family(s)??card;
+            var count=Regex.Match(s,@"(\d+) of the game's own programs are kept");
+            if(s.Contains("the game ends:") && s.Contains("LARP_PC_RENDER_KEEP_QUIT")) complete=true;
+            if(count.Success && int.TryParse(count.Groups[1].Value,out int n))
+            {
+                complete|=n>=19000;
+                progress(1,$"Collecte · {n:N0} / 19 000 programmes",Math.Min(100,n/190d));
+            }
+        },token);
+        token.ThrowIfCancellationRequested();
+        if(exit!=0 || !complete || !Has(shaders))
+            throw new InvalidOperationException(failure??$"Collecte interrompue ({exit}). Relance et charge ta partie.");
+        return card;
+    }
+
     internal async Task<bool> Prepare(CancellationToken token)
     {
         string bin=Path.GetDirectoryName(launch.FileName)!;
@@ -206,20 +273,7 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
             {
                 CopyData(data,token);
                 var p=Collect(launch,clean,data,collect,original);
-                bool complete=false;
-                report(1,"Charge ta partie dans la petite fenêtre. Elle se fermera après la collecte.",null);
-                int exit=await Run(p,Path.Combine(LauncherFiles.Logs,"collect.log"),s=>{
-                    card=Family(s)??card;
-                    var count=Regex.Match(s,@"(\d+) of the game's own programs are kept");
-                    if(s.Contains("the game ends:") && s.Contains("LARP_PC_RENDER_KEEP_QUIT")) complete=true;
-                    if(count.Success && int.TryParse(count.Groups[1].Value,out int n))
-                    {
-                        complete|=n>=19000;
-                        report(1,$"Collecte · {n:N0} / 19 000 programmes",Math.Min(100,n/190d));
-                    }
-                },token);
-                token.ThrowIfCancellationRequested();
-                if(exit!=0 || !complete || !Has(shaders)) throw new IOException($"Collecte interrompue ({exit}). Relance et charge ta partie.");
+                card=await RunCollection(p,shaders,report,token);
                 Write(saved,card);
             }
             finally { if(Directory.Exists(data)) Directory.Delete(data,true); }

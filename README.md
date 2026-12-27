@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.0.2
+
+**Configuration AMD requise :** processeur AVX2, **Resizable BAR activé** dans le BIOS et 9 Gio libres pour la première préparation. Si le jeu ne démarre pas, le lanceur précise les réglages à vérifier pendant la collecte et lors des lancements suivants. [Notes de version](RELEASE_NOTES_v6.0.2.md).
+
 ## Series Launcher 6.0.1
 
 **Correctif AMD** : si la préparation refuse l’archive CoinToss, installe la 6.0.1 et clique sur **Jouer**. Les deux fichiers de rendu sont vérifiés individuellement. Les fichiers déjà valides sont conservés. [Notes de version](RELEASE_NOTES_v6.0.1.md).
@@ -10,7 +14,7 @@
 
 Moteurs fournis : Hustler AMD (crédits : Bogdy 3.2.0 Deluxe) et NVIDIA (Tequila et Darner). [Notes de version et comparatif historique](RELEASE_NOTES_v6.0.0.md).
 
-**Carte graphique AMD ou NVIDIA requise.** Avec une Radeon, prévois un processeur AVX2 et 9 Gio libres pour la première préparation de Hustler.
+**Carte graphique AMD ou NVIDIA requise.** Les prérequis Radeon figurent en haut de cette page.
 
 **Sur NVIDIA**, prévois 11 Gio et 30 minutes ou plus. Tu peux reprendre après annulation. Le bouton **Jouer maintenant** apparaît quand le moteur le permet. Choisis le moteur et le rendu dans **Paramètres → Graphismes**. Le 3× hors RTX 50 utilise l’ancien moteur. La validation sur carte NVIDIA reste à faire.
 

@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 namespace LeonidaLauncher;
 
-internal sealed record GameLaunchResult(Process? Process, int ExitCode = 0);
+internal sealed record GameLaunchResult(Process? Process, int ExitCode = 0,string? LogPath=null,Task<string?>? DirectFailure=null);
 
 internal static class CrashMonitor
 {
@@ -38,6 +38,7 @@ internal static class CrashMonitor
         if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
         if (metadata is null) return StartDirect(game);
         Guid launchId = Guid.NewGuid();
+        string logPath=Path.Combine(LauncherFiles.Logs,CrashProtocol.DiagnosticFolder,launchId.ToString("N")+".log");
         using var pipe = new NamedPipeServerStream(CrashProtocol.PipePrefix + launchId.ToString("N"),
             PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var start = ObserverStart(ObserverPath, "--launch");
@@ -74,14 +75,14 @@ internal static class CrashMonitor
             {
                 var process=Process.GetProcessById(pid);
                 // Retain a handle so Windows keeps the exit code available after the observer exits.
-                try { _=process.Handle; return new(process); }
+                try { _=process.Handle; return new(process,LogPath:logPath); }
                 catch { process.Dispose(); throw; }
             }
             catch (Exception e) when(e is ArgumentException or InvalidOperationException or Win32Exception)
             {
                 // Fast exits can reach the observer before the UI opens the process handle.
                 await pipe.ReadExactlyAsync(buffer, timeout.Token);
-                return new(null, BitConverter.ToInt32(buffer));
+                return new(null, BitConverter.ToInt32(buffer),logPath);
             }
         }
     }
@@ -90,9 +91,10 @@ internal static class CrashMonitor
     {
         string? embed=game.Environment.EnvironmentValue("TEQUILA_NATIVE_EMBED_DIR");
         game.RedirectStandardOutput=CrashProtocol.IsTequila(game.FileName) && embed!=null;
+        game.RedirectStandardError=Path.GetFileName(game.FileName).Equals(CrashProtocol.EngineName,StringComparison.OrdinalIgnoreCase);
         var process=Process.Start(game) ?? throw new InvalidOperationException("Le moteur n’a pas démarré.");
         if(game.RedirectStandardOutput) _=CrashProtocol.ReadNativeOutput(process,embed!);
-        return new(process);
+        return new(process,DirectFailure:game.RedirectStandardError?Hustler.ReadFailure(process.StandardError):null);
     }
 
     private static string? Prepare(ProcessStartInfo game, GraphicsCard gpu, Preferences config)

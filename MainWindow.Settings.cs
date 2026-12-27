@@ -44,7 +44,7 @@ public partial class MainWindow
             Foreground=System.Windows.Media.Brushes.MistyRose, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,5,0,10) });
         if(selected==3) { ShowRadio(MusicApps.Installed); return; }
         if (selected==1 && !NvidiaSelected)
-            Caption("AMD · La première préparation se fait avec Jouer (15 à 25 min). Charge ta partie dans la petite fenêtre. Les sauvegardes y sont copiées. F8 ouvre le panneau à gauche, F7 reste disponible pour Menyoo.");
+            Caption("AMD · Resizable BAR doit être activé dans le BIOS (Above 4G Decoding + Re-Size BAR). La première préparation se fait avec Jouer (15 à 25 min). Charge ta partie dans la petite fenêtre. Les sauvegardes y sont copiées. F8 ouvre le panneau à gauche, F7 reste disponible pour Menyoo.");
         if(selected==0 && NvidiaSelected)
         {
             Caption("Moteur NVIDIA");
