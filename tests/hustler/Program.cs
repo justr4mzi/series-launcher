@@ -1,0 +1,178 @@
+using System.IO;
+using System.Diagnostics;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows.Forms;
+
+if(Path.GetFileName(Environment.ProcessPath)=="tequila.exe" && Environment.GetEnvironmentVariable("TEQUILA_NATIVE_EMBED_DIR") is string embed)
+{
+    if(args.Length!=6 || args[0]!="run" || Environment.CurrentDirectory!=Path.GetDirectoryName(Environment.ProcessPath)) Environment.Exit(8);
+    int exit=int.Parse(Environment.GetEnvironmentVariable("TEST_EXIT")!);
+    if(exit==76) Console.WriteLine("engine         native: not used: memory, Resizable BAR");
+    File.WriteAllText(Path.Combine(embed,"state.json"),"""{"stepLine":"Step 2 of 2","countLine":"1 of 5","doingLine":"Building pipelines","percent":20,"indeterminate":false,"canPlayNow":true}""");
+    Thread.Sleep(700);
+    Environment.Exit(exit);
+}
+if(Path.GetFileName(Environment.ProcessPath)=="hustler.exe" && Environment.GetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE") is string mock)
+{
+    if(args.Length!=0 || Environment.CurrentDirectory!=Path.Combine(mock,"data")) Environment.Exit(8);
+    Thread.Sleep(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="0"?3000:1100);
+    Environment.Exit(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="1"?75:0);
+}
+var lab=Directory.CreateTempSubdirectory("launcher-smoke-");
+Environment.SetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE",lab.FullName);
+Environment.SetEnvironmentVariable("LARP_ALIAS_TEST","1");
+var assembly=Assembly.LoadFrom(Path.GetFullPath(args[0]));
+Type T(string name)=>assembly.GetType("LeonidaLauncher."+name,true)!;
+object Call(string type,string method,params object[] args)=>T(type).GetMethod(method,BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(null,args)!;
+void Require(bool test,string name) { if(!test) throw new Exception(name); }
+try
+{
+    var display=Activator.CreateInstance(T("Display"),Screen.PrimaryScreen,null)!;
+    foreach(var (name,length,hash) in new[]{
+        ("amd.zip",79207168,"f0d363252a9bca8b3731f3590d41d62037641b0cad28b0ecf01f5128e62326ed"),
+        ("nvidia.zip",220901350,"8584db6899f09c66b4d29327128641bcdf79cf1c3c74053996851e8450bb2ee5")})
+    {
+        using var package=assembly.GetManifestResourceStream(name)!;
+        Require(package.Length==length && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(package))
+            .Equals(hash,StringComparison.OrdinalIgnoreCase),name);
+    }
+    var size=Activator.CreateInstance(T("SizeChoice"),1920,1080)!;
+    foreach(uint vendor in new uint[]{0x1002,0x10de})
+    foreach(bool x in new[]{true,false})
+    foreach(int mode in new[]{0,1,2})
+    foreach(int fg in new[]{0,2,3})
+    {
+        var gpu=Activator.CreateInstance(T("GraphicsCard"),0u,vendor,0x73dfu,0u,vendor==0x1002?"AMD Radeon RX 6700 XT":"NVIDIA GeForce RTX 4070",12UL<<30)!;
+        var settings=JsonSerializer.Deserialize(JsonSerializer.Serialize(new{GameFolder=lab.FullName,SeriesX=x,Native1080p=true,
+            MaxGraphics=mode==1,MaximumQuality=mode==2,XeFg=fg!=0,NvidiaXeFg=fg!=0,FramePlus=fg==3,CarLogosEnabled=x}),T("Preferences"))!;
+        var p=(ProcessStartInfo)Call("LauncherFiles","GameStart",lab.FullName,gpu,display,size,settings);
+        var e=p.Environment;
+        Require(e["LARP_RENDER_1080P"]=="1" && e["LARP_FRAME_GENERATION"]==(fg==0?"off":fg+"x"),"1080p / FG");
+        Require(e.ContainsKey("LARP_NO_MODS")!=x && e.ContainsKey("LARP_SERIES_MAXIMUM")==(mode==2),"mods / maximum");
+        if(vendor==0x1002)
+        {
+            Require(p.ArgumentList.Count==0 && p.WorkingDirectory==Path.Combine(lab.FullName,"data") && p.FileName.EndsWith("hustler.exe"),"Hustler");
+            Require(e["LARP_CONSOLE"]==(x?"series-x":"series-s") && e["HUSTLER_STARTS_AGAIN"]=="1","console");
+            Require(e["LARP_XINPUT_RUMBLE_PERCENT"]=="45" && e["LARP_DS_TRIGGERS"]=="1","Xbox vibration / adaptive triggers");
+            Require(!e.Keys.Any(k=>k.StartsWith("LARP_ALIAS_") || (k.StartsWith("LARP_SERIES_") && k!="LARP_SERIES_MAXIMUM") || k.Contains("LARGE_PAGES") || k=="LARP_HEAT_HAZE"),"obsolete flags");
+            var collect=(ProcessStartInfo)Call("Hustler","Collect",p,lab.FullName,"copy","scratch","base");
+            Require(collect.ArgumentList.Count==0 && collect.Environment["LARP_DATA_DIR"]=="copy" && collect.Environment["LARP_RESOLUTION"]=="1280x720","collect");
+        }
+        else
+        {
+            Require(p.ArgumentList.Contains("run") && p.ArgumentList.Contains(x?"series-x":"series-s"),"NVIDIA");
+            if(fg==3) Require(e["LARP_HEAT_HAZE"]=="off" && p.FileName.EndsWith("SeriesLauncher.Vodka.exe") && !e.ContainsKey("SERIES_NATIVE_ONLY"),"legacy 3x");
+            else Require(p.FileName.EndsWith("tequila.exe") && e["LARP_ENGINE"]=="native" && e["SERIES_NATIVE_ONLY"]=="76" &&
+                e["LARP_CVV"]=="1" && e["LARP_XINPUT_RUMBLE_PERCENT"]=="45" && e["LARP_DS_TRIGGERS"]=="1" &&
+                e["LARP_DSTORAGE_CACHE_GB"] is "15" or "2" && e["LARP_UPSCALER"]=="dlss" &&
+                e["LARP_FRAME_GENERATOR"]==(fg==0?"off":"dlss") && !e.ContainsKey("LARP_ALIAS_TEST"),"native");
+        }
+    }
+    foreach(string family in new[]{"rdna2","rdna3","rdna4","unknown"})
+    {
+        string detected=(string?)Call("Hustler","Family","PC renderer: card family "+family+" maker=0x1002")??"amd";
+        var tool=(ProcessStartInfo)Call("Hustler","Make",lab.FullName,detected,"original","shaders","new.pack");
+        Require(tool.ArgumentList[1]==(family=="unknown"?"amd":family),"family");
+        Require(tool.Environment.ContainsKey("LARP_LOOP_FOLD")== (family=="rdna3") &&
+            tool.Environment.ContainsKey("LARP_JOIN_EDGES")== (family=="rdna3"),"RDNA 3 only");
+    }
+    foreach(string path in args.Skip(1))
+    {
+        string previous=lab.CreateSubdirectory(Guid.NewGuid().ToString("N")).FullName;
+        string plugins=Directory.CreateDirectory(Path.Combine(previous,"native","plugins")).FullName;
+        File.Copy(path,Path.Combine(plugins,"spotify_radio.asi"));
+        File.WriteAllText(Path.Combine(plugins,"spotify_radio.ini"),"test=123");
+        string staged=previous+"-new";
+        Call("MusicRadio","CopySettings",previous,staged);
+        Require(File.ReadAllText(Path.Combine(staged,"plugins","spotify_radio.ini"))=="test=123","migration");
+    }
+    var bin=lab.CreateSubdirectory("engines-v1/series-202/mock");
+    string exe=Path.Combine(bin.FullName,"hustler.exe");
+    foreach(var file in Directory.GetFiles(AppContext.BaseDirectory,"Smoke.*"))
+        File.Copy(file,Path.GetExtension(file)==".exe"?exe:Path.Combine(bin.FullName,Path.GetFileName(file)));
+    File.Copy(exe,Path.Combine(lab.FullName,"game_scarlett_master.exe"));
+    var card=Activator.CreateInstance(T("GraphicsCard"),0u,0x1002u,0x73dfu,0u,"AMD Radeon RX 6700 XT",12UL<<30)!;
+    var config=JsonSerializer.Deserialize(JsonSerializer.Serialize(new{GameFolder=lab.FullName}),T("Preferences"))!;
+    object Gpu(string name,int gb)=>Activator.CreateInstance(T("GraphicsCard"),0u,0x10deu,1u,0u,"NVIDIA GeForce "+name,(ulong)gb<<30)!;
+    foreach(var model in new[]{"GTX 1660","RTX 2060","RTX 3070","RTX 4060 Ti","RTX 5080"})
+    foreach(int gb in new[]{8,12,16})
+    foreach(var (ram,mobile) in new[]{(32768UL,false),(16384UL,false),(32768UL,true)})
+    {
+        var gpu=Gpu(model,gb);
+        var pref=Call("Tequila","Defaults",gpu,config,ram,mobile);
+        Require(ReferenceEquals(pref,Call("Tequila","Defaults",gpu,pref,8192UL,true)),"one time");
+        var cmd=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,gpu,display,size,pref);
+        var env=cmd.Environment;
+        bool low=gb<9 || mobile || ram<=16384;
+        Require(env["LARP_UPSCALER_SCALE"]==(low?"0.5":"0.67") && env["LARP_RENDER_1080P"]=="0" &&
+            cmd.ArgumentList[4]==(!low && gb>14?"series-x":"series-s") &&
+            env["LARP_UPSCALER"]==(model.StartsWith("RTX")?"dlss":"fsr") &&
+            env["LARP_FRAME_GENERATION"]==(!low && model is "RTX 4060 Ti" or "RTX 5080"?"2x":"off"),"defaults "+model);
+    }
+    string nv=Path.Combine(bin.FullName,"tequila.exe");
+    foreach(string model in new[]{"GTX 1660","RTX 2060","RTX 3080","RTX 4080","RTX 5090"})
+    {
+        var pref=JsonSerializer.Deserialize("""{"NvidiaXeFg":true,"DlssTriple":true}""",T("Preferences"))!;
+        var start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,Gpu(model,16),display,size,pref);
+        Require(start.Environment["LARP_FRAME_GENERATOR"]==(model is "RTX 4080" or "RTX 5090"?"dlss":"xess") &&
+            start.Environment["LARP_FRAME_GENERATION"]==(model=="RTX 5090"?"3x":"2x"),model);
+    }
+    var before=lab.CreateSubdirectory("engines-v1/series-202/nvidia-old/native");
+    foreach(string n in new[]{"render.pack","render.pipelines"}) File.WriteAllText(Path.Combine(before.FullName,n),"previous");
+    string native=(string)Call("Tequila","PrepareFolder",bin.FullName,false);
+    foreach(string n in new[]{"render.pack","render.pipelines"}) Require(File.ReadAllText(Path.Combine(native,n))=="previous","native migration");
+    File.Copy(exe,nv);
+    var nvidia=Gpu("RTX 4060 Ti",12);
+    foreach(int exit in new[]{0,76,9})
+    {
+        var start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,nvidia,display,size,config);
+        string dir=Directory.CreateDirectory(start.Environment["TEQUILA_NATIVE_EMBED_DIR"]!).FullName;
+        start.Environment["TEST_EXIT"]=exit.ToString();
+        File.WriteAllText(Path.Combine(dir,"state.json"),"""{"stepLine":"Step 1 of 2","countLine":"0","doingLine":"Reading what is already made","percent":0,"indeterminate":true,"canPlayNow":false}""");
+        Require(!(bool)Call("Tequila","Action",dir,true),"premature play");
+        var task=(Task)Call("CrashMonitor","StartGameAsync",start,nvidia,config);
+        await task;
+        var result=task.GetType().GetProperty("Result")!.GetValue(task)!;
+        using var proc=(Process?)result.GetType().GetProperty("Process")!.GetValue(result);
+        if(proc!=null) await proc.WaitForExitAsync();
+        Require((proc?.ExitCode??(int)result.GetType().GetProperty("ExitCode")!.GetValue(result)!)==exit,"Tequila exit");
+        var state=Call("Tequila","Read",dir);
+        Require(state.ToString()!.Contains("Étape 2 sur 2") && (bool)Call("Tequila","Action",dir,exit!=0),"progress");
+        Require(File.ReadAllText(Path.Combine(dir,"action.txt"))==(exit==0?"quit":"play"),"action");
+        if(exit==76)
+        {
+            var message=await (Task<string>)Call("Tequila","Fallback",dir,Path.Combine(dir,"fallback.log"));
+            Require(message.Contains("Resizable BAR"),"fallback");
+            var legacy=JsonSerializer.Deserialize(JsonSerializer.Serialize(new{LegacyNvidia=true,GameFolder=lab.FullName}),T("Preferences"))!;
+            var old=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,nvidia,display,size,legacy);
+            Require(old.FileName.EndsWith("SeriesLauncher.Vodka.exe") && !old.Environment.ContainsKey("LARP_ENGINE"),"legacy");
+        }
+        Console.WriteLine("Tequila: "+exit);
+    }
+    foreach(int attempt in new[]{1,0})
+    {
+        var start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
+        start.Environment["HUSTLER_STARTS_AGAIN"]=attempt.ToString();
+        var task=(Task)Call("CrashMonitor","StartGameAsync",start,card,config);
+        await task;
+        var result=task.GetType().GetProperty("Result")!.GetValue(task)!;
+        using var process=(Process?)result.GetType().GetProperty("Process")!.GetValue(result);
+        if(attempt==0)
+        {
+            await Task.Delay(1500);
+            Require(process is { HasExited:false } && process.MainWindowHandle==IntPtr.Zero && (bool)Call("LauncherFiles","GameRunning"),"headless shutdown guard");
+        }
+        while(process!=null && !process.HasExited) { process.Refresh(); _=process.MainWindowHandle; await Task.Delay(150); }
+        Require(!(bool)Call("LauncherFiles","GameRunning"),"released on exit");
+        int code=process?.ExitCode??(int)result.GetType().GetProperty("ExitCode")!.GetValue(result)!;
+        Console.WriteLine($"Observer: attempt {attempt}, exit {code}");
+        Require(code==attempt*75,"exit code");
+    }
+    await Task.Delay(1200);
+    var files=Directory.GetFiles(Path.Combine(lab.FullName,"crash-reports"));
+    Console.WriteLine(string.Join(", ",files.Select(Path.GetFileName)));
+    Require(files.Any(f=>f.EndsWith(".exe")) && files.Count(f=>f.EndsWith(".report"))==1,"one real error");
+    Console.WriteLine($"OK: 36 configurations, 4 familles, {args.Length-1} migrations.");
+}
+finally { lab.Delete(true); }

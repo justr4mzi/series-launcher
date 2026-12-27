@@ -250,7 +250,7 @@ internal static class LauncherUpdate
             dynamic shortcut = link!;
             string current = shortcut.TargetPath;
             if (current.Equals(executable, StringComparison.OrdinalIgnoreCase)) return;
-            if (File.Exists(current) && (!IsLauncher(current) ||
+            if (File.Exists(current) && ((!IsLauncher(current) && !DesktopShortcut.IsEngineLink(current)) ||
                 !name.Equals(Exe, StringComparison.OrdinalIgnoreCase))) return;
 
             shortcut.TargetPath = executable;

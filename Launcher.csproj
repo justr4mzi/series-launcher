@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>5.5.1</Version>
+    <Version>6.0.0</Version>
     <!-- Keep the preview below the final release for the Windows updater. -->
     <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
     <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>
@@ -24,16 +24,14 @@
     <EmbeddedResource Include="trailer.mp4" LogicalName="trailer.mp4" />
   </ItemGroup>
   <PropertyGroup>
-    <Amd2305Bundle Condition="'$(Amd2305Bundle)' == ''">amd2305.zip</Amd2305Bundle>
-    <Amd2305Exe Condition="'$(Amd2305Exe)' == ''">obj/native/SeriesNativeX3.exe</Amd2305Exe>
-    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia092.zip</Nvidia092Bundle>
+    <HustlerBundle Condition="'$(HustlerBundle)' == ''">amd.zip</HustlerBundle>
+    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia.zip</Nvidia092Bundle>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
-    <EmbeddedResource Include="$(Amd2305Bundle)" LogicalName="amd.zip" />
+    <EmbeddedResource Include="$(HustlerBundle)" LogicalName="amd.zip" />
     <EmbeddedResource Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">
-    <EmbeddedResource Include="$(Amd2305Exe)" LogicalName="SeriesNativeX3.exe" />
     <EmbeddedResource Include="obj/native/SeriesNativeMfg.dll" LogicalName="SeriesNativeMfg.dll" />
     <EmbeddedResource Include="obj/native/SeriesVodkaMfg.dll" LogicalName="SeriesVodkaMfg.dll" />
     <EmbeddedResource Include="obj/native/MFG-Unlocker-LICENSE.txt" LogicalName="MFG-Unlocker-LICENSE.txt" />

@@ -10,7 +10,7 @@ internal static class FramePlusModule
     // on every launch, including same-length replacements.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> EmbeddedHashes = new();
     public const string Profile = "-native-x3-v2";
-    public static bool Native => typeof(FramePlusModule).Assembly.GetManifestResourceInfo("SeriesNativeX3.exe") != null;
+    public static bool Native => typeof(FramePlusModule).Assembly.GetManifestResourceInfo("SeriesVodkaMfg.dll") != null;
 
     public static bool UseX3(GraphicsCard gpu, Preferences config) =>
         Native && config.FramePlus && !gpu.IsRtx50 && config.XeFgFor(gpu);
@@ -46,6 +46,5 @@ internal static class FramePlusModule
         Module(vodka ? "SeriesVodkaMfg.dll" : "SeriesNativeMfg.dll", @"xess\SeriesNativeMfg.dll");
         Module("MFG-Unlocker-LICENSE.txt", @"xess\MFG-Unlocker-LICENSE.txt");
         Module("MinHook-LICENSE.txt", @"xess\MinHook-LICENSE.txt");
-        if (!vodka) Module("SeriesNativeX3.exe", LauncherFiles.EngineName("amd"));
     }
 }

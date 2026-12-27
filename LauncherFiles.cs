@@ -20,7 +20,7 @@ internal sealed record Preferences(
     string InstallDestination = "", bool MenyooEnabled = false, bool Native1080p = false,
     bool TorrentIncomingConnections = false, bool TorrentTcpOnly = false, int TorrentConnectionLimit = Preferences.DefaultTorrentConnectionLimit,
     bool SeriesX = false, bool MaxGraphics = false, bool Native1440p = false, bool ViEmotesEnabled = false,
-    bool DrawDistance150 = false, bool FramePlus = false, bool? IntelXeFg = null,
+    bool DrawDistance150 = false, bool FramePlus = false,
     bool Limit20Fps = false, bool ViceNeon = true,
     bool OwnsVintageViceCity = false, bool OwnsUltimateUpgrade = false, bool CarLogosEnabled = false,
     bool Limit25Fps = false, DateTime CacheReminderUtc = default, bool ViceNights = false, bool MaximumQuality = false,
@@ -33,6 +33,10 @@ internal sealed record Preferences(
     public string LargePagesGrantedSid { get; init; } = "";
     public bool LargePagesOfferSeen { get; init; }
     public bool ViceHybrid { get; init; }
+    public bool LegacyNvidia { get; init; }
+    public bool TequilaConfigured { get; init; }
+    public bool NvidiaScaleChosen { get; init; }
+    public string NvidiaScale { get; init; } = "1";
     internal int ColourMode => ViEmotesEnabled ? 0 : ViceHybrid ? 3 : ViceNights ? 1 : ViceNeon ? 2 : 0;
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
@@ -58,8 +62,8 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 
 internal static class LauncherFiles
 {
-    internal const string AmdProfile = "amd-fusion-2305-pgo";
-    internal const string NvidiaProfile = "nvidia-vodka-092";
+    internal const string AmdProfile = "amd-hustler-series3-r3";
+    internal const string NvidiaProfile = "nvidia-tequila-v2";
     internal const string NvidiaRevision = "330ec3044bb28214297d22537148ecd81efd78fd";
     public const string GameName = "game_scarlett_master.exe";
     // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.
@@ -183,7 +187,7 @@ internal static class LauncherFiles
 
     // Older launchers keyed the directory on the launcher's build ID. Adopt
     // only the exact same profile, after checking every packaged file once.
-    private static string? PreviousEngine(string marker, string prefix, Stream zip, bool nativeAmd)
+    private static string? PreviousEngine(string marker, string prefix, Stream zip)
     {
         try
         {
@@ -202,8 +206,7 @@ internal static class LauncherFiles
                     if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
                 var file = new FileInfo(path);
                 if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
-                using var expected = nativeAmd && entry.FullName == EngineName("amd")
-                    ? typeof(LauncherFiles).Assembly.GetManifestResourceStream("SeriesNativeX3.exe") : entry.Open();
+                using var expected = entry.Open();
                 if (expected is null) return null;
                 using var installed = file.OpenRead();
                 if (!SHA256.HashData(expected).AsSpan().SequenceEqual(SHA256.HashData(installed))) return null;
@@ -217,7 +220,7 @@ internal static class LauncherFiles
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
         Directory.CreateDirectory(Engines);
-        string executable = EngineName(engine);
+        string executable = engine=="amd" ? "hustler_game.dll" : EngineName(engine);
         string profile = engine switch { "nvidia" => NvidiaProfile, _ => AmdProfile };
         if (framePlus) profile += FramePlusModule.Profile;
         if (menyooEnabled) profile += $"-menyoo-{Menyoo.Version}";
@@ -258,7 +261,7 @@ internal static class LauncherFiles
                 bin = Path.Combine(Engines, name);
         }
         if (!File.Exists(Path.Combine(bin, executable)) &&
-            PreviousEngine(marker, prefix, zip, engine == "amd" && framePlus) is string previous)
+            PreviousEngine(marker, prefix, zip) is string previous)
         {
             bin = previous;
             string temp = adoption + "." + Guid.NewGuid().ToString("N");
@@ -273,12 +276,21 @@ internal static class LauncherFiles
                 zip.Position = 0;
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(staged);
-                if (profile.EndsWith("-radio-vise-0.9.5",StringComparison.Ordinal) && File.Exists(marker))
+                if (profile.EndsWith("-radio-vise-0.9.5",StringComparison.Ordinal))
                 {
-                    string old=File.ReadAllText(marker).Trim();
-                    if (old.StartsWith(profile+"-",StringComparison.Ordinal) && old==Path.GetFileName(old) &&
-                        !old.Contains(':') && old!=Path.GetFileName(bin))
-                        MusicRadio.CopySettings(Path.Combine(Engines,old),staged);
+                    // A change of engine, generator or mod also changes the profile marker.
+                    var candidates=Directory.EnumerateDirectories(Engines,engine+"-*-radio-vise-0.9.5-*")
+                        .Select(p=>new DirectoryInfo(p))
+                        .Where(d=>!d.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        .OrderByDescending(d=>new[]{d.FullName,Path.Combine(d.FullName,"native")}
+                            .Max(dir=>File.GetLastWriteTimeUtc(Path.Combine(dir,"plugins","spotify_radio.ini"))));
+                    string old=File.Exists(marker)?File.ReadAllText(marker).Trim():"";
+                    foreach(var d in candidates.OrderByDescending(d=>d.Name==old))
+                    {
+                        MusicRadio.CopySettings(d.FullName,staged);
+                        if(engine=="nvidia") MusicRadio.CopySettings(d.FullName,Path.Combine(staged,"native"));
+                        if(File.Exists(Path.Combine(staged,"plugins","spotify_radio.ini"))) break;
+                    }
                 }
                 if (!File.Exists(Path.Combine(staged, executable)))
                     throw new InvalidDataException("Le paquet moteur est incomplet.");
@@ -310,7 +322,9 @@ internal static class LauncherFiles
             {
                 try
                 {
-                    if (process.ProcessName.StartsWith("vodka", StringComparison.OrdinalIgnoreCase) ||
+                    if (Diagnostics.CrashProtocol.IsTequila(process.ProcessName+".exe") ||
+                        process.ProcessName.Equals("hustler",StringComparison.OrdinalIgnoreCase) ||
+                        process.ProcessName.StartsWith("vodka", StringComparison.OrdinalIgnoreCase) ||
                         process.ProcessName.StartsWith("clancy", StringComparison.OrdinalIgnoreCase) ||
                         process.ProcessName.StartsWith("victory", StringComparison.OrdinalIgnoreCase) ||
                         process.ProcessName.StartsWith("larp", StringComparison.OrdinalIgnoreCase) ||
@@ -335,35 +349,37 @@ internal static class LauncherFiles
     public static ProcessStartInfo GameStart(string bin, GraphicsCard gpu, Display display, SizeChoice size, Preferences config)
     {
         bool nvidia = gpu.Engine == "nvidia";
-        string cache = Path.Combine(Cache, EngineCache.Current(gpu.Vendor));
-        if (gpu.Vendor == 0x1002) cache += "-experimental";
+        bool native=Tequila.Use(gpu,config);
+        string cache = Path.Combine(Cache, native?"nvidia-tequila":EngineCache.Current(gpu.Vendor));
         Directory.CreateDirectory(cache);
         Directory.CreateDirectory(Data);
-        var info = new ProcessStartInfo(Path.Combine(bin, EngineName(gpu.Engine)))
+        var info = new ProcessStartInfo(Path.Combine(bin, native?"tequila.exe":EngineName(gpu.Engine)))
         {
-            WorkingDirectory = bin, UseShellExecute = false, CreateNoWindow = true
+            WorkingDirectory = nvidia ? bin : Data, UseShellExecute = false, CreateNoWindow = true
         };
-        foreach (string key in info.Environment.Keys.Where(k => k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)).ToArray())
+        foreach (string key in info.Environment.Keys.Where(k => k.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("HUSTLER_",StringComparison.OrdinalIgnoreCase) || (!nvidia && k.StartsWith("SERIES_",StringComparison.OrdinalIgnoreCase))).ToArray())
             info.Environment.Remove(key);
 
         string? icon = MediaPath("gta.ico");
 
         var env = info.Environment;
-        env.Remove("LARP_ALIAS_TILED_AMD");
-        if (gpu.Vendor == 0x1002) env["LARP_ALIAS_TILED_AMD"]="1";
-        bool pages = config.LargePages && LargePagePolicy.Supported;
-        LargePagePolicy.Configure(env, pages, pages && LargePagePolicy.TokenHasRight());
-        if (gpu.Engine == "amd")
+        env.Remove("SERIES_NATIVE_ONLY");
+        env.Remove("TEQUILA_NATIVE_EMBED_DIR");
+        if (nvidia)
         {
-            env["LARP_PLACE_VALUES"] = env["LARP_DEFER_FSR"] = env["LARP_PIPELINE_CLAIM_DIRECT"] = "1";
-            env["LARP_ALIAS_HEAP_MAX_MB"] = "512";
-            env["LARP_WATER_DISTURBER_ORDER"] = "1";
-            env["LARP_SMH_OPT"] = env["LARP_RDNA_OPT"] = "1";
-            env["LARP_KEEP_DRAW_DISTANCE"] = config.MaximumQuality || config.DrawDistance150 ? "1" : "0";
+            bool pages=config.LargePages && LargePagePolicy.Supported;
+            LargePagePolicy.Configure(env,pages,pages && LargePagePolicy.TokenHasRight());
+            env["LARP_HEAT_HAZE"]="off";
+        }
+        else
+        {
+            env["LARP_WATER_DISTURBER_ORDER"]="1";
+            env["LARP_KEEP_DRAW_DISTANCE"]=config.MaximumQuality || config.DrawDistance150 || config.MaxGraphics ? "1" : "0";
+            env["LARP_CONSOLE"]=config.SeriesX ? "series-x" : "series-s";
+            env["LARP_PC_RENDER_PACK"]=Hustler.Pack(gpu);
+            env["HUSTLER_STARTS_AGAIN"]="1";
         }
         env.Remove("SERIES_EXTENDED_ENTRY");
-        if (gpu.Engine == "amd" && Environment.GetEnvironmentVariable("LARP_DSTORAGE_MOVING_READERS") == "8")
-            env["LARP_DSTORAGE_MOVING_READERS"] = "8";
         // Offline account declaration supported by both XStore backends.
         var owned = new List<string>(2);
         if (config.OwnsVintageViceCity) owned.Add("9PLVSSH8849X");
@@ -371,20 +387,14 @@ internal static class LauncherFiles
         if (owned.Count != 0) env["LARP_OWNED"] = string.Join(",", owned);
         env.Remove("SERIES_RIDE_TRACE");
         env.Remove("SERIES_MENYOO_F7");
-        if (config.MenyooEnabled && Menyoo.UsesF7(bin))
+        if (config.MenyooEnabled && Menyoo.UsesF7(native?Path.Combine(bin,"native"):bin))
             env["SERIES_MENYOO_F7"] = "1";
         env.Remove("SERIES_NATIVE_X3");
-        env.Remove("SERIES_INTEL");
         bool triple = FramePlusModule.UseX3(gpu, config);
-        if (triple) env["SERIES_NATIVE_X3"] = "1";
+        if (triple && nvidia) env["SERIES_NATIVE_X3"] = "1";
         env.Remove("SERIES_X3_CAMERA");
         env.Remove("SERIES_TIMING_LAB");
         env["LARP_CACHE_DIR"] = cache;
-        env.Remove("LARP_SERIES_VIVID");
-        // larp-amd 4.7.4: use the translated game programs on Navi 31–33 / 44 / 48.
-        // The engine also fingerprints this list for its shader cache.
-        if (gpu.Vendor == 0x1002 && gpu.Device is 0x73f0 or 0x744c or 0x747e or 0x7480 or 0x7550 or 0x7590)
-            env["LARP_NATIVE_SHADERS"] = "0873f80dd84a3c5c 32ed072b9f845048 3592426e3e9142d8 36f04a4ed0ad1d9b b58eb3ca6ee46427 f22a76fcb967ee59 f607780aa8e502d0";
         env["LARP_DATA_DIR"] = Data;
         if (SaveSlots.Load().UseSecond) env["LARP_LAUNCHER_SECOND_SAVE"] = "1";
         var input = InputChoices.FirstOrDefault(choice => choice.Key == config.Input) ?? InputChoices[0];
@@ -445,71 +455,24 @@ internal static class LauncherFiles
         env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
         if (gpu.Engine == "amd")
         {
-            try
-            {
-                Directory.CreateDirectory(Logs);
-                env["LARP_LOG_FILE"] = Path.Combine(Logs, "play.log");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             env["LARP_REFLEX"] = "off";
-            env["LARP_DROP_UNBUILT_RT"] = "1";
             env["LARP_GAME_DIR"] = config.GameFolder;
-            env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace");
             env["LARP_XESS_PATH"] = Path.Combine(bin, "xess");
             env["LARP_MNK_BINDINGS"] = BindingPath(azerty);
             env["LARP_MNK"] = input.Mode == "pad" ? "0" : "1";
             env["LARP_TEXTURE_BIAS"] = "off";
-            env["LARP_DSTORAGE_CACHE_GB"] = "2";
-            env["LARP_MIP_EARLY"] = "1";
-            env["LARP_PIPELINE_BANNER"] = "startup";
+            env["LARP_DSTORAGE_CACHE_GB"] = new DriveInfo(Path.GetPathRoot(cache)!).AvailableFreeSpace > (40L<<30) ? "15" : "2";
             env["LARP_TEXTURE_DETAIL"] = "full";
             env["LARP_DRAW_SCALE"] = enhanced || config.DrawDistance150 ? "150%" : "100%";
             // Avoid oversubscribing six cores alongside streaming and game workers.
-            if (Environment.ProcessorCount == 12)
-            {
-                env["LARP_SUBRENDER_WORKERS"] = "6";
-                if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df)
-                {
-                    env["LARP_DEFER_LISTS"] = "1";
-                    env["LARP_THIN_THREADS"] = "6";
-                    env["LARP_THIN_PRIORITY"] = "submit";
-                }
-            }
+            if (Environment.ProcessorCount == 12) env["LARP_SUBRENDER_WORKERS"] = "6";
             env["LARP_ANTILAG2"] = config.XeFg ? "0" : "1";
-            env["LARP_XINPUT_RUMBLE_PERCENT"] = "75";
+            env["LARP_XINPUT_RUMBLE_PERCENT"] = "45";
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
             env["LARP_FRAME_GENERATOR"] = config.XeFg ? "xess" : "off";
             env["LARP_FRAME_GENERATION"] = config.XeFg ? (triple ? "3x" : "2x") : "off";
-            env["LARP_XESS_FG"] = config.XeFg ? (triple ? "3" : "2") : "0";
-            // The former “Interface fluide” option interpolates the HUD with the scene.
-            env["LARP_XEFG_UI_COMPOSITION"] = config.XeFg ? "0" : "1";
-            env["LARP_MENU_MOUSE"] = "1";
             env["LARP_MOUSE_RAW_THREAD"] = "1";
-            env["LARP_ASYNC_PIPELINES"] = "1";
-            env["LARP_KEEP_WORLD_LOAD"] = "1";
-            env["LARP_D3D12_DRED"] = "0";
-            env["LARP_BORDERLESS_COMPOSED"] = "0";
-            // Match the tested native Series S configuration. Keep the
-            // standard 60-frame guard on other cards and rendering modes.
-            if (gpu.Vendor == 0x1002 && gpu.Device == 0x73df && !config.SeriesX
-                && size.Is1080p && config.Native1080p && !enhanced && !config.DrawDistance150
-                && config.XeFg && triple)
-            {
-                env["LARP_SERIES_ENTRY"] = "1";
-                if (config.NativeFps is 20 or 25) env["SERIES_EXTENDED_ENTRY"] = "1";
-                env["LARP_SERIES_INDIRECT_WARM"] = "1";
-                env["LARP_SERIES_XEFG_CUT"] = "0";
-                if (gpu.DriverVersion == "32.0.21045.35002") env["LARP_SERIES_FSR_CLEAN"] = "1";
-                env["LARP_SERIES_UPLOAD_RESERVE"] = "1";
-                env["LARP_SERIES_TEXTURE_BATCH"] = "1";
-                env["LARP_SERIES_TEMPORAL"] = "1";
-                env["LARP_SERIES_RT_SETTLED"] = "1";
-                env["LARP_RT_HOLD_FRAMES"] = "30";
-                env["LARP_SERIES_RT_GUARD"] = "1";
-                env["LARP_SERIES_RT_READY"] = "1";
-            }
-            env["LARP_OPT_SKIP_EMPTY_LISTS"] = "0";
         }
         else
         {
@@ -546,6 +509,8 @@ internal static class LauncherFiles
             string path=BindingPath(azerty);
             if (!File.Exists(path)) WriteLayoutCopy(path,BindingDefaults(azerty));
         }
+        if (!nvidia) return info;
+        if(native) Tequila.Configure(info,gpu,config,cache);
         string console = config.SeriesX ? "series-x" : "series-s";
         foreach (string arg in new[] { "run", Path.Combine(config.GameFolder, GameName), "--execute", "--console", console, "--" })
             info.ArgumentList.Add(arg);

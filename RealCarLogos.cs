@@ -97,8 +97,9 @@ internal static class RealCarLogos
     {
         string mods = Path.Combine(bin, "mods");
         string marker = Path.Combine(bin, ".carswap-ready");
-        string engines = Directory.GetParent(bin)!.FullName;
-        if (!Path.GetFileName(bin).Contains($"-carswap-{Version}-", StringComparison.Ordinal) || !Plain(bin))
+        string profile=Path.GetFileName(bin)=="native"?Directory.GetParent(bin)!.FullName:bin;
+        string engines = Directory.GetParent(profile)!.FullName;
+        if (!Path.GetFileName(profile).Contains($"-carswap-{Version}-", StringComparison.Ordinal) || !Plain(profile) || !Plain(bin))
             throw new InvalidDataException("Profil Real Car Logos isolé requis.");
         using var gate = File.Open(Path.Combine(engines,".carswap.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         foreach (string dir in new[] { mods, Path.Combine(mods,"carswap"), Path.GetDirectoryName(Path.Combine(mods,List))! })
@@ -113,9 +114,10 @@ internal static class RealCarLogos
             return;
         }
         File.Delete(marker);
-        foreach (string other in Directory.EnumerateDirectories(engines, $"*-carswap-{Version}-*"))
+        foreach (string parent in Directory.EnumerateDirectories(engines, $"*-carswap-{Version}-*"))
+        foreach (string other in new[]{parent,Path.Combine(parent,"native")})
         {
-            if (other.Equals(bin, StringComparison.OrdinalIgnoreCase) || !Plain(other)) continue;
+            if (other.Equals(bin, StringComparison.OrdinalIgnoreCase) || !Plain(parent) || !Directory.Exists(other) || !Plain(other)) continue;
             if (Restore(Path.Combine(other,"mods"), mods, progress)) { Mark(marker); return; }
         }
         string source = Path.Combine(engines, Guid.NewGuid().ToString("N"));

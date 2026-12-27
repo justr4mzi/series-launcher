@@ -2,15 +2,21 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.0.0
+
+Moteurs fournis : Hustler AMD (crédits : Bogdy 3.2.0 Deluxe) et NVIDIA (Tequila et Darner). [Notes de version et comparatif historique](RELEASE_NOTES_v6.0.0.md).
+
+**Carte graphique AMD ou NVIDIA requise.** Avec une Radeon, prévois un processeur AVX2 et 9 Gio libres pour la première préparation de Hustler.
+
+**Sur NVIDIA**, prévois 11 Gio et 30 minutes ou plus. Tu peux reprendre après annulation. Le bouton **Jouer maintenant** apparaît quand le moteur le permet. Choisis le moteur et le rendu dans **Paramètres → Graphismes**. Le 3× hors RTX 50 utilise l’ancien moteur. La validation sur carte NVIDIA reste à faire.
+
+**Sur AMD**, clique sur **Jouer** puis charge ta partie dans la petite fenêtre. La collecte utilise une copie de tes sauvegardes. Elle se ferme automatiquement, puis le lanceur optimise les fichiers de rendu et compile les pipelines. Compte 15 à 25 minutes pour la première préparation. Une collecte complète de la première 6.0.0 est réutilisée pour le même jeu et la même carte.
+
+Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride avec Ambiance Vice City 4. Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer avec Radio 11. Les anciens réglages sont repris. Pour libérer de l’espace, vérifie la liste des fichiers obsolètes et leur taille avant de confirmer la suppression.
+
 ## Series Launcher 5.5.1
 
-**Carte graphique AMD ou NVIDIA requise.** Les processeurs Intel restent pris en charge. Avec une Radeon, le processeur doit prendre en charge x86-64-v3. Si ta seule carte graphique est une Intel, garde la [5.0.3](https://github.com/justr4mzi/series-launcher/releases/tag/v5.0.3).
-
-[Télécharger le lanceur](https://github.com/justr4mzi/series-launcher/releases/download/v5.5.1/Grand.Theft.Auto.VI.exe) · [Notes de version](RELEASE_NOTES_v5.5.1.md). Depuis la 5.5.0, le bouton de mise à jour propose le correctif différentiel.
-
-Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride. La deuxième version des couleurs réduit le jaune au coucher du soleil et atténue les halos des phares et des lampadaires.
-
-Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer. Avec **Radio 8**, la rangée des stations reste visible quand tu relâches la croix gauche si le panneau musical est ouvert. Utilise le joystick droit pour changer de station et les flèches pour naviguer dans l’application. Les titres likés sont accessibles avec Spotify officiel.
+[Notes de la 5.5.1](RELEASE_NOTES_v5.5.1.md)
 
 Les moteurs sont issus de larp, VODKA et VODKA-RDNA. La mention « by justr4mzi » identifie cette distribution. Le partage de mémoire sur AMD vient de [xSavunBeyHD, vodka-rdna #35](https://github.com/VGLALALA/vodka-rdna/pull/35) (GPL-3.0-or-later). Les archives de la version contiennent les sources des moteurs et des deux plugins, avec leurs licences et crédits.
 

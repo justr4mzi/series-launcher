@@ -4,3 +4,4 @@ vodka-v0.7.0.patch -text
 # Preserve the single space that represents an empty context line in a unified diff.
 vodka-v0.7.5.patch -text whitespace=-blank-at-eol
 amd-*.patch -text whitespace=-blank-at-eol
+series-launcher.patch -text whitespace=-blank-at-eol

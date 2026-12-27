@@ -58,9 +58,9 @@ internal static partial class EngineCache
 
     // Hold the complete package open until the preview has been matched. A
     // locked file, hard link, junction or unexpected entry rejects the whole tree.
-    private static Entry InspectEngine(string name, CancellationToken cancel, Entry? approved = null)
+    private static Entry InspectEngine(string name, CancellationToken cancel, Entry? approved = null,string? kind=null)
     {
-        if (!LegacyName.IsMatch(name)) throw new IOException();
+        if (kind==null && (!LegacyName.IsMatch(name) || !Allowed(name))) throw new IOException();
         var locks = new Stack<SafeFileHandle>();
         var directories = new Stack<DirectoryInfo>();
         var files = new List<SafeFileHandle>();
@@ -70,11 +70,14 @@ internal static partial class EngineCache
         bool xess = false;
         try
         {
-            PinParents(locks);
-            Visit(new DirectoryInfo(Path.Combine(LegacyRoot, name)), "");
+            if(kind==null) PinParents(locks);
+            string path=Path.Combine(kind==null?LegacyRoot:PackageRoot(kind),name);
+            if(Directory.Exists(path)) Visit(new DirectoryInfo(path), "");
+            else if(kind!=null) AddFile(new FileInfo(path));
+            else throw new IOException();
             // Some older installations already removed the runtime binaries.
-            if (!xess || shaders < 80) throw new IOException();
-            var entry = new Entry(name, bytes, files.Count, stamp.ToHashCode(), true);
+            if (kind==null && (!xess || shaders < 80)) throw new IOException();
+            var entry = new Entry(name, bytes, files.Count, stamp.ToHashCode(), kind==null || kind=="Moteur"){Kind=kind};
             if (approved == null) return entry;
             if (entry != approved) throw new IOException();
             cancel.ThrowIfCancellationRequested();
@@ -108,7 +111,14 @@ internal static partial class EngineCache
                 cancel.ThrowIfCancellationRequested();
                 if (child.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
                 string path = relative.Length == 0 ? child.Name : relative + "/" + child.Name;
+                if(Regex.IsMatch(child.Name,@"^(data|auto-backups|torrent-engines|bindings.*|launcher\.json.*|save-slots\.json|game_scarlett_master\.exe)$",RegexOptions.IgnoreCase)) throw new IOException();
                 stamp.Add(path);
+                if(kind!=null)
+                {
+                    if(child is DirectoryInfo nested) Visit(nested,path);
+                    else AddFile(child);
+                    continue;
+                }
                 if (child is DirectoryInfo sub)
                 {
                     if (!ShaderDir(path) && path is not ("D3D12" or "dlss" or "fsr" or "licenses" or "scripts" or "source" or "streamline" or "xess"))
@@ -122,6 +132,11 @@ internal static partial class EngineCache
                 }
                 else if (!LegacyFiles.Contains(path)) throw new IOException();
                 xess |= path == "xess/LICENSE.txt";
+                AddFile(child);
+            }
+        }
+        void AddFile(FileSystemInfo child)
+        {
                 const uint readAttributes = 0x80, deleteAccess = 0x10000, openReparsePoint = 0x00200000;
                 var handle = CreateFileW(child.FullName, readAttributes | (approved == null ? 0u : deleteAccess),
                     FileShare.Read, IntPtr.Zero, FileMode.Open, openReparsePoint, IntPtr.Zero);
@@ -132,7 +147,6 @@ internal static partial class EngineCache
                 long length = ((long)info.High << 32) | info.Low;
                 bytes += length;
                 stamp.Add(info.IdHigh); stamp.Add(info.IdLow); stamp.Add(info.Write); stamp.Add(length);
-            }
         }
     }
 

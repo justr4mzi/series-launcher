@@ -1,6 +1,22 @@
 # Construire et publier une version
 
-## Assemblage 5.5.1
+## Assemblage 6.0.0
+
+Utiliser le SDK .NET 8 x64 sous Windows. Extraire `Hustler-AMD-beta7.1-source.zip` et, à la racine `hustler-amd-beta7.1`, appliquer `git apply --ignore-whitespace -p2 chemin/series-launcher.patch`. Voir les instructions Rust du projet amont. Pour l’assemblage avec les binaires fournis, ne pas recompiler les ASI ni les moteurs.
+
+Utiliser sans recompression les archives fournies : `amd.zip` (79 207 168 octets, SHA-256 `f0d363252a9bca8b3731f3590d41d62037641b0cad28b0ecf01f5128e62326ed`) et `nvidia.zip` (220 901 350 octets, `8584db6899f09c66b4d29327128641bcdf79cf1c3c74053996851e8450bb2ee5`). Les correctifs GPL-3.0 et les polices sont dans `moteurs/amd` et `moteurs/nvidia`. Base Tequila : `2dc2158901de419991d1d2c8ff8d1de4b51bab73`. Exclure les données de jeu, les mods, `hustler.exe`, `render.pack` et `render.pipelines`. Pour XeFG 3×, fournir `SeriesNativeMfg.dll`, `SeriesVodkaMfg.dll`, `MinHook-LICENSE.txt` et `MFG-Unlocker-LICENSE.txt` sous `obj/native`.
+
+```powershell
+$options = @('-c','Release','-r','win-x64','--self-contained','true','-m:12','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
+dotnet publish observer/CrashObserver.csproj @options -o obj/observer-windows
+dotnet publish Launcher.csproj @options -p:BundleEngines=true -p:NativeMfg=true "-p:CrashObserverBundle=$PWD\obj\observer-windows\SeriesLauncher.CrashObserver.exe" -o bin/series-6
+dotnet run --project tests/cache -c Release
+dotnet run --project tests/hustler -c Release -- "bin/Release/net8.0-windows/win-x64/Grand Theft Auto VI.dll"
+```
+
+Le test hors jeu accepte les chemins des anciens ASI radio en arguments supplémentaires. Les ressources graphiques facultatives et les propriétés de l’installeur sont décrites plus bas. Utiliser `tools/make_delta.py` avec l’EXE public 5.5.1, puis `tests/update` avec l’ancien EXE, le delta et le nouvel EXE.
+
+## Assemblage 5.5.1 (historique)
 
 Partir du tag `v5.5.1` et des deux archives moteur AMD et NVIDIA de cette version. Suivre leurs instructions de compilation et conserver les catalogues, shaders de remplacement et identifiants de compatibilité de la 5.5.0. Vérifier les exports `series_pad_read`, `series_pad_hold` et `series_pad_press` avec `dumpbin /exports` sur les deux moteurs. Le correctif AMD de [xSavunBeyHD, PR 35](https://github.com/VGLALALA/vodka-rdna/pull/35), GPL-3.0-or-later, est déjà appliqué dans `poolheap.rs` et `pipeline/manifest.rs`.
 

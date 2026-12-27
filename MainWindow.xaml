@@ -404,11 +404,12 @@
                                                       ToolTip="Expérimental. Si le matériel ou le pilote le refuse, XeFG peut revenir au 2×. Vérifie avec F8."/>
                                      </UniformGrid>
                                  </Border>
-                                 <TextBlock Text="XeFG" VerticalAlignment="Center"/>
+                                 <TextBlock x:Name="GenerationLabel" Text="XeFG" VerticalAlignment="Center"/>
                              </DockPanel>
                              <DockPanel x:Name="DlssOptions" Visibility="Collapsed">
                                  <Border DockPanel.Dock="Right" Style="{StaticResource OptionsBar}">
                                      <UniformGrid Rows="1">
+                                         <RadioButton x:Name="DlssOff" Content="Sans" AutomationProperties.Name="Sans génération DLSS"/>
                                          <RadioButton x:Name="DlssDouble" Content="2×" IsChecked="True" AutomationProperties.Name="DLSS 2×"/>
                                          <RadioButton x:Name="DlssTriple" Content="3×" AutomationProperties.Name="DLSS 3×"/>
                                      </UniformGrid>
@@ -575,7 +576,7 @@
                                 <MenuItem Grid.Column="2" Grid.Row="2" Header="Importer une sauvegarde…" Click="ShowImport" />
                                 <MenuItem Grid.Column="2" Grid.Row="3" Header="Ouvrir le dossier des sauvegardes" Click="OpenSaveFolder" />
                                 <Separator Grid.Column="2" Grid.Row="5" Style="{StaticResource MenuSection}" Tag="&#xE838;" AutomationProperties.Name="Dossiers et stockage" />
-                                <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les caches et moteurs…" Tag="Cleanup" Click="ShowCacheCleanup" />
+                                <MenuItem Grid.Column="2" Grid.Row="6" Header="Nettoyer les fichiers obsolètes…" Tag="Cleanup" Click="ShowCacheCleanup" />
                                 <MenuItem Grid.Column="2" Grid.Row="7" Header="Ouvrir le dossier du cache" Click="OpenCacheFolder" />
                                 <MenuItem Grid.Column="2" Grid.Row="8" Header="Ouvrir le dossier des logs" Click="OpenLogsFolder"
                                           ToolTip="Les rapports de crash automatiques contiennent des codes techniques. L’envoi des journaux complets nécessite ta confirmation." />
@@ -586,7 +587,7 @@
                     </Button.ContextMenu>
                 </Button>
                 <Button x:Name="CacheHint" DockPanel.Dock="Left" Margin="12,0,0,0" Style="{StaticResource FooterLink}" Foreground="#FFB7DF"
-                        Visibility="Collapsed" Click="ShowCacheCleanup" ToolTip="Examiner les anciens caches et moteurs avant suppression" />
+                        Visibility="Collapsed" Click="ShowCacheCleanup" ToolTip="Examiner les fichiers obsolètes avant suppression" />
                   <Button x:Name="ShowUpdate" Content="Mise à jour disponible" Style="{StaticResource FooterButton}"
                          HorizontalAlignment="Right" Margin="0,0,8,0" Background="#623354" BorderBrush="#F0A3D9"
                          Visibility="Collapsed" Click="ShowUpdateOffer" />
@@ -615,8 +616,8 @@
                  <StackPanel>
                      <TextBlock Text="De l’espace à récupérer" Style="{StaticResource DialogTitle}" />
                      <TextBlock x:Name="CacheOfferSize" FontSize="30" FontWeight="Bold" Margin="0,14,0,2" Foreground="#FFF1F8" AutomationProperties.LiveSetting="Polite" />
-                     <TextBlock Text="Des caches ou moteurs d’anciennes versions sont encore sur ce PC. Tu peux examiner la liste avant de décider." TextWrapping="Wrap" Foreground="#E5D6EB" Margin="0,4,0,0" />
-                     <TextBlock Text="Tes sauvegardes, tes mods et tes téléchargements sont conservés." TextWrapping="Wrap" Foreground="#FFB7DF" Margin="0,10,0,0" />
+                     <TextBlock Text="Examine les anciens caches, moteurs, rapporteurs et téléchargements de mods avant de décider." TextWrapping="Wrap" Foreground="#E5D6EB" Margin="0,4,0,0" />
+                     <TextBlock Text="Tes sauvegardes et les fichiers des versions actuelles sont conservés." TextWrapping="Wrap" Foreground="#FFB7DF" Margin="0,10,0,0" />
                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
                          <Button x:Name="CacheLater" Content="Plus tard" ToolTip="Me le rappeler dans 7 jours" Click="DeferCacheOffer" />
                          <Button x:Name="CacheReview" Content="Voir les détails" Style="{StaticResource Primary}" Margin="10,0,0,0" Click="ReviewCacheOffer" />
@@ -627,7 +628,7 @@
          <Grid x:Name="CacheOverlay" Visibility="Collapsed" Background="#B8090710" PreviewKeyDown="CacheKeyDown" KeyboardNavigation.TabNavigation="Cycle">
              <Border x:Name="CacheCard" Style="{StaticResource Dialog}">
                  <StackPanel>
-                     <TextBlock Text="Anciens caches et moteurs" Style="{StaticResource DialogTitle}"/>
+                     <TextBlock Text="Fichiers obsolètes" Style="{StaticResource DialogTitle}"/>
                      <Border Height="1" Background="#25FFCAE3" Margin="0,12,0,2"/>
                      <TextBlock x:Name="CacheSummary" FontSize="16" FontWeight="SemiBold" Foreground="#FFB7DF" Margin="0,10,0,6"
                                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />

@@ -14,12 +14,27 @@ internal sealed record CrashBuild(
 internal static class CrashProtocol
 {
     public const string DiagnosticFolder = "crash-reports";
-    public const string EngineName = "Grand Theft Auto 6.exe";
+    public const string EngineName = "hustler.exe";
     public const string VodkaEngineName = "SeriesLauncher.Vodka.exe";
+    public static bool IsTequila(string path) => Path.GetFileName(path).ToLowerInvariant() is "tequila.exe" or "tequila-native.exe";
+
+    public static async System.Threading.Tasks.Task ReadNativeOutput(System.Diagnostics.Process process,string directory)
+    {
+        try
+        {
+            while(await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is string line)
+            {
+                if(!line.Contains("native: not used:",StringComparison.OrdinalIgnoreCase)) continue;
+                try { File.WriteAllText(Path.Combine(directory,"reason.txt"),line); }
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch(Exception e) when(e is IOException or InvalidOperationException) { }
+    }
     public const string PipePrefix = "SeriesLauncher.Crash.";
     public const string StartupValue = "Series Launcher - Rapports de crash";
     public const string ObserverResource = "CrashObserver.exe";
-    public const string ObserverName = "SeriesLauncher.CrashObserver-v5.5.1.exe";
+    public const string ObserverName = "SeriesLauncher.CrashObserver-v6.0.0.exe";
     public const string Endpoint = "https://exciting-communication-production-45b64b80.up.railway.app/v1/crashes";
 
     public static string? EnvironmentValue(this IDictionary<string, string?> environment, string name) =>

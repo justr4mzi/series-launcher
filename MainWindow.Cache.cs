@@ -73,7 +73,7 @@ public partial class MainWindow
         cachePreview = null;
         CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Collapsed;
         CacheRows.ItemsSource = null;
-        CacheSummary.Text = "Recherche des anciens caches et moteurs…";
+        CacheSummary.Text = "Recherche des fichiers obsolètes…";
         CacheDetails.Text = "Les moteurs actuels et leurs caches sont conservés pour toutes les cartes graphiques.";
         CacheProgress.IsIndeterminate = true;
         CacheProgress.Visibility = Visibility.Visible;
@@ -88,7 +88,7 @@ public partial class MainWindow
             }
             if (scan.Entries.Count == 0)
             {
-                CacheSummary.Text = "Aucun ancien cache ou moteur à supprimer.";
+                CacheSummary.Text = "Aucun élément obsolète à supprimer.";
             }
             else
             {
@@ -96,10 +96,10 @@ public partial class MainWindow
                 CacheRows.ItemsSource = scan.Entries;
                 int engines = scan.Entries.FindAll(item => item.Engine).Count;
                 CacheSummary.Text = scan.Bytes == 0 ? "Anciens dossiers vides" :
-                    $"Environ {EngineCache.Format(scan.Bytes)} à libérer\nCaches : {scan.Entries.Count - engines} · Moteurs : {engines}";
+                    $"Environ {EngineCache.Format(scan.Bytes)} à libérer\n{scan.Entries.Count} éléments dont {engines} moteurs";
                 CacheHint.Content = scan.Bytes == 0 ? "Anciens caches" : $"Libérer ≈ {EngineCache.Format(scan.Bytes)}";
                 CacheHint.Visibility = CacheConfirm.Visibility = Visibility.Visible;
-                CacheDetails.Text = "Supprimer définitivement les dossiers listés ? Les anciennes versions pourront devoir les recréer. Les moteurs et caches actuels, les mods, les sauvegardes et les téléchargements sont conservés.";
+                CacheDetails.Text = "Supprimer définitivement les éléments listés ? Les moteurs et caches actuels, les archives des mods actuels et les sauvegardes sont conservés.";
             }
             if (scan.Skipped > 0) CacheDetails.Text += "\nCertains dossiers contiennent des éléments inconnus ou inaccessibles. Ils sont conservés.";
         }
@@ -148,7 +148,7 @@ public partial class MainWindow
             var result = await Task.Run(() => EngineCache.Remove(preview, progress, cancel.Token));
             CacheSummary.Text = result.Running ? "Nettoyage suspendu : jeu en cours." :
                 cancel.IsCancellationRequested ? "Nettoyage arrêté." : result.Skipped > 0 ? "Nettoyage incomplet." : "Nettoyage terminé.";
-            CacheDetails.Text = $"Dossiers supprimés : {result.Removed} sur {preview.Entries.Count}. Volume supprimé : {EngineCache.Format(result.Bytes)}.";
+            CacheDetails.Text = $"Éléments supprimés : {result.Removed} sur {preview.Entries.Count}. Volume supprimé : {EngineCache.Format(result.Bytes)}.";
             if (result.Skipped > 0) CacheDetails.Text += "\nFerme le jeu et les dossiers ouverts, puis relance l’analyse pour vérifier les fichiers restants.";
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)

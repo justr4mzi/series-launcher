@@ -15,14 +15,21 @@ internal static partial class EngineCache
 {
     public static string Current(uint vendor) => vendor switch
     {
-        0x1002 => "amd-rdna-500", 0x8086 => "intel-vodka", _ => "nvidia-vodka-090"
+        0x1002 => "amd-hustler-beta7", 0x10de => "nvidia-vodka-090", _ => throw new NotSupportedException()
     };
 
-    // Historical LauncherFiles.GameStart paths only. Never infer obsolescence from
-    // age, size, selected GPU, or a prefix shared with a future engine.
-    private static readonly string[] Retired = { "amd", "amd-before-200", "nvidia", "nvidia-vodka" };
-    private static bool Eligible(string name) => Retired.Contains(name, StringComparer.Ordinal) &&
-        !new uint[] { 0x1002, 0x8086, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase));
+    private static bool Allowed(string name)
+    {
+        bool amd=File.Exists(Path.Combine(LauncherFiles.Cache,Current(0x1002),"series3.started"));
+        bool nv=File.Exists(Path.Combine(LauncherFiles.Cache,"nvidia-tequila","tequila.started"));
+        if(name.StartsWith("amd",StringComparison.OrdinalIgnoreCase)) return amd;
+        if(name.StartsWith("nvidia",StringComparison.OrdinalIgnoreCase))
+            return nv && !name.StartsWith("nvidia-vodka-092",StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("nvidia-tequila",StringComparison.OrdinalIgnoreCase);
+        return amd || nv;
+    }
+    private static bool Eligible(string name) => Regex.IsMatch(name,@"\A(?:amd|nvidia|intel)(?:-[\w.-]+)?\z",RegexOptions.IgnoreCase)
+        && Allowed(name) && !new uint[] { 0x1002, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase));
 
     public static string Format(long bytes) => bytes switch
     {
@@ -35,7 +42,8 @@ internal static partial class EngineCache
     internal sealed record Entry(string Name, long Bytes, int Files, int Stamp, bool Engine = false)
     {
         public string Size => Format(Bytes);
-        public string Label => (Engine ? "Moteur · " : "Cache · ") + Name;
+        public string? Kind {get;init;}
+        public string Label => (Kind ?? (Engine ? "Moteur" : "Cache")) + " · " + Name;
     }
     internal sealed record Inventory(List<Entry> Entries, int Skipped, bool Running)
     {
@@ -50,13 +58,19 @@ internal static partial class EngineCache
         var found = new List<Entry>();
         int skipped = 0;
         if (LauncherFiles.GameRunning()) return new(found, 0, true);
-        foreach (string name in Retired)
+        try
         {
+        foreach (var path in Directory.Exists(LauncherFiles.Cache)?Directory.GetDirectories(LauncherFiles.Cache):Array.Empty<string>())
+        {
+            string name=Path.GetFileName(path);
             cancel.ThrowIfCancellationRequested();
             if (!Eligible(name) || !Directory.Exists(Path.Combine(LauncherFiles.Cache, name))) continue;
             try { found.Add(Inspect(name, cancel)); }
             catch (Exception ex) when (Unavailable(ex)) { skipped++; }
         }
+            ScanPackages(found,cancel);
+        }
+        catch(Exception ex) when(Unavailable(ex)) { skipped++; }
         try
         {
             if (Directory.Exists(LegacyRoot))
@@ -65,7 +79,7 @@ internal static partial class EngineCache
                 {
                     cancel.ThrowIfCancellationRequested();
                     string name = Path.GetFileName(path);
-                    if (!LegacyName.IsMatch(name)) continue;
+                    if (!LegacyName.IsMatch(name) || !Allowed(name)) continue;
                     try { found.Add(InspectEngine(name, cancel)); }
                     catch (Exception ex) when (Unavailable(ex)) { skipped++; }
                 }
@@ -87,9 +101,10 @@ internal static partial class EngineCache
             if (cancel.IsCancellationRequested || (running = LauncherFiles.GameRunning())) break;
             try
             {
-                if (item.Engine)
+                if (item.Engine || item.Kind!=null)
                 {
-                    InspectEngine(item.Name, cancel, item);
+                    if(item.Kind!=null) InspectPackage(item.Name,item.Kind,cancel,item);
+                    else InspectEngine(item.Name, cancel, item);
                     bytes += item.Bytes;
                     files += item.Files;
                     removed++;
@@ -148,7 +163,7 @@ internal static partial class EngineCache
         (Level.Root, "dstorage") => Level.Storage,
         (Level.Root, "pipelines") => Level.Pipelines,
         (Level.Root, "shaders") => Level.Shaders,
-        (Level.Pipelines, _) when BlobFolder.IsMatch(name) => Level.Blobs,
+        (Level.Pipelines, _) when BlobFolder.IsMatch(name) || Regex.IsMatch(name,@"\Ablobs-win-[a-f0-9]{32}\z") => Level.Blobs,
         (Level.Shaders, _) when Hex(name, 2) => Level.ShaderBucket,
         (Level.Blobs, _) when Hex(name, 2) => Level.BlobBucket,
         _ => throw new IOException("Dossier non reconnu.")
@@ -159,8 +174,10 @@ internal static partial class EngineCache
         Level.Images => file.Length == 31 && file.StartsWith("larp-image-", StringComparison.Ordinal) &&
             file.EndsWith(".dll", StringComparison.Ordinal) && Hex(file.Substring(11, 16), 16),
         Level.Storage => file is "data.bin" or "index.bin" or "series-ranges-v1.bin",
-        Level.Pipelines => file is "created-pipelines.bin" or "created-shaders.bin" or "drawn-pipelines.txt" or "quad-pipelines.txt",
-        Level.Blobs => file == "warm-manifest-v1.bin",
+        Level.Root => file is "series-500.started" or "series-prepared-v2.txt" or "created.lock",
+        Level.Pipelines => file is "created-pipelines.bin" or "created-shaders.bin" or "drawn-pipelines.txt" or "quad-pipelines.txt" or "created.lock" or "attempted-created-pipelines.bin" or "attempted-quad-pipelines.txt",
+        Level.Blobs => file is "warm-manifest-v1.bin" or "blobs.data" or "blobs.index" or "blobs.lock" or "blobs.imported" ||
+            Regex.IsMatch(file,@"\Awarm-manifest-v1-[a-f0-9]{64}\.bin\z"),
         Level.ShaderBucket => Hex(file, 62),
         Level.BlobBucket => Hex(file, 30),
         _ => false

@@ -70,8 +70,14 @@ internal static class CrashMonitor
             await pipe.ReadExactlyAsync(buffer, timeout.Token);
             int pid = BitConverter.ToInt32(buffer);
             if (pid <= 0) throw new InvalidOperationException("Le moteur n’a pas démarré.");
-            try { return new(Process.GetProcessById(pid)); }
-            catch (ArgumentException)
+            try
+            {
+                var process=Process.GetProcessById(pid);
+                // Retain a handle so Windows keeps the exit code available after the observer exits.
+                try { _=process.Handle; return new(process); }
+                catch { process.Dispose(); throw; }
+            }
+            catch (Exception e) when(e is ArgumentException or InvalidOperationException or Win32Exception)
             {
                 // Fast exits can reach the observer before the UI opens the process handle.
                 await pipe.ReadExactlyAsync(buffer, timeout.Token);
@@ -80,8 +86,14 @@ internal static class CrashMonitor
         }
     }
 
-    private static GameLaunchResult StartDirect(ProcessStartInfo game) =>
-        new(Process.Start(game) ?? throw new InvalidOperationException("Le moteur n’a pas démarré."));
+    private static GameLaunchResult StartDirect(ProcessStartInfo game)
+    {
+        string? embed=game.Environment.EnvironmentValue("TEQUILA_NATIVE_EMBED_DIR");
+        game.RedirectStandardOutput=CrashProtocol.IsTequila(game.FileName) && embed!=null;
+        var process=Process.Start(game) ?? throw new InvalidOperationException("Le moteur n’a pas démarré.");
+        if(game.RedirectStandardOutput) _=CrashProtocol.ReadNativeOutput(process,embed!);
+        return new(process);
+    }
 
     private static string? Prepare(ProcessStartInfo game, GraphicsCard gpu, Preferences config)
     {
@@ -92,7 +104,7 @@ internal static class CrashMonitor
             using Stream? package = assembly.GetManifestResourceStream(engine + ".zip");
             if (package is null || !InstallObserver(assembly)) return null;
             string packageHash = LauncherFiles.PackageHash(engine, package);
-            string gamePath = game.ArgumentList[1];
+            string gamePath = Path.Combine(config.GameFolder,LauncherFiles.GameName);
             string? gameBuild = FileVersionInfo.GetVersionInfo(gamePath).FileVersion;
             if (!IsVersionNumber(gameBuild))
             {
@@ -101,7 +113,8 @@ internal static class CrashMonitor
             }
             string engineCommit = engine switch
             {
-                "amd" => "7cc1cdba2bfc5f5f7719afa2be60ef01e567c76f", // AMD 2305 source manifest
+                "amd" => Hustler.EngineHash[..40], // Hustler DLL fingerprint
+                "nvidia" when CrashProtocol.IsTequila(game.FileName) => Tequila.Hash[..40],
                 _ => LauncherFiles.NvidiaRevision
             };
             string upscaler = game.Environment.EnvironmentValue("LARP_UPSCALER") switch

@@ -186,7 +186,7 @@ internal static class DesktopShortcut
                     link = ((dynamic)shell).CreateShortcut(path);
                     string? target = ((dynamic)link).TargetPath;
                     if (target is not null && (string.Equals(target, executable, StringComparison.OrdinalIgnoreCase) ||
-                        (allowOtherVersions && LauncherUpdate.IsLauncher(target)))) return true;
+                        (allowOtherVersions && (LauncherUpdate.IsLauncher(target) || IsEngineLink(target))))) return true;
                 }
                 catch (Exception ex) when (LocalFailure(ex)) { }
                 finally { if (link is not null) Marshal.FinalReleaseComObject(link); }
@@ -195,6 +195,13 @@ internal static class DesktopShortcut
         }
         finally { Marshal.FinalReleaseComObject(shell); }
     }
+
+    internal static bool IsEngineLink(string target) =>
+        Path.IsPathFullyQualified(target) && File.Exists(target) &&
+        Path.GetFullPath(target).StartsWith(Path.Combine(LauncherFiles.Root,"engines-v1")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) &&
+        (Diagnostics.CrashProtocol.IsTequila(target) ||
+         Path.GetFileName(target).Equals(LauncherFiles.EngineName("amd"),StringComparison.OrdinalIgnoreCase) ||
+         Path.GetFileName(target).Equals(LauncherFiles.EngineName("nvidia"),StringComparison.OrdinalIgnoreCase));
 
     private static object CreateShell()
     {

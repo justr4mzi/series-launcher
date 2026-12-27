@@ -237,7 +237,7 @@ internal static class EngineCrashEvidence
     // line, path, arbitrary DLL name, register dump or absolute stack address.
     internal static string Module(string name) => name.ToLowerInvariant() switch
     {
-        "grand theft auto 6.exe" or "serieslauncher.vodka.exe" or "larp.exe" => "engine",
+        "tequila.exe" or "tequila-native.exe" or "hustler.exe" or "hustler_game.dll" or "grand theft auto 6.exe" or "serieslauncher.vodka.exe" or "larp.exe" => "engine",
         "amdxc64.dll" or "amdxx64.dll" or "atidxx64.dll" => "amd_driver",
         "amd_fidelityfx_upscaler_dx12.dll" or "amd_fidelityfx_loader_dx12.dll" => "fsr",
         "nvwgf2umx.dll" => "nv_driver",

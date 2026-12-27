@@ -10,11 +10,12 @@ namespace LeonidaLauncher;
 
 public partial class MainWindow
 {
+    private bool NvidiaSelected => Gpu.SelectedItem is GraphicsChoice { Card.Vendor: 0x10de };
     private bool pageOfferPending;
     private const string RestartNeeded="Redémarrage du PC nécessaire";
     private void RefreshPageStatus()
     {
-        bool pending=saved.LargePages && !LargePagePolicy.TokenHasRight();
+        bool pending=NvidiaSelected && saved.LargePages && !LargePagePolicy.TokenHasRight();
         PageStatus.Text=pending?RestartNeeded:"";
         PageStatus.Visibility=pending?Visibility.Visible:Visibility.Collapsed;
     }
@@ -22,7 +23,7 @@ public partial class MainWindow
     private void OfferLargePages()
     {
         pageOfferPending=false;
-        if(saved.LargePages || saved.LargePagesOfferSeen || !LargePagePolicy.Supported) return;
+        if(!NvidiaSelected || saved.LargePages || saved.LargePagesOfferSeen || !LargePagePolicy.Supported) return;
         SetLargePages(true);
     }
 
@@ -41,6 +42,7 @@ public partial class MainWindow
 
     private async void SetLargePages(bool enable)
     {
+        if(!NvidiaSelected) return;
         if(busy || LauncherFiles.IsolatedProfile || !LargePagePolicy.Supported) { RefreshMenu(MoreButton.ContextMenu); return; }
         SetBusy(true);
         try

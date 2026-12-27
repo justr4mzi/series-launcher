@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        foreach (var toggle in new[] { XeOff, XeDouble, FramePlus, DlssDouble, DlssTriple, Limit20Fps, Limit25Fps, Limit30Fps })
+        foreach (var toggle in new[] { XeOff, XeDouble, FramePlus, DlssOff, DlssDouble, DlssTriple, Limit20Fps, Limit25Fps, Limit30Fps })
             toggle.Checked += (_, _) => RefreshCapLabel();
         FramePlus.Checked += (_, _) => preferTriple = true;
         XeDouble.Checked += (_, _) => preferTriple = false;
@@ -104,7 +104,7 @@ public partial class MainWindow : Window
             AimSensitivity.Value = saved.AimSensitivity;
             InvertMouseY.IsChecked = saved.InvertMouseY;
             InvertWheel.IsChecked = saved.InvertWheel;
-            (saved.DlssTriple ? DlssTriple : DlssDouble).IsChecked = true;
+            (!saved.NvidiaXeFg && !saved.LegacyNvidia ? DlssOff : saved.DlssTriple ? DlssTriple : DlssDouble).IsChecked = true;
             Native1080p.IsChecked = saved.Native1080p;
             Native1440p.IsChecked = saved.Native1440p;
             InputMode.ItemsSource = LauncherFiles.InputChoices;
@@ -176,7 +176,7 @@ public partial class MainWindow : Window
         await updates;
         if (!IsLoaded) return;
         RefreshPageStatus();
-        pageOfferPending = !LauncherFiles.IsolatedProfile &&
+        pageOfferPending = NvidiaSelected && !LauncherFiles.IsolatedProfile &&
             LargePagePolicy.Recommend(LargePagePolicy.InstalledMiB(), saved.LargePages, saved.LargePagesOfferSeen);
         if (pageOfferPending) TryOfferCache();
         if (!IsLoaded || cachePreview != null || cacheScanCancel != null || busy ||
@@ -300,7 +300,9 @@ public partial class MainWindow : Window
         {
             string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio,saved.ColourMode!=0));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
-            string? result = await NvidiaProfile.Ensure(Path.Combine(bin, LauncherFiles.EngineName(gpu.Engine)));
+            string executable=Path.Combine(bin,"tequila.exe");
+            if(await HustlerDownload.Hash(executable,default)!=Tequila.Hash) throw new InvalidDataException("Moteur NVIDIA endommagé.");
+            string? result = await NvidiaProfile.Ensure(executable);
             if (IsLoaded && result is not null) SettingsError.Text = result;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
@@ -522,10 +524,11 @@ public partial class MainWindow : Window
 
     private void ResolutionChanged(object sender, SelectionChangedEventArgs e)
     {
-        Native1080p.Visibility = Resolution.SelectedItem is SizeChoice { Is1080p: true }
+        bool scaleChoice=NvidiaSelected && !saved.LegacyNvidia && (FramePlus.IsChecked!=true || DlssOptions.Visibility==Visibility.Visible);
+        Native1080p.Visibility = !scaleChoice && Resolution.SelectedItem is SizeChoice { Is1080p: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
-        Native1440p.Visibility = Resolution.SelectedItem is SizeChoice { Is1440p: true }
+        Native1440p.Visibility = !scaleChoice && Resolution.SelectedItem is SizeChoice { Is1440p: true }
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -535,7 +538,7 @@ public partial class MainWindow : Window
     private void RefreshCapLabel()
     {
         bool dlss = (Gpu.SelectedItem as GraphicsChoice)?.Card?.IsRtx50 == true;
-        bool generated = dlss || XeOff.IsChecked != true;
+        bool generated = dlss ? saved.LegacyNvidia || DlssOff.IsChecked!=true : XeOff.IsChecked != true;
         bool triple = dlss ? DlssTriple.IsChecked == true : FramePlusModule.Native && FramePlus.IsChecked == true;
         int target = (Limit20Fps.IsChecked == true ? 20 : Limit25Fps.IsChecked == true ? 25 : 30) * (generated ? (triple ? 3 : 2) : 1);
         FpsTarget.Text = $"Cible : {target} FPS";
@@ -548,9 +551,13 @@ public partial class MainWindow : Window
 
     private void RefreshGraphicsOptions()
     {
+        ResolutionChanged(this,null!);
         RefreshCapLabel();
         var choice = Gpu.SelectedItem as GraphicsChoice;
         bool rtx50 = choice?.Card?.IsRtx50 == true;
+        DlssOff.Visibility=saved.LegacyNvidia?Visibility.Collapsed:Visibility.Visible;
+        if(rtx50 && saved.LegacyNvidia && DlssOff.IsChecked==true) DlssDouble.IsChecked=true;
+        GenerationLabel.Text=choice?.Card is {Vendor:0x10de} nv && !saved.LegacyNvidia && Tequila.DlssFg(nv) ? "DLSS 2× / XeFG 3×":"XeFG";
         DlssOptions.Visibility = rtx50 ? Visibility.Visible : Visibility.Collapsed;
         XeFg.Visibility = rtx50 ? Visibility.Collapsed : Visibility.Visible;
         bool supportsX3 = FramePlusModule.Native && choice?.Card is not null && !rtx50;
@@ -571,12 +578,13 @@ public partial class MainWindow : Window
     private void GpuChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ready && e.RemovedItems.Count != 0 && e.RemovedItems[0] is GraphicsChoice { Card: { } previous })
-            saved = saved.WithXeFg(previous, XeOff.IsChecked != true);
+            saved = saved.WithXeFg(previous, previous.IsRtx50?DlssOff.IsChecked!=true:XeOff.IsChecked != true);
         if (Gpu.SelectedItem is GraphicsChoice { Card: { IsRtx50: false } current })
             (!saved.XeFgFor(current) ? XeOff : preferTriple && FramePlusModule.Native ? FramePlus : XeDouble).IsChecked = true;
         if (ready)
         {
             RefreshGraphicsOptions();
+            RefreshPageStatus();
             _ = CheckNvidia();
         }
     }
@@ -719,7 +727,7 @@ public partial class MainWindow : Window
             if (!item.IsCheckable) continue;
             if (item.Tag is "LargePages")
             {
-                bool available = LargePagePolicy.Supported;
+                bool available = NvidiaSelected && LargePagePolicy.Supported;
                 item.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
                 item.IsChecked = available && saved.LargePages;
             }
@@ -924,7 +932,7 @@ public partial class MainWindow : Window
 
         if (error is null && Gpu.SelectedItem is GraphicsChoice { Card: { } gpu } && Monitor.SelectedItem is Display monitor && Resolution.SelectedItem is SizeChoice size)
         {
-            var config = saved.WithXeFg(gpu, XeOff.IsChecked != true) with
+            var config = saved.WithXeFg(gpu, gpu.IsRtx50?DlssOff.IsChecked!=true:XeOff.IsChecked != true) with
             {
                 GameFolder = gameFolder, Gpu = gpu.Key, Screen = monitor.Key, DisplayTarget = monitor.Preference, Resolution = size.Key,
                 Fullscreen = Fullscreen.IsChecked == true,
@@ -1036,11 +1044,9 @@ public partial class MainWindow : Window
         if (busy || checkingNvidia || !StoreSettings(requireGame: true)) return;
         if (LauncherFiles.GameRunning()) { Status.Text = "Un jeu est déjà en cours. Ferme-le avant de relancer."; return; }
         var gpu = ((GraphicsChoice)Gpu.SelectedItem).Card!;
-        if (gpu.Engine == "amd" && !(System.Runtime.Intrinsics.X86.Avx2.IsSupported
-            && System.Runtime.Intrinsics.X86.Bmi1.IsSupported && System.Runtime.Intrinsics.X86.Bmi2.IsSupported
-            && System.Runtime.Intrinsics.X86.Fma.IsSupported && System.Runtime.Intrinsics.X86.Lzcnt.IsSupported))
+        if (gpu.Engine=="amd" && (prepareOnly || !System.Runtime.Intrinsics.X86.Avx2.IsSupported))
         {
-            Status.Text = "Le moteur AMD 2305 PGO nécessite un processeur x86-64-v3 (AVX2, BMI et FMA).";
+            Status.Text=prepareOnly ? "Sur AMD, utilise Jouer pour préparer les shaders." : "Hustler nécessite un processeur compatible AVX2.";
             return;
         }
         var monitor = (Display)Monitor.SelectedItem;
@@ -1054,12 +1060,32 @@ public partial class MainWindow : Window
         string? progressPath = null;
         try
         {
-            var config = saved;
+            var original=saved;
+            var config=original;
+            if(Tequila.Use(gpu,config) && !config.TequilaConfigured)
+            {
+                bool portable=System.Windows.Forms.SystemInformation.PowerStatus.BatteryChargeStatus is not
+                    (System.Windows.Forms.BatteryChargeStatus.NoSystemBattery or System.Windows.Forms.BatteryChargeStatus.Unknown);
+                config=Tequila.Defaults(gpu,config,Hardware.Memory()?.RamMiB??0,portable);
+                LauncherFiles.Save(config);
+                saved=config;
+                preferTriple=false;
+                (config.SeriesX?SeriesX:SeriesS).IsChecked=true;
+                (config.MaximumQuality?MaximumQuality:config.MaxGraphics?MaxGraphics:NativeGraphics).IsChecked=true;
+                (config.NvidiaXeFg?XeDouble:XeOff).IsChecked=true;
+                (config.NvidiaXeFg?DlssDouble:DlssOff).IsChecked=true;
+                string scale=config.NvidiaScale switch { "0.5"=>"Performance","0.67"=>"Qualité",_=>"Natif" };
+                MessageBox.Show(this,$"Réglages NVIDIA adaptés à ton PC : Series {(config.SeriesX?"X":"S")}, rendu {scale}, génération {(config.NvidiaXeFg?"2×":"désactivée")}.","Premier lancement");
+            }
+            for(;;)
+            {
+            bool native=Tequila.Use(gpu,config);
             bool plus = FramePlusModule.UseX3(gpu, config);
             ColourStatus.Visibility=Visibility.Collapsed;
             string Engine(bool colours)=>LauncherFiles.EnginePath(gpu.Engine,
                 config.MenyooEnabled,config.ViEmotesEnabled,plus,config.CarLogosEnabled,config.MusicRadio,colours);
-            string bin = await Task.Run(() => Engine(config.ColourMode!=0));
+            string engineDir=await Task.Run(()=>Engine(config.ColourMode!=0));
+            string bin=native?await Task.Run(()=>Tequila.PrepareFolder(engineDir,config.MusicRadio!="")):engineDir;
             if (!prepareOnly)
             {
                 string notice=config.ViEmotesEnabled && (config.ViceHybrid || config.ViceNights || config.ViceNeon)
@@ -1077,7 +1103,8 @@ public partial class MainWindow : Window
                         return;
                     }
                     // A partially installed VISE must not be loaded on fallback.
-                    bin=await Task.Run(()=>Engine(false));
+                    engineDir=await Task.Run(()=>Engine(false));
+                    bin=native?await Task.Run(()=>Tequila.PrepareFolder(engineDir,false)):engineDir;
                     notice="VISE ou le mode de couleurs est indisponible. Lancement avec les couleurs d’origine.";
                 }
                 ColourStatus.Text=notice;
@@ -1086,6 +1113,7 @@ public partial class MainWindow : Window
             if (plus) await Task.Run(() => FramePlusModule.Install(bin, gpu.Engine == "nvidia"));
             if (prepareOnly)
             {
+                if(native) { Status.Text="Clique sur Jouer pour la préparation NVIDIA."; return; }
                 var offline=LauncherFiles.GameStart(bin,gpu,monitor,size,config);
                 Status.Text=await ShaderPreparation.Run(offline,gpu,config,true,ShowPreparation);
                 return;
@@ -1130,10 +1158,18 @@ public partial class MainWindow : Window
                 }
             }
             Status.Text = "Préparation du lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
-            ProcessStartInfo info = LauncherFiles.GameStart(bin, gpu, monitor, size, config);
-            var prepared = Path.Combine(info.Environment["LARP_CACHE_DIR"]!, "series-500.started");
-            bool firstRadeon = gpu.Engine == "amd" && !File.Exists(prepared);
-            const string firstMessage = "Préparation des shaders, une seule fois. Ce lancement est plus long.";
+            ProcessStartInfo info = LauncherFiles.GameStart(engineDir, gpu, monitor, size, config);
+            if(native)
+            {
+                if(!await LaunchTequila(info,gpu,config)) return;
+                config=original with { LegacyNvidia=true };
+                continue;
+            }
+            if(gpu.Engine=="amd")
+            {
+                await LaunchHustler(info,gpu,config);
+                return;
+            }
             try
             {
                 await ShaderPreparation.Run(info,gpu,config,false,ShowPreparation);
@@ -1156,8 +1192,7 @@ public partial class MainWindow : Window
                     return;
                 }
             }
-            Status.Text = firstRadeon ? firstMessage : "Préparation des shaders et des pipelines…";
-            if (firstRadeon) await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            Status.Text = "Préparation des shaders et des pipelines…";
             progressPath = LauncherFiles.ShaderProgress;
             using (File.Create(progressPath)) { }
             if (LauncherFiles.GameRunning()) throw new InvalidOperationException("Un jeu est déjà en cours.");
@@ -1173,11 +1208,6 @@ public partial class MainWindow : Window
                 process.Refresh();
                 if (process.MainWindowHandle != IntPtr.Zero)
                 {
-                    if (firstRadeon)
-                    {
-                        try { using var marker = new FileStream(prepared, FileMode.CreateNew, FileAccess.Write); }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                    }
                     busy = false;
                     Close();
                     return;
@@ -1186,12 +1216,17 @@ public partial class MainWindow : Window
                 await Task.Delay(350);
             }
             Status.Text = $"Le moteur s’est arrêté avant d’ouvrir le jeu (code 0x{process.ExitCode:X8}).";
+            return;
+            }
         }
+        catch (OperationCanceledException) { Status.Text="Préparation arrêtée. Clique sur Jouer pour reprendre."; }
+        catch (Exception ex) when(gpu.Engine=="amd" && ex is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException or Win32Exception)
+        { Status.Text="Préparation AMD : "+ex.Message; }
         catch (InvalidOperationException ex) { Status.Text = ex.Message; }
         catch (IOException ex) when (prepareOnly) { Status.Text = ex.Message; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception or OperationCanceledException)
         {
-            Status.Text = "Impossible de préparer ou de lancer le moteur sur ce PC.";
+            Status.Text = "Impossible de préparer ou de lancer le moteur : "+ex.Message;
         }
         finally
         {

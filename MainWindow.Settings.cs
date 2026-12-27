@@ -43,7 +43,36 @@ public partial class MainWindow
         void Caption(string text) => SettingRows.Children.Add(new TextBlock { Text=text,
             Foreground=System.Windows.Media.Brushes.MistyRose, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,5,0,10) });
         if(selected==3) { ShowRadio(MusicApps.Installed); return; }
-        if (selected==1)
+        if (selected==1 && !NvidiaSelected)
+            Caption("AMD · La première préparation se fait avec Jouer (15 à 25 min). Charge ta partie dans la petite fenêtre. Les sauvegardes y sont copiées. F8 ouvre le panneau à gauche, F7 reste disponible pour Menyoo.");
+        if(selected==0 && NvidiaSelected)
+        {
+            Caption("Moteur NVIDIA");
+            var engine=new ComboBox { ItemsSource=new[]{"Nouveau moteur","Ancien moteur"},SelectedIndex=saved.LegacyNvidia?1:0 };
+            SettingRows.Children.Add(engine);
+            Caption("Rendu du nouveau moteur");
+            var render=new ComboBox { ItemsSource=new[]{"Natif","Qualité","Performance"},SelectedIndex=saved.NvidiaScale switch {"0.5"=>2,"0.67"=>1,_=>0},IsEnabled=!saved.LegacyNvidia };
+            SettingRows.Children.Add(render);
+            Caption("Le 3× hors RTX 50 lance l’ancien moteur. Au premier lancement, les réglages sont adaptés à ton PC.");
+            engine.SelectionChanged+=(_,_)=>{
+                saved=saved with { LegacyNvidia=engine.SelectedIndex==1 };
+                render.IsEnabled=!saved.LegacyNvidia;
+                RefreshGraphicsOptions();
+                SaveNvidiaChoice();
+            };
+            render.SelectionChanged+=(_,_)=>{
+                saved=saved with { NvidiaScale=render.SelectedIndex switch {2=>"0.5",1=>"0.67",_=>"1"},NvidiaScaleChosen=true };
+                SaveNvidiaChoice();
+            };
+            void SaveNvidiaChoice()
+            {
+                try { LauncherFiles.Save(saved); }
+                catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException) { Caption("Enregistrement impossible : "+ex.Message); }
+            }
+        }
+        if(selected==1 && NvidiaSelected && !saved.LegacyNvidia)
+            Caption("Clique sur Jouer pour préparer le nouveau moteur NVIDIA. Prévois 11 Gio et 30 minutes ou plus. Tu peux annuler et reprendre plus tard.");
+        if (selected==1 && NvidiaSelected && saved.LegacyNvidia)
         {
             Caption("Le premier lancement prépare les shaders et les pipelines disponibles pour ta carte. Tu peux relancer cette étape sans ouvrir le jeu. Les caches existants sont conservés.");
             var prepare=new Button { Content="Précompiler les shaders et pipelines", Style=(Style)FindResource("Primary"), Margin=new Thickness(0,3,0,14) };

@@ -78,7 +78,8 @@ internal static class WindowsCrashEvidence
                     if (!int.TryParse(hex ? pid[2..] : pid, hex ? NumberStyles.HexNumber : NumberStyles.None,
                         CultureInfo.InvariantCulture, out int id) || id != session.Pid) continue;
                     if (!string.Equals(Field("AppName"), session.Build.Engine == "amd" ? CrashProtocol.EngineName :
-                        CrashProtocol.VodkaEngineName, StringComparison.OrdinalIgnoreCase)) continue;
+                        CrashProtocol.VodkaEngineName, StringComparison.OrdinalIgnoreCase) &&
+                        !(session.Build.Engine=="nvidia" && CrashProtocol.IsTequila(Field("AppName")??""))) continue;
                     evidence = evidence with { Logs = logs with { WindowsModule = EngineCrashEvidence.Module(Field("ModuleName") ?? "") } };
                     break;
                 }

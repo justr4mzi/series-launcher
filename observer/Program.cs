@@ -30,7 +30,8 @@ catch (Exception ex) when (LocalFailure(ex)) { return 1; }
 return 2;
 
 bool IsEngine(string path) => Path.IsPathFullyQualified(path) &&
-    (Path.GetFileName(path).Equals(CrashProtocol.EngineName, StringComparison.OrdinalIgnoreCase) ||
+    (CrashProtocol.IsTequila(path) ||
+     Path.GetFileName(path).Equals(CrashProtocol.EngineName, StringComparison.OrdinalIgnoreCase) ||
      Path.GetFileName(path).Equals(CrashProtocol.VodkaEngineName, StringComparison.OrdinalIgnoreCase)) &&
     Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(
         Path.GetFullPath(Path.Combine(profile, "engines-v1"))) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -47,11 +48,14 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
 
     var launch = new ProcessStartInfo(engine)
     {
-        WorkingDirectory = Path.GetDirectoryName(engine)!,
+        WorkingDirectory = Path.GetFileName(engine).Equals(CrashProtocol.EngineName,StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(profile,"data") : Path.GetDirectoryName(engine)!,
         UseShellExecute = false,
         CreateNoWindow = true
     };
     foreach (string argument in arguments) launch.ArgumentList.Add(argument);
+    string? embed=launch.Environment.EnvironmentValue("TEQUILA_NATIVE_EMBED_DIR");
+    launch.RedirectStandardOutput=CrashProtocol.IsTequila(engine) && embed!=null;
     if (isolated) launch.Environment.Remove("LEONIDA_CRASH_TEST_ENDPOINT");
     CrashReports? store = null;
     CrashSession? session = null;
@@ -63,15 +67,7 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
             session = new(id, WindowsCrashEvidence.CurrentBoot()?.Id, DateTime.UtcNow, build);
             store.SaveSession(session);
             Directory.CreateDirectory(logDirectory);
-            if (build.Engine == "amd" && isolated)
-            {
-                // The private Fusion runtime writes tracing events to stderr.
-                launch.Environment.Remove("LARP_LOG_FILE");
-                launch.RedirectStandardError = true;
-            }
-            else if (build.Engine == "amd")
-                launch.Environment["LARP_LOG_FILE"] = LogPath(id);
-            else if (build.Engine is "nvidia" or "intel")
+            if (build.Engine is "amd" or "nvidia")
                 launch.RedirectStandardError = true;
         }
     }
@@ -90,6 +86,7 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
     using (engineProcess)
     {
         using var drainEnd = new CancellationTokenSource();
+        Task output=launch.RedirectStandardOutput?CrashProtocol.ReadNativeOutput(engineProcess,embed!):Task.CompletedTask;
         Task drain = launch.RedirectStandardError ? CaptureErrors(engineProcess, LogPath(id), drainEnd.Token) : Task.CompletedTask;
         await Send(engineProcess.Id);
         Task exit = engineProcess.WaitForExitAsync();
@@ -115,11 +112,15 @@ async Task Supervise(Guid id, string engine, string metadata, string[] arguments
         await exit;
         drainEnd.CancelAfter(TimeSpan.FromSeconds(2));
         await drain;
+        await Task.WhenAny(output,Task.Delay(2000));
         int code = engineProcess.ExitCode;
         await Send(code);
         pipe.Dispose();
         if (session is not null && store is not null)
         {
+            if((session.Build.Engine=="amd" && code is 75 or 1223) ||
+               (CrashProtocol.IsTequila(engine) && (code==76 || (embed!=null && File.Exists(Path.Combine(embed,"cancelled"))))))
+            { store.Discard(session); return; }
             var evidence = code == 0 ? new CrashEvidence(session.Phase, []) : ReadEvidence(session, null);
             store.ObserveExit(session, code, evidence);
             await RecoverAndDeliver(store);
