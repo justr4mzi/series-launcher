@@ -11,7 +11,7 @@ namespace LeonidaLauncher;
 
 internal static class Tequila
 {
-    internal const string Hash="aebc6873ceba94065ebcb7883b750539c796d99c9df3cdd592885944736d6f9a";
+    internal const string Hash="087c9eeb555efa7946ff39fbde4ee7cfaebb8d36f36f6ab1b1016cb82030b23e";
     internal static bool Use(GraphicsCard card,Preferences p) =>
         card.Engine=="nvidia" && !p.LegacyNvidia && !FramePlusModule.UseX3(card,p);
     internal static bool DlssFg(GraphicsCard card) => card.IsRtx50 ||

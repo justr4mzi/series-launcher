@@ -1,22 +1,24 @@
 # Construire et publier une version
 
-## Assemblage 6.0.2
+## Assemblage 6.1.0
 
-Les paquets moteur restent ceux de la 6.0.0. Pour les tests CoinToss, passer à `dotnet run --project tests/cointoss -c Release --` le chemin d’un dossier contenant les deux fichiers de base vérifiés. Avec `--live CHEMIN_INEXISTANT`, ce test effectue un téléchargement réel dans un nouveau profil. Ne jamais joindre les fichiers de rendu aux sources ou aux distributions.
+Pour les tests CoinToss, passer à `dotnet run --project tests/cointoss -c Release --` le chemin d’un dossier contenant les deux fichiers de base vérifiés. Avec `--live CHEMIN_INEXISTANT`, ce test effectue un téléchargement réel dans un nouveau profil. Ne jamais joindre les fichiers de rendu aux sources ou aux distributions.
 
 Utiliser le SDK .NET 8 x64 sous Windows. Extraire `Hustler-AMD-beta7.1-source.zip` et, à la racine `hustler-amd-beta7.1`, appliquer `git apply --ignore-whitespace -p2 chemin/series-launcher.patch`. Voir les instructions Rust du projet amont. Pour l’assemblage avec les binaires fournis, ne pas recompiler les ASI ni les moteurs.
 
-Utiliser sans recompression les archives fournies : `amd.zip` (79 207 168 octets, SHA-256 `f0d363252a9bca8b3731f3590d41d62037641b0cad28b0ecf01f5128e62326ed`) et `nvidia.zip` (220 901 350 octets, `8584db6899f09c66b4d29327128641bcdf79cf1c3c74053996851e8450bb2ee5`). Les correctifs GPL-3.0 et les polices sont dans `moteurs/amd` et `moteurs/nvidia`. Base Tequila : `2dc2158901de419991d1d2c8ff8d1de4b51bab73`. Exclure les données de jeu, les mods, `hustler.exe`, `render.pack` et `render.pipelines`. Pour XeFG 3×, fournir `SeriesNativeMfg.dll`, `SeriesVodkaMfg.dll`, `MinHook-LICENSE.txt` et `MFG-Unlocker-LICENSE.txt` sous `obj/native`.
+Le moteur AMD est compilé avec Rust 1.98.1 et `-Cprofile-use`, avec un profil enregistré en jeu.
+
+Utiliser sans recompression les archives fournies : `amd.zip` (78 844 029 octets, SHA-256 `f3b6abb842ef5cd465eeae8eecba000f079d49f4fd97ba7bf0c3b5f84b39ee49`) et `nvidia.zip` (220 902 151 octets, `cdbf366d3c1bd38053d85f652b3a6d581d813af4d4eabdf1f3e609f07db1a9c2`). Les correctifs GPL-3.0 et les polices sont dans `moteurs/amd` et `moteurs/nvidia`. Base Tequila : `2dc2158901de419991d1d2c8ff8d1de4b51bab73`. Exclure les données de jeu, les mods, `hustler.exe`, `render.pack` et `render.pipelines`. Pour XeFG 3×, fournir `SeriesNativeMfg.dll`, `SeriesVodkaMfg.dll`, `MinHook-LICENSE.txt` et `MFG-Unlocker-LICENSE.txt` sous `obj/native`.
 
 ```powershell
-$options = @('-c','Release','-r','win-x64','--self-contained','true','-m:12','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
+$options = @('-c','Release','-r','win-x64','--self-contained','true','-m:2','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
 dotnet publish observer/CrashObserver.csproj @options -o obj/observer-windows
 dotnet publish Launcher.csproj @options -p:BundleEngines=true -p:NativeMfg=true "-p:CrashObserverBundle=$PWD\obj\observer-windows\SeriesLauncher.CrashObserver.exe" -o bin/series-6
 dotnet run --project tests/cache -c Release
 dotnet run --project tests/hustler -c Release -- "bin/Release/net8.0-windows/win-x64/Grand Theft Auto VI.dll"
 ```
 
-Le test hors jeu accepte les chemins des anciens ASI radio en arguments supplémentaires. Les ressources graphiques facultatives et les propriétés de l’installeur sont décrites plus bas. Utiliser `tools/make_delta.py` avec l’EXE public 5.5.1, puis `tests/update` avec l’ancien EXE, le delta et le nouvel EXE.
+Le test hors jeu accepte les chemins des ASI radio 8 à 11 en arguments supplémentaires. Les ressources graphiques facultatives et les propriétés de l’installeur sont décrites plus bas. Utiliser `tools/make_delta.py` avec l’EXE public 6.0.2, puis `tests/update` avec l’ancien EXE, le delta et le nouvel EXE.
 
 ## Assemblage 5.5.1 (historique)
 

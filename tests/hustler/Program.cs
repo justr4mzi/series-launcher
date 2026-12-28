@@ -43,8 +43,8 @@ try
 {
     var display=Activator.CreateInstance(T("Display"),Screen.PrimaryScreen,null)!;
     foreach(var (name,length,hash) in new[]{
-        ("amd.zip",79207168,"f0d363252a9bca8b3731f3590d41d62037641b0cad28b0ecf01f5128e62326ed"),
-        ("nvidia.zip",220901350,"8584db6899f09c66b4d29327128641bcdf79cf1c3c74053996851e8450bb2ee5")})
+        ("amd.zip",78844029,"f3b6abb842ef5cd465eeae8eecba000f079d49f4fd97ba7bf0c3b5f84b39ee49"),
+        ("nvidia.zip",220902151,"cdbf366d3c1bd38053d85f652b3a6d581d813af4d4eabdf1f3e609f07db1a9c2")})
     {
         using var package=assembly.GetManifestResourceStream(name)!;
         Require(package.Length==length && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(package))
@@ -91,15 +91,70 @@ try
             tool.Environment.ContainsKey("LARP_JOIN_EDGES")== (family=="rdna3"),"RDNA 3 only");
     }
     foreach(string path in args.Skip(1))
+    foreach(string location in new[]{"","native"})
     {
         string previous=lab.CreateSubdirectory(Guid.NewGuid().ToString("N")).FullName;
-        string plugins=Directory.CreateDirectory(Path.Combine(previous,"native","plugins")).FullName;
+        string plugins=Directory.CreateDirectory(Path.Combine(previous,location,"plugins")).FullName;
         File.Copy(path,Path.Combine(plugins,"spotify_radio.asi"));
         File.WriteAllText(Path.Combine(plugins,"spotify_radio.ini"),"test=123");
+        var services=new[]{"spotify","apple-music","deezer"};
+        foreach(string service in services)
+        {
+            string account=Directory.CreateDirectory(Path.Combine(plugins,"spotify_radio",service)).FullName;
+            File.WriteAllText(Path.Combine(account,"session.test"),"mock-"+service);
+        }
         string staged=previous+"-new";
         Call("MusicRadio","CopySettings",previous,staged);
         Require(File.ReadAllText(Path.Combine(staged,"plugins","spotify_radio.ini"))=="test=123","migration");
+        foreach(string service in services)
+        foreach(string folder in new[]{plugins,Path.Combine(staged,"plugins")})
+            Require(File.ReadAllText(Path.Combine(folder,"spotify_radio",service,"session.test"))=="mock-"+service,service);
     }
+    foreach(var (vendor,oldProfile,location) in new[]{
+        ("amd","amd-hustler-series3-r3",""),
+        ("nvidia","nvidia-tequila-v2","native")})
+    {
+        string previous=lab.CreateSubdirectory("engines-v1/series-202/"+oldProfile+"-radio-vise-0.9.5-602").FullName;
+        string plugins=Directory.CreateDirectory(Path.Combine(previous,location,"plugins")).FullName;
+        using(var plugin=assembly.GetManifestResourceStream("spotify_radio.asi")!)
+        using(var target=File.Create(Path.Combine(plugins,"spotify_radio.asi"))) plugin.CopyTo(target);
+        File.WriteAllText(Path.Combine(plugins,"spotify_radio.ini"),"spotify_gain=-3");
+        string[] services={"spotify","apple-music","deezer"};
+        foreach(string service in services)
+        {
+            string data=Directory.CreateDirectory(Path.Combine(plugins,"spotify_radio",service)).FullName;
+            File.WriteAllText(Path.Combine(data,"session.test"),vendor+service);
+        }
+        string installed=(string)Call("LauncherFiles","EnginePath",vendor,false,false,false,false,"spotify",false);
+        Require(!Path.GetFileName(installed).StartsWith(oldProfile+"-"),"new engine profile");
+        foreach(string path in new[]{plugins,Path.Combine(installed,location,"plugins")})
+        {
+            Require(File.ReadAllText(Path.Combine(path,"spotify_radio.ini"))=="spotify_gain=-3","radio settings");
+            foreach(string service in services)
+                Require(File.ReadAllText(Path.Combine(path,"spotify_radio",service,"session.test"))==vendor+service,"radio "+service);
+        }
+    }
+    string[] slots={"saves","saves-slot2"};
+    foreach(string slot in slots)
+    {
+        string folder=lab.CreateSubdirectory(Path.Combine("data","7952987A",slot)).FullName;
+        File.WriteAllText(Path.Combine(folder,"slot.test"),"602-"+slot);
+    }
+    foreach(string backup in new[]{"avant-hustler","avant-tequila"})
+    {
+        Call("Hustler","Backup",CancellationToken.None,backup);
+        Call("Hustler","Backup",CancellationToken.None,backup);
+        foreach(string slot in slots)
+        foreach(string folder in new[]{"data",Path.Combine("auto-backups",backup)})
+            Require(File.ReadAllText(Path.Combine(lab.FullName,folder,"7952987A",slot,"slot.test"))=="602-"+slot,slot);
+    }
+    string packDir=lab.CreateSubdirectory("upgrade602").FullName;
+    string oldCollection=Path.Combine(packDir,"collect-"+Call("Hustler","Key","game602"));
+    string pc=Directory.CreateDirectory(Path.Combine(oldCollection,"pipelines","pc")).FullName;
+    File.WriteAllText(Path.Combine(pc,"created-shaders.bin"),"602");
+    File.WriteAllText(Path.Combine(oldCollection,"family.txt"),"rdna2");
+    Require((string)Call("Hustler","Collection",packDir,"game602")==oldCollection &&
+        File.ReadAllText(Path.Combine(pc,"created-shaders.bin"))=="602","reuse 6.0.2 collection");
     var bin=lab.CreateSubdirectory("engines-v1/series-202/mock");
     string exe=Path.Combine(bin.FullName,"hustler.exe");
     foreach(var file in Directory.GetFiles(AppContext.BaseDirectory,"Smoke.*"))
@@ -216,7 +271,7 @@ try
     normal.Environment["TEST_COLLECT"]=shaders;
     Require(await (Task<string>)Call("Hustler","RunCollection",normal,shaders,progress,CancellationToken.None)=="rdna3","normal collection");
     Console.WriteLine("AMD: 3 diagnostics (collection, observer and direct), normal collection OK");
-    Console.WriteLine($"OK: 36 configurations, 4 familles, {args.Length-1} migrations.");
+    Console.WriteLine($"OK: 36 configurations, 4 familles, {2*(args.Length-1)} migrations radio, collecte 6.0.2.");
 }
 finally
 {

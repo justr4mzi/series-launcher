@@ -62,8 +62,8 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 
 internal static class LauncherFiles
 {
-    internal const string AmdProfile = "amd-hustler-series3-r3";
-    internal const string NvidiaProfile = "nvidia-tequila-v2";
+    internal const string AmdProfile = "amd-hustler-series3-r4";
+    internal const string NvidiaProfile = "nvidia-tequila-v3";
     internal const string NvidiaRevision = "330ec3044bb28214297d22537148ecd81efd78fd";
     public const string GameName = "game_scarlett_master.exe";
     // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.

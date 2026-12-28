@@ -1,3 +1,64 @@
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/apps/game/src/lib.rs tequila-nv/native/apps/game/src/lib.rs
+--- ../src-origine/tequila/native/apps/game/src/lib.rs	2026-12-26 22:19:36.189250800 +0100
++++ tequila-nv/native/apps/game/src/lib.rs	2026-12-26 22:19:50.670565400 +0100
+@@ -1,6 +1,8 @@
+ //! The library the game's PC program begins in (`tequila_pc::system::program`, docs/PC_SYSTEM.md): Windows starts the program, whose first
+ //! instruction jumps to [`tequila_start`].
+ 
++mod series_pad;
++
+ /// Memory for our own code: every thread takes it from a store of its own, so the threads that record, read files and make pipelines do not wait for
+ /// each other. (The engine has its own ways; what it asks the C library for is Windows'.)
+ #[global_allocator]
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/apps/game/src/series_pad.rs tequila-nv/native/apps/game/src/series_pad.rs
+--- ../src-origine/tequila/native/apps/game/src/series_pad.rs	1970-01-01 01:00:00.000000000 +0100
++++ tequila-nv/native/apps/game/src/series_pad.rs	2026-12-26 22:19:50.671568100 +0100
+@@ -0,0 +1,45 @@
++//! The pad for a plugin's panel, as exports of the program: see `held` in `tequila-input`.
++//! A plugin finds them with `GetProcAddress` in `tequila_game.dll`.
++
++use tequila_pc::pad_for_plugins as held;
++
++/// XInput's `XINPUT_GAMEPAD`.
++#[repr(C)]
++pub struct Gamepad {
++    buttons: u16,
++    triggers: [u8; 2],
++    sticks: [i16; 4],
++}
++
++/// All pads together, whatever is held back from the title. 1 with a pad, 0 without one.
++///
++/// # Safety
++/// `out` points to a `Gamepad` that may be written, or is null.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn series_pad_read(out: *mut Gamepad) -> u32 {
++    let (Some(pad), false) = (held::read(), out.is_null()) else {
++        return 0;
++    };
++    let seen = Gamepad {
++        buttons: pad.buttons,
++        triggers: pad.triggers.map(|pulled| (pulled.clamp(0.0, 1.0) * 255.0) as u8),
++        sticks: pad.sticks.map(|moved| (moved.clamp(-1.0, 1.0) * 32767.0) as i16),
++    };
++    // SAFETY: the caller's promise.
++    unsafe { out.write(seen) };
++    1
++}
++
++/// Keeps `mask` from the title for `ms` milliseconds (2 seconds at most): XInput's button bits, 1 << 16
++/// the triggers, 1 << 17 the left stick, 1 << 18 the right one.
++#[unsafe(no_mangle)]
++pub extern "C" fn series_pad_hold(mask: u32, ms: u32) {
++    held::hold(mask, ms);
++}
++
++/// Shows `mask` (XInput's button bits) as pressed to the title for `ms` milliseconds from now, whatever the
++/// pad does and whatever is held back; 0 lets go at once. The title's radio menu stays open that way.
++#[unsafe(no_mangle)]
++pub extern "C" fn series_pad_press(mask: u32, ms: u32) {
++    held::press(mask as u16, ms);
++}
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/Cargo.lock tequila-nv/native/Cargo.lock
 --- ../src-origine/tequila/native/Cargo.lock	2026-12-26 22:19:36.187250900 +0100
 +++ tequila-nv/native/Cargo.lock	2026-12-26 22:24:14.045574300 +0100
@@ -126,67 +187,6 @@ diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/Cargo.toml
  larp-pe = { path = "crates/larp-pe" }
  larp-loader = { path = "crates/larp-loader" }
  larp-formats = { path = "crates/larp-formats" }
-diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/apps/game/src/lib.rs tequila-nv/native/apps/game/src/lib.rs
---- ../src-origine/tequila/native/apps/game/src/lib.rs	2026-12-26 22:19:36.189250800 +0100
-+++ tequila-nv/native/apps/game/src/lib.rs	2026-12-26 22:19:50.670565400 +0100
-@@ -1,6 +1,8 @@
- //! The library the game's PC program begins in (`tequila_pc::system::program`, docs/PC_SYSTEM.md): Windows starts the program, whose first
- //! instruction jumps to [`tequila_start`].
- 
-+mod series_pad;
-+
- /// Memory for our own code: every thread takes it from a store of its own, so the threads that record, read files and make pipelines do not wait for
- /// each other. (The engine has its own ways; what it asks the C library for is Windows'.)
- #[global_allocator]
-diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/apps/game/src/series_pad.rs tequila-nv/native/apps/game/src/series_pad.rs
---- ../src-origine/tequila/native/apps/game/src/series_pad.rs	1970-01-01 01:00:00.000000000 +0100
-+++ tequila-nv/native/apps/game/src/series_pad.rs	2026-12-26 22:19:50.671568100 +0100
-@@ -0,0 +1,45 @@
-+//! The pad for a plugin's panel, as exports of the program: see `held` in `tequila-input`.
-+//! A plugin finds them with `GetProcAddress` in `tequila_game.dll`.
-+
-+use tequila_pc::pad_for_plugins as held;
-+
-+/// XInput's `XINPUT_GAMEPAD`.
-+#[repr(C)]
-+pub struct Gamepad {
-+    buttons: u16,
-+    triggers: [u8; 2],
-+    sticks: [i16; 4],
-+}
-+
-+/// All pads together, whatever is held back from the title. 1 with a pad, 0 without one.
-+///
-+/// # Safety
-+/// `out` points to a `Gamepad` that may be written, or is null.
-+#[unsafe(no_mangle)]
-+pub unsafe extern "C" fn series_pad_read(out: *mut Gamepad) -> u32 {
-+    let (Some(pad), false) = (held::read(), out.is_null()) else {
-+        return 0;
-+    };
-+    let seen = Gamepad {
-+        buttons: pad.buttons,
-+        triggers: pad.triggers.map(|pulled| (pulled.clamp(0.0, 1.0) * 255.0) as u8),
-+        sticks: pad.sticks.map(|moved| (moved.clamp(-1.0, 1.0) * 32767.0) as i16),
-+    };
-+    // SAFETY: the caller's promise.
-+    unsafe { out.write(seen) };
-+    1
-+}
-+
-+/// Keeps `mask` from the title for `ms` milliseconds (2 seconds at most): XInput's button bits, 1 << 16
-+/// the triggers, 1 << 17 the left stick, 1 << 18 the right one.
-+#[unsafe(no_mangle)]
-+pub extern "C" fn series_pad_hold(mask: u32, ms: u32) {
-+    held::hold(mask, ms);
-+}
-+
-+/// Shows `mask` (XInput's button bits) as pressed to the title for `ms` milliseconds from now, whatever the
-+/// pad does and whatever is held back; 0 lets go at once. The title's radio menu stays open that way.
-+#[unsafe(no_mangle)]
-+pub extern "C" fn series_pad_press(mask: u32, ms: u32) {
-+    held::press(mask as u16, ms);
-+}
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-core/src/switch.rs tequila-nv/native/crates/larp-core/src/switch.rs
 --- ../src-origine/tequila/native/crates/larp-core/src/switch.rs	2026-12-26 22:19:36.194256500 +0100
 +++ tequila-nv/native/crates/larp-core/src/switch.rs	2026-12-26 22:19:55.754257400 +0100
@@ -298,127 +298,10 @@ diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/lar
  pub use prepare::{PrepareError, PreparedImage, prepare};
  pub use relocate::{MoveError, Moved, function_ends, move_data};
  pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
-diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/Cargo.toml tequila-nv/native/crates/larp-overlay/Cargo.toml
---- ../src-origine/tequila/native/crates/larp-overlay/Cargo.toml	1970-01-01 01:00:00.000000000 +0100
-+++ tequila-nv/native/crates/larp-overlay/Cargo.toml	2026-12-26 22:19:55.958777700 +0100
-@@ -0,0 +1,14 @@
-+[package]
-+name = "larp-overlay"
-+description = "The in-game overlays' look: theme, text, drawing, panels and hit testing. No D3D12 or Windows."
-+version.workspace = true
-+edition.workspace = true
-+rust-version.workspace = true
-+license.workspace = true
-+publish.workspace = true
-+
-+[dependencies]
-+ab_glyph = "0.2"
-+
-+[lints]
-+workspace = true
 Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/Bold.ttf and tequila-nv/native/crates/larp-overlay/assets/Bold.ttf differ
 Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/Heading.ttf and tequila-nv/native/crates/larp-overlay/assets/Heading.ttf differ
 Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/ItalicBlack.ttf and tequila-nv/native/crates/larp-overlay/assets/ItalicBlack.ttf differ
 Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/ItalicBold.ttf and tequila-nv/native/crates/larp-overlay/assets/ItalicBold.ttf differ
-diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/assets/OFL.txt tequila-nv/native/crates/larp-overlay/assets/OFL.txt
---- ../src-origine/tequila/native/crates/larp-overlay/assets/OFL.txt	1970-01-01 01:00:00.000000000 +0100
-+++ tequila-nv/native/crates/larp-overlay/assets/OFL.txt	2026-12-26 22:19:55.961777800 +0100
-@@ -0,0 +1,93 @@
-+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
-+
-+This Font Software is licensed under the SIL Open Font License, Version 1.1.
-+This license is copied below, and is also available with a FAQ at:
-+http://scripts.sil.org/OFL
-+
-+
-+-----------------------------------------------------------
-+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
-+-----------------------------------------------------------
-+
-+PREAMBLE
-+The goals of the Open Font License (OFL) are to stimulate worldwide
-+development of collaborative font projects, to support the font creation
-+efforts of academic and linguistic communities, and to provide a free and
-+open framework in which fonts may be shared and improved in partnership
-+with others.
-+
-+The OFL allows the licensed fonts to be used, studied, modified and
-+redistributed freely as long as they are not sold by themselves. The
-+fonts, including any derivative works, can be bundled, embedded,
-+redistributed and/or sold with any software provided that any reserved
-+names are not used by derivative works. The fonts and derivatives,
-+however, cannot be released under any other type of license. The
-+requirement for fonts to remain under this license does not apply
-+to any document created using the fonts or their derivatives.
-+
-+DEFINITIONS
-+"Font Software" refers to the set of files released by the Copyright
-+Holder(s) under this license and clearly marked as such. This may
-+include source files, build scripts and documentation.
-+
-+"Reserved Font Name" refers to any names specified as such after the
-+copyright statement(s).
-+
-+"Original Version" refers to the collection of Font Software components as
-+distributed by the Copyright Holder(s).
-+
-+"Modified Version" refers to any derivative made by adding to, deleting,
-+or substituting -- in part or in whole -- any of the components of the
-+Original Version, by changing formats or by porting the Font Software to a
-+new environment.
-+
-+"Author" refers to any designer, engineer, programmer, technical
-+writer or other person who contributed to the Font Software.
-+
-+PERMISSION & CONDITIONS
-+Permission is hereby granted, free of charge, to any person obtaining
-+a copy of the Font Software, to use, study, copy, merge, embed, modify,
-+redistribute, and sell modified and unmodified copies of the Font
-+Software, subject to the following conditions:
-+
-+1) Neither the Font Software nor any of its individual components,
-+in Original or Modified Versions, may be sold by itself.
-+
-+2) Original or Modified Versions of the Font Software may be bundled,
-+redistributed and/or sold with any software, provided that each copy
-+contains the above copyright notice and this license. These can be
-+included either as stand-alone text files, human-readable headers or
-+in the appropriate machine-readable metadata fields within text or
-+binary files as long as those fields can be easily viewed by the user.
-+
-+3) No Modified Version of the Font Software may use the Reserved Font
-+Name(s) unless explicit written permission is granted by the corresponding
-+Copyright Holder. This restriction only applies to the primary font name as
-+presented to the users.
-+
-+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
-+Software shall not be used to promote, endorse or advertise any
-+Modified Version, except to acknowledge the contribution(s) of the
-+Copyright Holder(s) and the Author(s) or with their explicit written
-+permission.
-+
-+5) The Font Software, modified or unmodified, in part or in whole,
-+must be distributed entirely under this license, and must not be
-+distributed under any other license. The requirement for fonts to
-+remain under this license does not apply to any document created
-+using the Font Software.
-+
-+TERMINATION
-+This license becomes null and void if any of the above conditions are
-+not met.
-+
-+DISCLAIMER
-+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
-+OTHER DEALINGS IN THE FONT SOFTWARE.
-Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/Regular.ttf and tequila-nv/native/crates/larp-overlay/assets/Regular.ttf differ
-Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/SemiBold.ttf and tequila-nv/native/crates/larp-overlay/assets/SemiBold.ttf differ
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/assets/make-fonts.py tequila-nv/native/crates/larp-overlay/assets/make-fonts.py
 --- ../src-origine/tequila/native/crates/larp-overlay/assets/make-fonts.py	1970-01-01 01:00:00.000000000 +0100
 +++ tequila-nv/native/crates/larp-overlay/assets/make-fonts.py	2026-12-26 22:19:55.963777600 +0100
@@ -540,6 +423,123 @@ diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/lar
 +    )
 +    for face in FACES:
 +        make_face(*face)
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/assets/OFL.txt tequila-nv/native/crates/larp-overlay/assets/OFL.txt
+--- ../src-origine/tequila/native/crates/larp-overlay/assets/OFL.txt	1970-01-01 01:00:00.000000000 +0100
++++ tequila-nv/native/crates/larp-overlay/assets/OFL.txt	2026-12-26 22:19:55.961777800 +0100
+@@ -0,0 +1,93 @@
++Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
++
++This Font Software is licensed under the SIL Open Font License, Version 1.1.
++This license is copied below, and is also available with a FAQ at:
++http://scripts.sil.org/OFL
++
++
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
++
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font creation
++efforts of academic and linguistic communities, and to provide a free and
++open framework in which fonts may be shared and improved in partnership
++with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded,
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply
++to any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software components as
++distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to, deleting,
++or substituting -- in part or in whole -- any of the components of the
++Original Version, by changing formats or by porting the Font Software to a
++new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed, modify,
++redistribute, and sell modified and unmodified copies of the Font
++Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components,
++in Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the corresponding
++Copyright Holder. This restriction only applies to the primary font name as
++presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created
++using the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/Regular.ttf and tequila-nv/native/crates/larp-overlay/assets/Regular.ttf differ
+Binary files ../src-origine/tequila/native/crates/larp-overlay/assets/SemiBold.ttf and tequila-nv/native/crates/larp-overlay/assets/SemiBold.ttf differ
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/Cargo.toml tequila-nv/native/crates/larp-overlay/Cargo.toml
+--- ../src-origine/tequila/native/crates/larp-overlay/Cargo.toml	1970-01-01 01:00:00.000000000 +0100
++++ tequila-nv/native/crates/larp-overlay/Cargo.toml	2026-12-26 22:19:55.958777700 +0100
+@@ -0,0 +1,14 @@
++[package]
++name = "larp-overlay"
++description = "The in-game overlays' look: theme, text, drawing, panels and hit testing. No D3D12 or Windows."
++version.workspace = true
++edition.workspace = true
++rust-version.workspace = true
++license.workspace = true
++publish.workspace = true
++
++[dependencies]
++ab_glyph = "0.2"
++
++[lints]
++workspace = true
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/larp-overlay/examples/preview.rs tequila-nv/native/crates/larp-overlay/examples/preview.rs
 --- ../src-origine/tequila/native/crates/larp-overlay/examples/preview.rs	1970-01-01 01:00:00.000000000 +0100
 +++ tequila-nv/native/crates/larp-overlay/examples/preview.rs	2026-12-26 22:19:55.964776300 +0100
@@ -37535,6 +37535,77 @@ diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/teq
          let name = name_of(&said);
          if said.VendorId == driver_profile::NVIDIA {
              static ONCE: std::sync::Once = std::sync::Once::new();
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/tequila-pc/src/render/files.rs tequila-nv/native/crates/tequila-pc/src/render/files.rs
+--- ../src-origine/tequila/native/crates/tequila-pc/src/render/files.rs	2026-12-26 22:19:36.360398700 +0100
++++ tequila-nv/native/crates/tequila-pc/src/render/files.rs	2026-12-27 23:54:50.518932100 +0100
+@@ -570,6 +570,8 @@
+     plain: AtomicU64,
+     same: AtomicU64,
+     written: AtomicU64,
++    /// Looked into because a slot was to show them once more.
++    anew: AtomicU64,
+     unsaid: AtomicU64,
+     alone: AtomicU64,
+ }
+@@ -965,6 +967,17 @@
+         Some(handle)
+     }
+ 
++    /// A slot is to show this texture in the title's memory from now on. Something else may lie there by now without a word: a picture that a mod
++    /// gives again under its name is written over the one before it, whose object stays. So it is compared with what was made from it.
++    pub(super) fn shown_anew(&self, handle: u64) {
++        let mut books = self.books();
++        let Some(r) = books.get(handle).filter(|r| r.flying == 0) else { return };
++        if r.own.as_ref().is_some_and(|p| !p.left) {
++            self.counts.anew.fetch_add(1, Relaxed);
++            self.read_again(handle, r);
++        }
++    }
++
+     /// The same if somebody asked for it before.
+     pub(crate) fn known(&self, address: u64, desc: &[u32; 14]) -> Option<u64> {
+         self.books().plain.get(&(address, tiles::key(desc))).copied()
+@@ -1366,7 +1379,7 @@
+         format!(
+             "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way; \
+              {} reads with {} MiB ({} failed), {} answered from the card ({} MiB not read); {} MiB laid out in {:.0} ms; {} shown, {:.2} ms after their first bytes, {:.0} at the most; \
+-             {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, and {} without a word; {} read, {} the same as before, {} \
++             {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, shown anew {} times, and {} without a word; {} read, {} the same as before, {} \
+              forgotten; {}{}",
+             n(&c.whole),
+             n(&c.in_place),
+@@ -1393,6 +1406,7 @@
+             n(&c.objects),
+             n(&c.stale),
+             n(&c.written),
++            n(&c.anew),
+             n(&c.unsaid),
+             n(&c.plain),
+             n(&c.same),
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/tequila-pc/src/render/files_tests.rs tequila-nv/native/crates/tequila-pc/src/render/files_tests.rs
+--- ../src-origine/tequila/native/crates/tequila-pc/src/render/files_tests.rs	2026-12-26 22:19:36.361399300 +0100
++++ tequila-nv/native/crates/tequila-pc/src/render/files_tests.rs	2026-12-27 23:54:50.520938100 +0100
+@@ -406,6 +406,20 @@
+     f.settle();
+     b.holds(handle, &files[3], 0);
+     assert_eq!(f.counts.unsaid.load(Relaxed), 1);
++    // Nor of this one, but a slot is to show it from now on: it is seen at once. The same bytes are no new texture.
++    memory.copy_from_slice(&files[1].tiled);
++    assert_eq!(f.plain(at, &key), Some(handle));
++    f.shown_anew(handle);
++    assert!(matches!(f.view(handle, 6, 1, None), Seen::Here { coming: true, .. }));
++    f.settle();
++    b.holds(handle, &files[1], 0);
++    let same = b.texture(handle).expect("it was just made");
++    f.shown_anew(handle);
++    f.settle();
++    assert!(Arc::ptr_eq(&same, &b.texture(handle).expect("the same")));
++    memory.copy_from_slice(&files[3].tiled);
++    f.shown_anew(handle);
++    f.settle();
+     // Its object goes: what is in the memory then is of no interest until somebody asks again.
+     f.memory_left(at);
+     memory.copy_from_slice(&files[0].tiled);
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/tequila-pc/src/render/frames.rs tequila-nv/native/crates/tequila-pc/src/render/frames.rs
 --- ../src-origine/tequila/native/crates/tequila-pc/src/render/frames.rs	2026-12-26 22:19:36.363398300 +0100
 +++ tequila-nv/native/crates/tequila-pc/src/render/frames.rs	2026-12-27 19:46:13.549608000 +0100
@@ -37822,6 +37893,23 @@ diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/teq
      output.map(|n| ((f64::from(n) * f64::from(part) / f64::from(unit)).round() as i32).min(n / unit).max(1) * unit)
  }
  
+diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/tequila-pc/src/render/views.rs tequila-nv/native/crates/tequila-pc/src/render/views.rs
+--- ../src-origine/tequila/native/crates/tequila-pc/src/render/views.rs	2026-12-26 22:19:36.416402700 +0100
++++ tequila-nv/native/crates/tequila-pc/src/render/views.rs	2026-12-27 23:54:50.519938100 +0100
+@@ -1498,7 +1498,12 @@
+     /// A view of a texture the title fills itself, in memory of its own.
+     fn in_memory(&self, slot: u32, address: u64, shape: &[u32; 14], words: Option<&[u32; 10]>) {
+         match self.files.plain(address, shape) {
+-            Some(handle) => self.streamed(slot, handle, words),
++            Some(handle) => {
++                if !Self::of_ring(slot) {
++                    self.files.shown_anew(handle);
++                }
++                self.streamed(slot, handle, words);
++            }
+             None => {
+                 self.turn(slot, None);
+                 self.why_of("a texture in the title's memory that nobody can lay out", || format!("slot {slot}: {address:#x}, {shape:x?}"));
 diff -ruN --strip-trailing-cr -x target ../src-origine/tequila/native/crates/tequila-pc/src/scene/mod.rs tequila-nv/native/crates/tequila-pc/src/scene/mod.rs
 --- ../src-origine/tequila/native/crates/tequila-pc/src/scene/mod.rs	2026-12-26 22:19:36.424402900 +0100
 +++ tequila-nv/native/crates/tequila-pc/src/scene/mod.rs	2026-12-26 22:23:28.316711700 +0100

@@ -108,7 +108,7 @@
  larp-loader = { path = "crates/larp-loader" }
 diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/apps/game/src/lib.rs hustler-amd-beta7.1/apps/game/src/lib.rs
 --- ../src-origine/hustler-amd-beta7.1/apps/game/src/lib.rs	2026-12-26 14:08:18.000000000 +0100
-+++ hustler-amd-beta7.1/apps/game/src/lib.rs	2026-12-26 21:03:06.622150400 +0100
++++ hustler-amd-beta7.1/apps/game/src/lib.rs	2026-12-28 00:06:53.801787300 +0100
 @@ -1,6 +1,8 @@
  //! The library the game's PC program begins in (`hustler_pc::system::program`, docs/PC_SYSTEM.md): Windows starts the program, whose first
  //! instruction jumps to [`hustler_start`].
@@ -16822,8 +16822,35 @@ diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hu
              b.blocks[n].heap = Some(heap);
 diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files.rs hustler-amd-beta7.1/crates/hustler-pc/src/render/files.rs
 --- ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files.rs	2026-12-26 14:08:18.000000000 +0100
-+++ hustler-amd-beta7.1/crates/hustler-pc/src/render/files.rs	2026-12-26 20:32:44.305973700 +0100
-@@ -1345,6 +1345,11 @@
++++ hustler-amd-beta7.1/crates/hustler-pc/src/render/files.rs	2026-12-27 23:54:50.515923000 +0100
+@@ -582,6 +582,8 @@
+     plain: AtomicU64,
+     same: AtomicU64,
+     written: AtomicU64,
++    /// Looked into because a slot was to show them once more.
++    anew: AtomicU64,
+     unsaid: AtomicU64,
+     alone: AtomicU64,
+ }
+@@ -972,6 +974,17 @@
+         Some(handle)
+     }
+ 
++    /// A slot is to show this texture in the title's memory from now on. Something else may lie there by now without a word: a picture that a mod
++    /// gives again under its name is written over the one before it, whose object stays. So it is compared with what was made from it.
++    pub(super) fn shown_anew(&self, handle: u64) {
++        let mut books = self.books();
++        let Some(r) = books.get(handle).filter(|r| r.flying == 0) else { return };
++        if r.own.as_ref().is_some_and(|p| !p.left) {
++            self.counts.anew.fetch_add(1, Relaxed);
++            self.read_again(handle, r);
++        }
++    }
++
+     /// The same if somebody asked for it before.
+     pub(crate) fn known(&self, address: u64, desc: &[u32; 14]) -> Option<u64> {
+         self.books().plain.get(&(address, tiles::key(desc))).copied()
+@@ -1345,6 +1358,11 @@
          }
      }
  
@@ -16835,6 +16862,23 @@ diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hu
      pub(crate) fn line(&self) -> String {
          let c = &self.counts;
          let n = |v: &AtomicU64| v.load(Relaxed);
+@@ -1359,7 +1377,7 @@
+         format!(
+             "files: {there} handles in {slots} slots ({} whole, {} that grow, {} loaded so far; {} given up), {} times finer, {} coarser, {open} changes open, {flying} on their way; \
+              {} reads with {} MiB ({} failed), {} answered from the card ({} MiB not read); {} MiB laid out in {:.0} ms; {} shown, {:.2} ms after their first bytes, {:.0} at the most; \
+-             {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, and {} without a word; {} read, {} the same as before, {} \
++             {} came to nothing, {} patched; {kept} kept with {} MiB, {} let go; the processor looked into {}, took {} beginnings; {} objects; {} stale; in the title's own memory {plain}: written {} times, shown anew {} times, and {} without a word; {} read, {} the same as before, {} \
+              forgotten; {}{}",
+             n(&c.whole),
+             n(&c.in_place),
+@@ -1386,6 +1404,7 @@
+             n(&c.objects),
+             n(&c.stale),
+             n(&c.written),
++            n(&c.anew),
+             n(&c.unsaid),
+             n(&c.plain),
+             n(&c.same),
 diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files_card.rs hustler-amd-beta7.1/crates/hustler-pc/src/render/files_card.rs
 --- ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files_card.rs	2026-12-26 14:08:18.000000000 +0100
 +++ hustler-amd-beta7.1/crates/hustler-pc/src/render/files_card.rs	2026-12-27 03:12:16.576061800 +0100
@@ -16858,6 +16902,30 @@ diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hu
      pub(super) fn line(&self) -> String {
          let c = &self.counts;
          let n = |v: &AtomicU64| v.load(Relaxed);
+diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files_tests.rs hustler-amd-beta7.1/crates/hustler-pc/src/render/files_tests.rs
+--- ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/files_tests.rs	2026-12-26 14:08:18.000000000 +0100
++++ hustler-amd-beta7.1/crates/hustler-pc/src/render/files_tests.rs	2026-12-27 23:54:50.518427700 +0100
+@@ -430,6 +430,20 @@
+     f.settle();
+     b.holds(handle, &files[3], 0);
+     assert_eq!(f.counts.unsaid.load(Relaxed), 1);
++    // Nor of this one, but a slot is to show it from now on: it is seen at once. The same bytes are no new texture.
++    memory.copy_from_slice(&files[1].tiled);
++    assert_eq!(f.plain(at, &key), Some(handle));
++    f.shown_anew(handle);
++    assert!(matches!(f.view(handle, 6, 1, None), Seen::Here { coming: true, .. }));
++    f.settle();
++    b.holds(handle, &files[1], 0);
++    let same = b.texture(handle).expect("it was just made");
++    f.shown_anew(handle);
++    f.settle();
++    assert!(Arc::ptr_eq(&same, &b.texture(handle).expect("the same")));
++    memory.copy_from_slice(&files[3].tiled);
++    f.shown_anew(handle);
++    f.settle();
+     // Its object goes: what is in the memory then is of no interest until somebody asks again.
+     f.memory_left(at);
+     memory.copy_from_slice(&files[0].tiled);
 diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/frames.rs hustler-amd-beta7.1/crates/hustler-pc/src/render/frames.rs
 --- ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/frames.rs	2026-12-26 14:08:18.000000000 +0100
 +++ hustler-amd-beta7.1/crates/hustler-pc/src/render/frames.rs	2026-12-27 17:50:16.793803200 +0100
@@ -20202,7 +20270,7 @@ diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hu
          let list = self.list();
 diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/views.rs hustler-amd-beta7.1/crates/hustler-pc/src/render/views.rs
 --- ../src-origine/hustler-amd-beta7.1/crates/hustler-pc/src/render/views.rs	2026-12-26 14:08:18.000000000 +0100
-+++ hustler-amd-beta7.1/crates/hustler-pc/src/render/views.rs	2026-12-27 16:29:48.865888300 +0100
++++ hustler-amd-beta7.1/crates/hustler-pc/src/render/views.rs	2026-12-27 23:54:50.516923600 +0100
 @@ -354,6 +354,15 @@
      changed: AtomicU64,
  }
@@ -20266,7 +20334,21 @@ diff -ruN --strip-trailing-cr -x target -x '*.log' -x '*.txt~' ../src-origine/hu
      /// The bytes a view shows, whatever its kind and format: their address and number. None of a texture.
      ///
      /// # Safety
-@@ -1453,6 +1502,44 @@
+@@ -1373,7 +1422,12 @@
+     /// A view of a texture the title fills itself, in memory of its own.
+     fn in_memory(&self, slot: u32, address: u64, shape: &[u32; 14], words: Option<&[u32; 10]>) {
+         match self.files.plain(address, shape) {
+-            Some(handle) => self.streamed(slot, handle, words),
++            Some(handle) => {
++                if !Self::of_ring(slot) {
++                    self.files.shown_anew(handle);
++                }
++                self.streamed(slot, handle, words);
++            }
+             None => {
+                 self.turn(slot, None);
+                 self.why_of("a texture in the title's memory that nobody can lay out", || format!("slot {slot}: {address:#x}, {shape:x?}"));
+@@ -1453,6 +1507,44 @@
          unsafe { self.device.CopyDescriptorsSimple(count, self.seen.at(to), self.plain.at(from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) };
      }
  

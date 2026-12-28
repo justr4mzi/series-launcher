@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.1.0
+
+Radio : le panneau affiche toujours la bonne page et les bonnes pochettes, avec Spotify, Apple Music et Deezer. [Notes de version](RELEASE_NOTES_v6.1.0.md).
+
 ## Series Launcher 6.0.2
 
 **Configuration AMD requise :** processeur AVX2, **Resizable BAR activé** dans le BIOS et 9 Gio libres pour la première préparation. Si le jeu ne démarre pas, le lanceur précise les réglages à vérifier pendant la collecte et lors des lancements suivants. [Notes de version](RELEASE_NOTES_v6.0.2.md).

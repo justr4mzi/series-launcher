@@ -110,7 +110,7 @@ internal static class HustlerDownload
                 var previous=ReadResume(part);
                 long start=File.Exists(part)?new FileInfo(part).Length:0;
                 using var req=new HttpRequestMessage(HttpMethod.Get,Url);
-                req.Headers.UserAgent.ParseAdd("SeriesLauncher/6.0.2");
+                req.Headers.UserAgent.ParseAdd("SeriesLauncher/6.1.0");
                 if(start>0 && previous is {Total:>0 and <=MaxBytes} && start<=previous.Total)
                 {
                     if(start==previous.Total) return; // Extraction interrupted; both hashes are still mandatory.
