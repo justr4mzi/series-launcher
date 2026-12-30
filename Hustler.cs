@@ -12,12 +12,13 @@ namespace LeonidaLauncher;
 
 internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<int,string,double?> report)
 {
-    internal const string EngineHash="9a23b625f580f5d4e3ac49e075005d295a56906ef5e2e24bab4e575bf756cfd8";
-    private const string BetaEngine="44f355ab9ceb7271e5c8db5cd57fcd0d10f51ad84083c6a39f938c45744af053";
-    private const string BuilderHash="3b3b9fd4344ae4d64fe1f336cdcfbd40fd93257b424e86df637b6d11b4b1ae02";
-    private const string MakerHash="92ee58372bcc5a63984d3546747165d34e955e9e641c24136fc5820bae8c1420";
+    internal const string EngineHash="d05dbacb63ecf39d76bdfa4d6773a4ebb167cfc7120cb41d32a38ffc6995deed";
+    const string BuilderHash="c123abc8abe5168b69800de8f42879343bbe34a60806fa9611c115830ea6d159";
+    const string MakerHash="c55fa1314d9e670b4c58ee15ccc77aeba92ca4274c0166b7c7d455c2c0695933";
+    const string ListHash="da6c9400574f547d3b05d5e61c95a7cf2f59b9ac7a33a36a25c7be7b28380d49";
+    const string ChoiceHash="35f46513a821a952520f3c84e75f1a0cde6407dfd76718f58dc23dd80e6cafb9";
     internal static string Cache => Path.Combine(LauncherFiles.Cache,EngineCache.Current(0x1002));
-    internal static string Pack(GraphicsCard card) => Path.Combine(Cache,"pack",Key(card.ModelKey),"render-series-3.pack");
+    internal static string Pack(GraphicsCard card) => Path.Combine(Cache,"pack",Key(card.ModelKey),"render-hustler11-1.pack");
     static string Key(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..32];
     static bool Has(string path)=>new FileInfo(path) is {Exists:true,Length:>0} f && !f.Attributes.HasFlag(FileAttributes.ReparsePoint);
     static void Write(string path,string text)
@@ -31,12 +32,12 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
     {
         var cacheDrive=new DriveInfo(Path.GetPathRoot(Cache)!);
         var engineDrive=new DriveInfo(Path.GetPathRoot(engine)!);
-        if(cacheDrive.AvailableFreeSpace<(6L<<30) || engineDrive.AvailableFreeSpace<(3L<<30) ||
-            (cacheDrive.Name==engineDrive.Name && cacheDrive.AvailableFreeSpace<(9L<<30)))
-            throw new IOException("Prévois 6 Gio pour le cache et 3 Gio pour le moteur AMD.");
+        if(cacheDrive.AvailableFreeSpace<(7L<<30) || engineDrive.AvailableFreeSpace<(3L<<30) ||
+            (cacheDrive.Name==engineDrive.Name && cacheDrive.AvailableFreeSpace<(10L<<30)))
+            throw new IOException("Prévois 7 Gio pour le cache et 3 Gio pour le moteur AMD.");
     }
 
-    // Both slots must survive even if the collection process rewrites its own settings.
+    // Keep both save slots in the backup.
     internal static void CopyData(string target,CancellationToken token)
     {
         if(LauncherFiles.GameRunning()) throw new InvalidOperationException("Ferme le jeu avant la copie.");
@@ -97,7 +98,7 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
         try { await process.WaitForExitAsync(token); }
         catch(OperationCanceledException)
         {
-            // Only our builder, packer or disposable collection, never a play session.
+            // Only preparation tools run here.
             if(!process.HasExited) process.Kill(true);
             await process.WaitForExitAsync();
             throw;
@@ -128,46 +129,21 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
         finally { Directory.Delete(tmp,true); }
     }
 
-    internal static ProcessStartInfo Collect(ProcessStartInfo play,string bin,string data,string cache,string original)
+    internal static ProcessStartInfo Make(string bin,string card,string game,string dest)
     {
-        var p=Tool(bin,"hustler.exe");
-        p.WorkingDirectory=data;
-        var env=p.Environment;
-        foreach(var (k,v) in play.Environment)
-            if(k.StartsWith("LARP_",StringComparison.OrdinalIgnoreCase)) env[k]=v;
-        env["LARP_DATA_DIR"]=data;
-        env["LARP_CACHE_DIR"]=cache;
-        env["LARP_NO_MODS"]="1";
-        env["LARP_DISPLAY_MODE"]="windowed";
-        env["LARP_RESOLUTION"]="1280x720";
-        env["LARP_PROFILE"]="performance";
-        env["LARP_PC_RENDER_PREPARE"]="0";
-        env["LARP_PC_RENDER_PACK"]=original;
-        env["LARP_PC_RENDER_KEEP_PROGRAMS"]="1";
-        env["LARP_PC_RENDER_KEEP_QUIT"]="19000";
-        env["LARP_FRAME_GENERATOR"]=env["LARP_FRAME_GENERATION"]="off";
-        env["LARP_RENDER_1080P"]="0";
-        env["LARP_FSR_PATH"]=Path.Combine(bin,"fsr");
-        env["LARP_XESS_PATH"]=Path.Combine(bin,"xess");
-        foreach(string k in new[]{"LARP_LAUNCHER_SHADER_PROGRESS","LARP_SERIES_MAXIMUM","LARP_UPSCALER_SCALE","LARP_MAX_GRAPHICS","LARP_DRAW_SCALE","LARP_TEXTURE_DETAIL"})
-            env.Remove(k);
-        return p;
-    }
-
-    internal static ProcessStartInfo Make(string bin,string card,string original,string shaders,string dest)
-    {
-        if(card is not ("rdna2" or "rdna3" or "rdna4")) card="amd";
-        var p=Tool(bin,"make-pack.exe","--card",card,"--over",original,"--choice",Path.Combine(bin,"amd-choice.txt"),shaders,dest);
+        if(Family(card)==null) throw new InvalidDataException("Famille AMD inconnue.");
+        var p=Tool(bin,"make-pack.exe","--card",card,"--choice",Path.Combine(bin,"amd-choice.txt"),
+            "--game",game,"--list",Path.Combine(bin,"pipelines.bin"),dest);
         p.Environment["LARP_AMD_FAST_FP"]="1";
         if(card=="rdna2") p.Environment["LARP_KILLS_GO_ON"]="all";
-        if(card=="rdna3") { p.Environment["LARP_LOOP_FOLD"]="all"; p.Environment["LARP_JOIN_EDGES"]="1"; }
+        if(card is "rdna2" or "rdna3") { p.Environment["LARP_LOOP_FOLD"]="all"; p.Environment["LARP_JOIN_EDGES"]="1"; }
         return p;
     }
 
     internal static string? Family(string line)
     {
-        var m=Regex.Match(line,@"card family (rdna[234])\b");
-        return m.Success?m.Groups[1].Value:null;
+        string card=line.Trim();
+        return card is "rdna2" or "rdna3" or "rdna4" or "amd" ? card : null;
     }
 
     internal static string? StartFailure(string line)
@@ -214,34 +190,28 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
         return null;
     }
 
-    internal static async Task<string> RunCollection(ProcessStartInfo p,string shaders,Action<int,string,double?> progress,CancellationToken token)
+    internal static string Options(ProcessStartInfo tool) => Key(tool.ArgumentList[1]+"\n"+
+        string.Join("\n",tool.Environment.Where(e=>e.Key.StartsWith("LARP_",StringComparison.Ordinal))
+            .OrderBy(e=>e.Key,StringComparer.Ordinal).Select(e=>e.Key+"="+e.Value)));
+
+    internal static bool Progress(string line,Action<int,string,double?> show)
     {
-        string card="amd";
-        bool complete=false;
-        string? failure=null;
-        progress(1,"Charge ta partie dans la petite fenêtre. Elle se fermera après la collecte.",null);
-        int exit=await Run(p,Path.Combine(LauncherFiles.Logs,"collect.log"),s=>{
-            failure=StartFailure(s)??failure;
-            card=Family(s)??card;
-            var count=Regex.Match(s,@"(\d+) of the game's own programs are kept");
-            if(s.Contains("the game ends:") && s.Contains("LARP_PC_RENDER_KEEP_QUIT")) complete=true;
-            if(count.Success && int.TryParse(count.Groups[1].Value,out int n))
-            {
-                complete|=n>=19000;
-                progress(1,$"Collecte · {n:N0} / 19 000 programmes",Math.Min(100,n/190d));
-            }
-        },token);
-        token.ThrowIfCancellationRequested();
-        if(exit!=0 || !complete || !Has(shaders))
-            throw new InvalidOperationException(failure??$"Collecte interrompue ({exit}). Relance et charge ta partie.");
-        return card;
+        var m=Regex.Match(line,@"(the game's shaders|programs|pairs|pipelines):\s*(\d+) of (\d+)");
+        if(!m.Success || !int.TryParse(m.Groups[2].Value,out int n) || !int.TryParse(m.Groups[3].Value,out int total)
+            || total==0 || n>total || (m.Groups[1].Value=="programs" && total<1000)) return false;
+        var (stage,label)=m.Groups[1].Value switch {
+            "programs"=>(1,"Programmes"),"pairs"=>(2,"Paires"),"pipelines"=>(3,"Pipelines"),_=>(0,"Shaders du jeu") };
+        show(2,$"{label} · {n:N0} / {total:N0}",25*(stage+(double)n/total));
+        return true;
     }
 
     internal async Task<bool> Prepare(CancellationToken token)
     {
         string bin=Path.GetDirectoryName(launch.FileName)!;
-        string game=Path.Combine(launch.Environment["LARP_GAME_DIR"]!,LauncherFiles.GameName);
-        string pack=Pack(gpu),folder=Path.GetDirectoryName(pack)!,original=Path.Combine(Cache,"base","render.pack");
+        string gameDir=launch.Environment["LARP_GAME_DIR"]!;
+        string game=Path.Combine(gameDir,LauncherFiles.GameName);
+        string pack=Pack(gpu),folder=Path.GetDirectoryName(pack)!;
+        launch.Environment["LARP_PC_RENDER_PACK"]=pack;
         string marker=pack+".ready",pipelines=Path.ChangeExtension(pack,"pipelines");
         Directory.CreateDirectory(folder);
         Directory.CreateDirectory(LauncherFiles.Logs);
@@ -249,100 +219,39 @@ internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<
         report(1,"Vérification du jeu et copie de secours des deux emplacements…",null);
         string gameHash=await HustlerDownload.Hash(game,token);
         string signature=Key(gameHash+EngineHash+BuilderHash);
-        string choice=await HustlerDownload.Hash(Path.Combine(bin,"amd-choice.txt"),token);
-        string packKey=Key(gameHash+MakerHash+choice);
+        foreach(var (name,expected) in new[]{("make-pack.exe",MakerHash),("amd-choice.txt",ChoiceHash),("pipelines.bin",ListHash)})
+            if(await HustlerDownload.Hash(Path.Combine(bin,name),token)!=expected)
+                throw new InvalidDataException($"Fichier AMD endommagé : {name}.");
+        string? card=null,last=null;
+        int detected=await Run(Tool(bin,"make-pack.exe","--which-card"),Path.Combine(LauncherFiles.Logs,"which-card.log"),
+            s=>{ last=s; card=Family(s)??card; },token);
+        if(detected!=0 || card==null) throw new IOException($"Détection AMD impossible ({detected}). {last}");
+        string tmp=Path.Combine(folder,"new.pack"),side=Path.ChangeExtension(tmp,"pipelines");
+        var make=Make(bin,card,gameDir,tmp);
+        string packKey=Key(gameHash+MakerHash+ChoiceHash+ListHash+Options(make));
         bool ready=Has(pack) && Has(pipelines) && Has(marker) &&
             File.ReadAllText(marker)==$"{packKey}:{new FileInfo(pack).Length}:{new FileInfo(pipelines).Length}";
         if(!ready) CheckSpace(bin);
-        Backup(token);
+        Backup(token,"avant-hustler11");
         await Program(bin,game,signature,token);
         if(ready) return true;
-        await HustlerDownload.Ensure(Path.GetDirectoryName(original)!,(s,v)=>report(1,s,v),token);
-        string collect=Collection(folder,gameHash);
-        string shaders=Path.Combine(collect,"pipelines","pc","created-shaders.bin");
-        string saved=Path.Combine(collect,"family.txt");
-        string card="amd";
-        if(Has(saved) && Has(shaders)) card=File.ReadAllText(saved).Trim();
-        else
-        {
-            Directory.CreateDirectory(collect);
-            string data=Path.Combine(collect,"data-"+Guid.NewGuid().ToString("N"));
-            string clean=LauncherFiles.EnginePath("amd");
-            if(clean!=bin) await Program(clean,game,signature,token);
-            try
-            {
-                CopyData(data,token);
-                var p=Collect(launch,clean,data,collect,original);
-                card=await RunCollection(p,shaders,report,token);
-                Write(saved,card);
-            }
-            finally { if(Directory.Exists(data)) Directory.Delete(data,true); }
-        }
         report(2,"Création du paquet "+card.ToUpperInvariant()+"…",null);
-        if(await HustlerDownload.Hash(Path.Combine(bin,"make-pack.exe"),token)!=MakerHash)
-            throw new InvalidDataException("Outil de préparation AMD endommagé.");
-        string tmp=Path.Combine(folder,"new.pack"),side=Path.ChangeExtension(tmp,"pipelines");
+        last=null;
         try
         {
             File.Delete(tmp); File.Delete(side);
-            int code=await Run(Make(bin,card,original,shaders,tmp),Path.Combine(LauncherFiles.Logs,"make-pack.log"),s=>{
-                var m=Regex.Match(s,@"(programs|pairs): (\d+) of (\d+)");
-                if(m.Success && int.TryParse(m.Groups[2].Value,out int done) && int.TryParse(m.Groups[3].Value,out int total) && total>0)
-                {
-                    bool pairs=m.Groups[1].Value=="pairs";
-                    report(2,$"{(pairs?"Paires":"Programmes")} · {done:N0} / {total:N0}",(pairs?80:0)+(pairs?20d:80d)*done/total);
-                }
+            int code=await Run(make,Path.Combine(LauncherFiles.Logs,"make-pack.log"),s=>{
+                if(!Progress(s,report) && !string.IsNullOrWhiteSpace(s)) last=s;
             },token);
             token.ThrowIfCancellationRequested();
-            if(code!=0 || !Has(tmp) || !Has(side)) throw new IOException("Paquet incomplet.");
+            if(code!=0 || !Has(tmp) || !Has(side))
+                throw new IOException($"Création du paquet AMD impossible (code {code}). {last}\nConsulte make-pack.log.");
             File.Delete(marker);
             File.Move(side,pipelines,true);
             File.Move(tmp,pack,true);
             Write(marker,$"{packKey}:{new FileInfo(pack).Length}:{new FileInfo(pipelines).Length}");
             return true;
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        {
-            token.ThrowIfCancellationRequested();
-            launch.Environment["LARP_PC_RENDER_PACK"]=original;
-            return false;
-        }
         finally { File.Delete(tmp); File.Delete(side); }
-    }
-
-    internal static string Collection(string folder,string gameHash)
-    {
-        string dest=Path.Combine(folder,"collect-"+Key(gameHash));
-        string shaders=Path.Combine("pipelines","pc","created-shaders.bin");
-        bool Complete(string dir)
-        {
-            if(!Directory.Exists(dir)) return false;
-            foreach(string sub in new[]{"","pipelines",Path.Combine("pipelines","pc")})
-            {
-                var d=new DirectoryInfo(Path.Combine(dir,sub));
-                if(d.Exists && d.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Collecte redirigée.");
-            }
-            string family=Path.Combine(dir,"family.txt");
-            return Has(family) && Has(Path.Combine(dir,shaders)) &&
-                File.ReadAllText(family).Trim() is "rdna2" or "rdna3" or "rdna4" or "amd";
-        }
-        if(Complete(dest)) return dest;
-        // Reverse the old naming rule only for known builds of this exact game and GPU.
-        foreach(string hash in new[]{BetaEngine,EngineHash})
-        {
-            string old=Path.Combine(folder,"collect-"+Key(gameHash+hash+BuilderHash));
-            if(!Complete(old)) continue;
-            Directory.CreateDirectory(Path.Combine(dest,"pipelines","pc"));
-            string tmp=Path.Combine(dest,shaders)+"."+Guid.NewGuid().ToString("N");
-            try
-            {
-                File.Copy(Path.Combine(old,shaders),tmp);
-                File.Move(tmp,Path.Combine(dest,shaders),true);
-                Write(Path.Combine(dest,"family.txt"),File.ReadAllText(Path.Combine(old,"family.txt")));
-            }
-            finally { File.Delete(tmp); }
-            break;
-        }
-        return dest;
     }
 }

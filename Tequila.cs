@@ -11,7 +11,7 @@ namespace LeonidaLauncher;
 
 internal static class Tequila
 {
-    internal const string Hash="087c9eeb555efa7946ff39fbde4ee7cfaebb8d36f36f6ab1b1016cb82030b23e";
+    internal const string Hash="89765c76de9eadcaa429e88a3cbc96f8b0de6af5f8ef4407d11f88779e2f3bf8";
     internal static bool Use(GraphicsCard card,Preferences p) =>
         card.Engine=="nvidia" && !p.LegacyNvidia && !FramePlusModule.UseX3(card,p);
     internal static bool DlssFg(GraphicsCard card) => card.IsRtx50 ||
@@ -65,21 +65,6 @@ internal static class Tequila
         {
             if(new DriveInfo(Path.GetPathRoot(bin)!).AvailableFreeSpace<(11L<<30))
                 throw new IOException("Prévois 11 Gio libres pour la première préparation NVIDIA.");
-            var source=Directory.EnumerateDirectories(Directory.GetParent(bin)!.FullName,"nvidia-*")
-                .Where(Plain).Select(d=>Path.Combine(d,"native"))
-                .Where(d=>Directory.Exists(d) && Plain(d) && Complete(d))
-                .OrderByDescending(d=>File.GetLastWriteTimeUtc(Path.Combine(d,"render.pack"))).FirstOrDefault();
-            if(source!=null)
-            {
-                foreach(string n in names)
-                {
-                    string dest=Path.Combine(native,n);
-                    if(File.Exists(dest)) continue;
-                    string tmp=dest+"."+Guid.NewGuid().ToString("N");
-                    try { File.Copy(Path.Combine(source,n),tmp); File.Move(tmp,dest); }
-                    finally { File.Delete(tmp); }
-                }
-            }
         }
         if(radio) MusicRadio.CopySettings(bin,native);
         return native;
@@ -96,7 +81,7 @@ internal static class Tequila
             bool Flag(string key)=>root.GetProperty(key).GetBoolean();
             return new(French(Text("stepLine")),French(Text("countLine")),French(Text("doingLine")),
                 root.GetProperty("percent").TryGetDouble(out var v)?Math.Clamp(v,0,100):0,
-                Flag("indeterminate"),Flag("canPlayNow"));
+                Flag("indeterminate"),Flag("canPlayNow") && root.TryGetProperty("playLabel",out var label) && label.ValueEquals("Play now"));
         }
         catch(Exception ex) when(ex is IOException or JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException)
         { return null; }

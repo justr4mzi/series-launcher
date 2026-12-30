@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>6.1.0</Version>
+    <Version>6.3.0</Version>
     <!-- Keep the preview below the final release for the Windows updater. -->
     <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
     <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>
@@ -25,7 +25,7 @@
   </ItemGroup>
   <PropertyGroup>
     <HustlerBundle Condition="'$(HustlerBundle)' == ''">amd.zip</HustlerBundle>
-    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia.zip</Nvidia092Bundle>
+    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia-1.0.zip</Nvidia092Bundle>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
     <EmbeddedResource Include="$(HustlerBundle)" LogicalName="amd.zip" />

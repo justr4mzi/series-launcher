@@ -63,6 +63,7 @@ internal static partial class EngineCache
         if (kind==null && (!LegacyName.IsMatch(name) || !Allowed(name))) throw new IOException();
         var locks = new Stack<SafeFileHandle>();
         var directories = new Stack<DirectoryInfo>();
+        var preserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<SafeFileHandle>();
         var stamp = new HashCode();
         long bytes = 0;
@@ -82,9 +83,15 @@ internal static partial class EngineCache
             if (entry != approved) throw new IOException();
             cancel.ThrowIfCancellationRequested();
             if (LauncherFiles.GameRunning()) throw new OperationCanceledException();
-            // Finish this one package before observing cancellation again.
+            var timer=System.Diagnostics.Stopwatch.StartNew();
             foreach (var file in files)
             {
+                cancel.ThrowIfCancellationRequested();
+                if(timer.ElapsedMilliseconds>=500)
+                {
+                    if(LauncherFiles.GameRunning()) throw new OperationCanceledException();
+                    timer.Restart();
+                }
                 int delete = 1;
                 if (!SetFileInformationByHandle(file, 4, ref delete, 4)) throw new IOException();
             }
@@ -92,7 +99,7 @@ internal static partial class EngineCache
             foreach (var dir in directories)
             {
                 locks.Pop().Dispose();
-                dir.Delete(false);
+                if(!preserved.Contains(dir.FullName)) dir.Delete(false);
             }
             return entry;
         }
@@ -111,6 +118,11 @@ internal static partial class EngineCache
                 cancel.ThrowIfCancellationRequested();
                 if (child.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
                 string path = relative.Length == 0 ? child.Name : relative + "/" + child.Name;
+                if(kind=="Moteur" && Regex.IsMatch(path,@"\A(?:native/)?(?:plugins/(?:spotify_radio(?:\.ini|\.asi)?|ExtendedShops|ambiance_vice_city\.ini)|scripts/\.data)\z",RegexOptions.IgnoreCase))
+                {
+                    for(var parent=folder;parent!=null;parent=parent.Parent) preserved.Add(parent.FullName);
+                    continue;
+                }
                 if(Regex.IsMatch(child.Name,@"^(data|auto-backups|torrent-engines|bindings.*|launcher\.json.*|save-slots\.json|game_scarlett_master\.exe)$",RegexOptions.IgnoreCase)) throw new IOException();
                 stamp.Add(path);
                 if(kind!=null)

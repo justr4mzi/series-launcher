@@ -15,18 +15,47 @@ internal static partial class EngineCache
 {
     public static string Current(uint vendor) => vendor switch
     {
-        0x1002 => "amd-hustler-beta7", 0x10de => "nvidia-vodka-090", _ => throw new NotSupportedException()
+        0x1002 => "amd-hustler-1.1", 0x10de => "nvidia-vodka-090", _ => throw new NotSupportedException()
     };
 
     private static bool Allowed(string name)
     {
-        bool amd=File.Exists(Path.Combine(LauncherFiles.Cache,Current(0x1002),"series3.started"));
-        bool nv=File.Exists(Path.Combine(LauncherFiles.Cache,"nvidia-tequila","tequila.started"));
+        bool Started(string dir,string marker,string? hash=null)
+        {
+            string path=Path.Combine(LauncherFiles.Cache,dir,marker);
+            if(!File.Exists(path)) return false;
+            using var cache=Pin(new DirectoryInfo(LauncherFiles.Cache));
+            using var folder=Pin(new DirectoryInfo(Path.GetDirectoryName(path)!));
+            var file=new FileInfo(path);
+            return !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                (hash==null || file.Length<=128 && File.ReadAllText(path).Trim()==hash);
+        }
+        bool amd=Started(Current(0x1002),"hustler11.started");
+        bool nv=Started("nvidia-tequila","tequila.started",Tequila.Hash);
         if(name.StartsWith("amd",StringComparison.OrdinalIgnoreCase)) return amd;
         if(name.StartsWith("nvidia",StringComparison.OrdinalIgnoreCase))
-            return nv && !name.StartsWith("nvidia-vodka-092",StringComparison.OrdinalIgnoreCase)
+            return nv && !(LauncherFiles.Load().LegacyNvidia && name.StartsWith("nvidia-vodka-09",StringComparison.OrdinalIgnoreCase))
                 && !name.Equals("nvidia-tequila",StringComparison.OrdinalIgnoreCase);
         return amd || nv;
+    }
+    internal static void Automatic(string engine,CancellationToken cancel)
+    {
+        try
+        {
+            if(engine is not ("amd" or "nvidia") || LauncherFiles.GameRunning() || !Allowed(engine)) return;
+            var scan=Scan(cancel);
+            foreach(var entry in scan.Entries)
+            {
+                if(cancel.IsCancellationRequested || !Allowed(engine) || LauncherFiles.GameRunning()) break;
+                if((entry.Engine || entry.Kind==null) && !entry.Name.StartsWith(engine,StringComparison.OrdinalIgnoreCase)) continue;
+                var result=Remove(new([entry],0,false),new Progress<double>(),cancel);
+                if(result.Removed==0 && result.Bytes==0) continue;
+                Directory.CreateDirectory(LauncherFiles.Logs);
+                File.AppendAllText(Path.Combine(LauncherFiles.Logs,"nettoyage.log"),
+                    $"{DateTime.Now:s} {entry.Label} : {result.Bytes} octets libérés ({Format(result.Bytes)})\r\n");
+            }
+        }
+        catch(Exception ex) when(Unavailable(ex) || ex is OperationCanceledException) { }
     }
     private static bool Eligible(string name) => Regex.IsMatch(name,@"\A(?:amd|nvidia|intel)(?:-[\w.-]+)?\z",RegexOptions.IgnoreCase)
         && Allowed(name) && !new uint[] { 0x1002, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -154,11 +183,20 @@ internal static partial class EngineCache
         return new(name, bytes, count, stamp.ToHashCode());
     }
 
-    private enum Level { Root, Images, Storage, Pipelines, Shaders, Blobs, ShaderBucket, BlobBucket }
+    private enum Level { Root, Images, Storage, Pipelines, Shaders, Blobs, ShaderBucket, BlobBucket, Packs, Pack, Base, Collection, Pc, Own }
     private static readonly Regex BlobFolder = new(@"\Ablobs-windows-v1-[0-9a-f]{64}-[0-9a-f]{16}-plain\z", RegexOptions.Compiled);
     private static bool Hex(string value, int length) => value.Length == length && !value.AsSpan().ContainsAnyExcept("0123456789abcdef");
     private static Level Child(Level parent, string name) => (parent, name) switch
     {
+        (Level.Root,"base")=>Level.Base,
+        (Level.Root,"pack")=>Level.Packs,
+        (Level.Packs,_) when Regex.IsMatch(name,@"\A[\da-fA-F]{32}\z")=>Level.Pack,
+        (Level.Pack,_) when Regex.IsMatch(name,@"\Acollect-[\da-fA-F]{32}\z")=>Level.Collection,
+        (Level.Collection,"images")=>Level.Images,
+        (Level.Collection,"dstorage")=>Level.Storage,
+        (Level.Collection,"pipelines")=>Level.Pipelines,
+        (Level.Pipelines,"pc")=>Level.Pc,
+        (Level.Pc,"own")=>Level.Own,
         (Level.Root, "images") => Level.Images,
         (Level.Root, "dstorage") => Level.Storage,
         (Level.Root, "pipelines") => Level.Pipelines,
@@ -174,7 +212,12 @@ internal static partial class EngineCache
         Level.Images => file.Length == 31 && file.StartsWith("larp-image-", StringComparison.Ordinal) &&
             file.EndsWith(".dll", StringComparison.Ordinal) && Hex(file.Substring(11, 16), 16),
         Level.Storage => file is "data.bin" or "index.bin" or "series-ranges-v1.bin",
-        Level.Root => file is "series-500.started" or "series-prepared-v2.txt" or "created.lock",
+        Level.Root => file is "series-500.started" or "series-prepared-v2.txt" or "created.lock" or "hustler.started" or "series3.started" or "preparation.lock",
+        Level.Base => file is "render.pack" or "render.pipelines",
+        Level.Pack => Regex.IsMatch(file,@"\Arender-(?:beta7|series-\d+)\.(?:pack(?:\.ready)?|pipelines)\z"),
+        Level.Collection => file=="family.txt",
+        Level.Pc => file is "created-shaders.bin" or "created.bin" or "drawn.bin" or "pipelines.bin" or "pipelines.list" or "places.bin" or "programs-wanted.bin",
+        Level.Own => Shader.IsMatch(file),
         Level.Pipelines => file is "created-pipelines.bin" or "created-shaders.bin" or "drawn-pipelines.txt" or "quad-pipelines.txt" or "created.lock" or "attempted-created-pipelines.bin" or "attempted-quad-pipelines.txt",
         Level.Blobs => file is "warm-manifest-v1.bin" or "blobs.data" or "blobs.index" or "blobs.lock" or "blobs.imported" ||
             Regex.IsMatch(file,@"\Awarm-manifest-v1-[a-f0-9]{64}\.bin\z"),

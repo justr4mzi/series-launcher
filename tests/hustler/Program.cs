@@ -9,7 +9,7 @@ if(Path.GetFileName(Environment.ProcessPath)=="tequila.exe" && Environment.GetEn
     if(args.Length!=6 || args[0]!="run" || Environment.CurrentDirectory!=Path.GetDirectoryName(Environment.ProcessPath)) Environment.Exit(8);
     int exit=int.Parse(Environment.GetEnvironmentVariable("TEST_EXIT")!);
     if(exit==76) Console.WriteLine("engine         native: not used: memory, Resizable BAR");
-    File.WriteAllText(Path.Combine(embed,"state.json"),"""{"stepLine":"Step 2 of 2","countLine":"1 of 5","doingLine":"Building pipelines","percent":20,"indeterminate":false,"canPlayNow":true}""");
+    File.WriteAllText(Path.Combine(embed,"state.json"),"""{"stepLine":"Step 2 of 2","countLine":"1 of 5","doingLine":"Building pipelines","percent":20,"indeterminate":false,"canPlayNow":true,"playLabel":"Play now"}""");
     Thread.Sleep(700);
     Environment.Exit(exit);
 }
@@ -21,13 +21,6 @@ if(Path.GetFileName(Environment.ProcessPath)=="hustler.exe" && Environment.GetEn
         Console.Error.WriteLine(line);
         Console.Error.WriteLine("engine shutdown");
         Environment.Exit(1);
-    }
-    if(Environment.GetEnvironmentVariable("TEST_COLLECT") is string shaders)
-    {
-        Console.Error.WriteLine("PC renderer: card family rdna3 maker=0x1002");
-        Console.Error.WriteLine("19039 of the game's own programs are kept");
-        File.WriteAllText(shaders,"test");
-        Environment.Exit(0);
     }
     Thread.Sleep(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="0"?3000:1100);
     Environment.Exit(Environment.GetEnvironmentVariable("HUSTLER_STARTS_AGAIN")=="1"?75:0);
@@ -43,8 +36,8 @@ try
 {
     var display=Activator.CreateInstance(T("Display"),Screen.PrimaryScreen,null)!;
     foreach(var (name,length,hash) in new[]{
-        ("amd.zip",78844029,"f3b6abb842ef5cd465eeae8eecba000f079d49f4fd97ba7bf0c3b5f84b39ee49"),
-        ("nvidia.zip",220902151,"cdbf366d3c1bd38053d85f652b3a6d581d813af4d4eabdf1f3e609f07db1a9c2")})
+        ("amd.zip",82254506,"ad803f9df49e58397c42d9d1705663f990dd41687036adfd66b03579784da18a"),
+        ("nvidia.zip",229074454,"5e3db0071c4a8df5ae5732e17778e013e91c5e368828fe81b32361d2a41d1772")})
     {
         using var package=assembly.GetManifestResourceStream(name)!;
         Require(package.Length==length && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(package))
@@ -69,8 +62,8 @@ try
             Require(e["LARP_CONSOLE"]==(x?"series-x":"series-s") && e["HUSTLER_STARTS_AGAIN"]=="1","console");
             Require(e["LARP_XINPUT_RUMBLE_PERCENT"]=="45" && e["LARP_DS_TRIGGERS"]=="1","Xbox vibration / adaptive triggers");
             Require(!e.Keys.Any(k=>k.StartsWith("LARP_ALIAS_") || (k.StartsWith("LARP_SERIES_") && k!="LARP_SERIES_MAXIMUM") || k.Contains("LARGE_PAGES") || k=="LARP_HEAT_HAZE"),"obsolete flags");
-            var collect=(ProcessStartInfo)Call("Hustler","Collect",p,lab.FullName,"copy","scratch","base");
-            Require(collect.ArgumentList.Count==0 && collect.Environment["LARP_DATA_DIR"]=="copy" && collect.Environment["LARP_RESOLUTION"]=="1280x720","collect");
+            Require(e["LARP_CACHE_DIR"]!.EndsWith("amd-hustler-1.1") &&
+                e["LARP_PC_RENDER_PACK"]!.EndsWith("render-hustler11-1.pack"),"dedicated cache and pack");
         }
         else
         {
@@ -82,14 +75,27 @@ try
                 e["LARP_FRAME_GENERATOR"]==(fg==0?"off":"dlss") && !e.ContainsKey("LARP_ALIAS_TEST"),"native");
         }
     }
-    foreach(string family in new[]{"rdna2","rdna3","rdna4","unknown"})
+    var keys=new HashSet<string>();
+    foreach(string family in new[]{"rdna2","rdna3","rdna4","amd"})
     {
-        string detected=(string?)Call("Hustler","Family","PC renderer: card family "+family+" maker=0x1002")??"amd";
-        var tool=(ProcessStartInfo)Call("Hustler","Make",lab.FullName,detected,"original","shaders","new.pack");
-        Require(tool.ArgumentList[1]==(family=="unknown"?"amd":family),"family");
-        Require(tool.Environment.ContainsKey("LARP_LOOP_FOLD")== (family=="rdna3") &&
-            tool.Environment.ContainsKey("LARP_JOIN_EDGES")== (family=="rdna3"),"RDNA 3 only");
+        string detected=(string)Call("Hustler","Family"," "+family+"\r");
+        var tool=(ProcessStartInfo)Call("Hustler","Make",lab.FullName,detected,"game dir","new.pack");
+        Require(tool.ArgumentList.SequenceEqual(new[]{"--card",family,"--choice",Path.Combine(lab.FullName,"amd-choice.txt"),
+            "--game","game dir","--list",Path.Combine(lab.FullName,"pipelines.bin"),"new.pack"}),"make-pack");
+        bool fold=family is "rdna2" or "rdna3";
+        string? Value(string k)=>tool.Environment.TryGetValue(k,out var v)?v:null;
+        Require(Value("LARP_AMD_FAST_FP")=="1" && Value("LARP_LOOP_FOLD")== (fold?"all":null) &&
+            Value("LARP_JOIN_EDGES")== (fold?"1":null) && Value("LARP_KILLS_GO_ON")== (family=="rdna2"?"all":null),"options");
+        Require(keys.Add((string)Call("Hustler","Options",tool)),"card key");
+        tool.Environment["LARP_AMD_FAST_FP"]="0";
+        Require(!keys.Contains((string)Call("Hustler","Options",tool)),"options key");
     }
+    double? percent=null;
+    Action<int,string,double?> progress=(step,text,value)=>percent=value;
+    int stage=0;
+    foreach(string name in new[]{"the game's shaders","programs","pairs","pipelines"})
+        Require((bool)Call("Hustler","Progress",name+": 500 of 1000",progress) && percent==12.5+25*stage++,"stage "+name);
+    Require(!(bool)Call("Hustler","Progress","programs: 1 of 999",progress),"small batches");
     foreach(string path in args.Skip(1))
     foreach(string location in new[]{"","native"})
     {
@@ -111,8 +117,8 @@ try
             Require(File.ReadAllText(Path.Combine(folder,"spotify_radio",service,"session.test"))=="mock-"+service,service);
     }
     foreach(var (vendor,oldProfile,location) in new[]{
-        ("amd","amd-hustler-series3-r3",""),
-        ("nvidia","nvidia-tequila-v2","native")})
+        ("amd","amd-hustler-1.1-r1",""),
+        ("nvidia","nvidia-tequila-v3","native")})
     {
         string previous=lab.CreateSubdirectory("engines-v1/series-202/"+oldProfile+"-radio-vise-0.9.5-602").FullName;
         string plugins=Directory.CreateDirectory(Path.Combine(previous,location,"plugins")).FullName;
@@ -126,7 +132,7 @@ try
             File.WriteAllText(Path.Combine(data,"session.test"),vendor+service);
         }
         string installed=(string)Call("LauncherFiles","EnginePath",vendor,false,false,false,false,"spotify",false);
-        Require(!Path.GetFileName(installed).StartsWith(oldProfile+"-"),"new engine profile");
+        Require(Path.GetFileName(installed).StartsWith(vendor=="amd"?"amd-hustler-1.1-r1-radio-vise-1.2.2-":"nvidia-tequila-v4-radio-vise-1.2.2-"),"engine profile");
         foreach(string path in new[]{plugins,Path.Combine(installed,location,"plugins")})
         {
             Require(File.ReadAllText(Path.Combine(path,"spotify_radio.ini"))=="spotify_gain=-3","radio settings");
@@ -140,7 +146,7 @@ try
         string folder=lab.CreateSubdirectory(Path.Combine("data","7952987A",slot)).FullName;
         File.WriteAllText(Path.Combine(folder,"slot.test"),"602-"+slot);
     }
-    foreach(string backup in new[]{"avant-hustler","avant-tequila"})
+    foreach(string backup in new[]{"avant-hustler11","avant-tequila"})
     {
         Call("Hustler","Backup",CancellationToken.None,backup);
         Call("Hustler","Backup",CancellationToken.None,backup);
@@ -148,13 +154,6 @@ try
         foreach(string folder in new[]{"data",Path.Combine("auto-backups",backup)})
             Require(File.ReadAllText(Path.Combine(lab.FullName,folder,"7952987A",slot,"slot.test"))=="602-"+slot,slot);
     }
-    string packDir=lab.CreateSubdirectory("upgrade602").FullName;
-    string oldCollection=Path.Combine(packDir,"collect-"+Call("Hustler","Key","game602"));
-    string pc=Directory.CreateDirectory(Path.Combine(oldCollection,"pipelines","pc")).FullName;
-    File.WriteAllText(Path.Combine(pc,"created-shaders.bin"),"602");
-    File.WriteAllText(Path.Combine(oldCollection,"family.txt"),"rdna2");
-    Require((string)Call("Hustler","Collection",packDir,"game602")==oldCollection &&
-        File.ReadAllText(Path.Combine(pc,"created-shaders.bin"))=="602","reuse 6.0.2 collection");
     var bin=lab.CreateSubdirectory("engines-v1/series-202/mock");
     string exe=Path.Combine(bin.FullName,"hustler.exe");
     foreach(var file in Directory.GetFiles(AppContext.BaseDirectory,"Smoke.*"))
@@ -189,7 +188,7 @@ try
     var before=lab.CreateSubdirectory("engines-v1/series-202/nvidia-old/native");
     foreach(string n in new[]{"render.pack","render.pipelines"}) File.WriteAllText(Path.Combine(before.FullName,n),"previous");
     string native=(string)Call("Tequila","PrepareFolder",bin.FullName,false);
-    foreach(string n in new[]{"render.pack","render.pipelines"}) Require(File.ReadAllText(Path.Combine(native,n))=="previous","native migration");
+    foreach(string n in new[]{"render.pack","render.pipelines"}) Require(!File.Exists(Path.Combine(native,n)),"no old pack");
     File.Copy(exe,nv);
     var nvidia=Gpu("RTX 4060 Ti",12);
     foreach(int exit in new[]{0,76,9})
@@ -199,6 +198,8 @@ try
         start.Environment["TEST_EXIT"]=exit.ToString();
         File.WriteAllText(Path.Combine(dir,"state.json"),"""{"stepLine":"Step 1 of 2","countLine":"0","doingLine":"Reading what is already made","percent":0,"indeterminate":true,"canPlayNow":false}""");
         Require(!(bool)Call("Tequila","Action",dir,true),"premature play");
+        File.WriteAllText(Path.Combine(dir,"state.json"),"""{"stepLine":"Step 1 of 2","countLine":"0","doingLine":"Counting","percent":0,"indeterminate":true,"canPlayNow":true,"playLabel":"Start classic"}""");
+        Require(!(bool)Call("Tequila","Action",dir,true) && !File.Exists(Path.Combine(dir,"action.txt")),"classic rejected");
         var task=(Task)Call("CrashMonitor","StartGameAsync",start,nvidia,config);
         await task;
         var result=task.GetType().GetProperty("Result")!.GetValue(task)!;
@@ -232,7 +233,12 @@ try
             Require(process is { HasExited:false } && process.MainWindowHandle==IntPtr.Zero && (bool)Call("LauncherFiles","GameRunning"),"headless shutdown guard");
         }
         while(process!=null && !process.HasExited) { process.Refresh(); _=process.MainWindowHandle; await Task.Delay(150); }
-        Require(!(bool)Call("LauncherFiles","GameRunning"),"released on exit");
+        // Windows can still enumerate the terminated mock while its handles close.
+        int retries=0;
+        while((bool)Call("LauncherFiles","GameRunning") && retries++<20) await Task.Delay(50);
+        Require(!(bool)Call("LauncherFiles","GameRunning"),"released on exit: "+string.Join(", ",
+            Process.GetProcesses().Select(p=>p.ProcessName).Where(n=>System.Text.RegularExpressions.Regex.IsMatch(n,
+                "^(hustler|tequila|vodka|larp|victory|clancy|jaxe|game_scarlett|SeriesLauncher|Grand Theft Auto)",System.Text.RegularExpressions.RegexOptions.IgnoreCase))));
         int code=process?.ExitCode??(int)result.GetType().GetProperty("ExitCode")!.GetValue(result)!;
         Console.WriteLine($"Observer: attempt {attempt}, exit {code}");
         Require(code==attempt*75,"exit code");
@@ -242,8 +248,6 @@ try
     Console.WriteLine(string.Join(", ",files.Select(Path.GetFileName)));
     Require(files.Any(f=>f.EndsWith(".exe")) && files.Count(f=>f.EndsWith(".report"))==1,"one real error");
     const string bar="PC renderer: AMD Radeon RX 7900 XT does not have memory the processor writes in place (is Resizable BAR on in the computer's firmware?)";
-    string shaders=Path.Combine(lab.FullName,"created-shaders.bin");
-    Action<int,string,double?> progress=(_,_,_)=>{};
     Directory.CreateDirectory(Path.Combine(lab.FullName,"logs"));
     foreach(var (reason,expected) in new[]{
         (bar,"Resizable BAR est désactivé sur ce PC. Active-le dans le BIOS (Above 4G Decoding + Re-Size BAR), puis relance."),
@@ -251,10 +255,7 @@ try
         ("PC renderer: unsupported driver","PC renderer: unsupported driver")})
     {
         var start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
-        start.Environment["TEST_AMD_LINE"]="ERROR hustler_pc: the game cannot start: "+reason+"\u001b[0m";
-        try { await (Task<string>)Call("Hustler","RunCollection",start,shaders,progress,CancellationToken.None); throw new Exception("expected failure"); }
-        catch(InvalidOperationException ex) { Require(ex.Message==expected,ex.Message); }
-        start=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
+        Require((string)Call("Hustler","StartFailure","ERROR hustler_pc: the game cannot start: "+reason+"\u001b[0m")==expected,"diagnostic");
         start.Environment["TEST_AMD_LINE"]="the game cannot start: "+reason;
         var task=(Task)Call("CrashMonitor","StartGameAsync",start,card,config);
         await task;
@@ -267,11 +268,7 @@ try
         await child.WaitForExitAsync();
         Require(await (Task<string?>)Call("Hustler","LaunchFailure",direct)==expected,"direct "+reason);
     }
-    var normal=(ProcessStartInfo)Call("LauncherFiles","GameStart",bin.FullName,card,display,size,config);
-    normal.Environment["TEST_COLLECT"]=shaders;
-    Require(await (Task<string>)Call("Hustler","RunCollection",normal,shaders,progress,CancellationToken.None)=="rdna3","normal collection");
-    Console.WriteLine("AMD: 3 diagnostics (collection, observer and direct), normal collection OK");
-    Console.WriteLine($"OK: 36 configurations, 4 familles, {2*(args.Length-1)} migrations radio, collecte 6.0.2.");
+    Console.WriteLine($"OK: 36 configurations, 4 familles, {2*(args.Length-1)} migrations radio, 4 étapes, 3 diagnostics AMD.");
 }
 finally
 {

@@ -44,7 +44,7 @@ public partial class MainWindow
             Foreground=System.Windows.Media.Brushes.MistyRose, TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,5,0,10) });
         if(selected==3) { ShowRadio(MusicApps.Installed); return; }
         if (selected==1 && !NvidiaSelected)
-            Caption("AMD · Resizable BAR doit être activé dans le BIOS (Above 4G Decoding + Re-Size BAR). La première préparation se fait avec Jouer (15 à 25 min). Charge ta partie dans la petite fenêtre. Les sauvegardes y sont copiées. F8 ouvre le panneau à gauche, F7 reste disponible pour Menyoo.");
+            Caption("AMD · Active Resizable BAR dans le BIOS (Above 4G Decoding + Re-Size BAR). Clique sur Jouer pour la première préparation automatique : 20 minutes ou plus selon le processeur. F8 ouvre le panneau à gauche, F7 reste disponible pour Menyoo.");
         if(selected==0 && NvidiaSelected)
         {
             Caption("Moteur NVIDIA");
@@ -83,7 +83,7 @@ public partial class MainWindow
         foreach (var item in MoreButton.ContextMenu.Items.OfType<MenuItem>())
         {
             int group=item.Tag switch {
-                "LargePages"=>1, "Menyoo" or "ViEmotes" or "CarLogos"=>2, "MusicRadio"=>3,
+                "LargePages"=>1, "Menyoo" or "ViEmotes" or "CarLogos" or "ExtendedShops" or "KzTextures"=>2, "MusicRadio"=>3,
                 "VintagePack" or "UltimatePack"=>4, _ when item.IsCheckable=>0,
                 _=>Grid.GetRow(item)<5 ? 5 : 6 };
             if (group!=selected || item.Visibility!=Visibility.Visible) continue;

@@ -2,17 +2,25 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.3.0
+
+Tequila 1.0.0 sur NVIDIA, nettoyage automatique après un lancement réussi et trois options désactivées par défaut : plus de vêtements et de coiffures, textures au sol KZIOX et lumière réaliste KZIOX. Les textures peuvent se combiner avec Vice City Neon. [Notes et crédits](RELEASE_NOTES_v6.3.0.md).
+
+## Series Launcher 6.2.0
+
+Moteur AMD expérimental basé sur Hustler 1.1. Prévois un processeur AVX2, Resizable BAR activé dans le BIOS et 10 Gio libres. [Notes de version](RELEASE_NOTES_v6.2.0.md).
+
 ## Series Launcher 6.1.0
 
 Radio : le panneau affiche toujours la bonne page et les bonnes pochettes, avec Spotify, Apple Music et Deezer. [Notes de version](RELEASE_NOTES_v6.1.0.md).
 
 ## Series Launcher 6.0.2
 
-**Configuration AMD requise :** processeur AVX2, **Resizable BAR activé** dans le BIOS et 9 Gio libres pour la première préparation. Si le jeu ne démarre pas, le lanceur précise les réglages à vérifier pendant la collecte et lors des lancements suivants. [Notes de version](RELEASE_NOTES_v6.0.2.md).
+Le lanceur précise les réglages à vérifier si le moteur ne démarre pas. [Notes de version](RELEASE_NOTES_v6.0.2.md).
 
 ## Series Launcher 6.0.1
 
-**Correctif AMD** : si la préparation refuse l’archive CoinToss, installe la 6.0.1 et clique sur **Jouer**. Les deux fichiers de rendu sont vérifiés individuellement. Les fichiers déjà valides sont conservés. [Notes de version](RELEASE_NOTES_v6.0.1.md).
+[Ancien correctif de téléchargement CoinToss](RELEASE_NOTES_v6.0.1.md). Ce téléchargement a été supprimé en 6.2.0.
 
 ## Series Launcher 6.0.0
 
@@ -22,7 +30,7 @@ Moteurs fournis : Hustler AMD (crédits : Bogdy 3.2.0 Deluxe) et NVIDIA (Tequila
 
 **Sur NVIDIA**, prévois 11 Gio et 30 minutes ou plus. Tu peux reprendre après annulation. Le bouton **Jouer maintenant** apparaît quand le moteur le permet. Choisis le moteur et le rendu dans **Paramètres → Graphismes**. Le 3× hors RTX 50 utilise l’ancien moteur. La validation sur carte NVIDIA reste à faire.
 
-**Sur AMD**, clique sur **Jouer** puis charge ta partie dans la petite fenêtre. La collecte utilise une copie de tes sauvegardes. Elle se ferme automatiquement, puis le lanceur optimise les fichiers de rendu et compile les pipelines. Compte 15 à 25 minutes pour la première préparation. Une collecte complète de la première 6.0.0 est réutilisée pour le même jeu et la même carte.
+**Sur AMD**, clique sur **Jouer**. Le lanceur prépare les shaders directement à partir du jeu, puis compile les pipelines. Compte 20 minutes ou plus selon le processeur. Les lancements suivants réutilisent le nouveau cache.
 
 Dans **Paramètres → Graphismes**, choisis Vice Nights, Vice City Neon ou Vice Hybride avec Ambiance Vice City 4. Dans **Radio**, sélectionne Spotify ou Spotifast, Apple Music ou Deezer avec Radio 11. Les anciens réglages sont repris. Pour libérer de l’espace, vérifie la liste des fichiers obsolètes et leur taille avant de confirmer la suppression.
 

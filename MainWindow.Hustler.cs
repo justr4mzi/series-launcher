@@ -18,7 +18,8 @@ public partial class MainWindow
         var bar = new ProgressBar { Height=12, Margin=new Thickness(0,10,0,15) };
         var stop = new Button { Content="Annuler", Width=120, Height=34, HorizontalAlignment=HorizontalAlignment.Right };
         var panel = new StackPanel { Margin=new Thickness(24), Children={title,details,bar,stop} };
-        var window = new Window { Owner=this, Title="AMD · Première préparation : 15 à 25 min",
+        bool first=!File.Exists(Hustler.Pack(gpu)+".ready") || !File.Exists(Path.Combine(Hustler.Cache,"hustler11.started"));
+        var window = new Window { Owner=this, Title=first?"AMD · Première préparation, une seule fois":"AMD · Démarrage",
             Width=490, SizeToContent=SizeToContent.Height, Content=panel,
             ResizeMode=ResizeMode.NoResize, WindowStartupLocation=WindowStartupLocation.CenterOwner };
         bool finished=false, playing=false;
@@ -27,7 +28,8 @@ public partial class MainWindow
         void ShowStep(int step,string text,double? percent)
         {
             Dispatcher.InvokeAsync(()=>{
-                title.Text=step switch {1=>"1/3 · Collecte",2=>"2/3 · Optimisation",_=>"3/3 · Démarrage"};
+                if(playing || finished) return;
+                title.Text=step switch {1=>"1/3 · Vérification",2=>"2/3 · Optimisation",_=>"3/3 · Démarrage"};
                 details.Text=text;
                 bar.IsIndeterminate=!percent.HasValue;
                 bar.Value=Math.Clamp(percent??0,0,100);
@@ -38,15 +40,23 @@ public partial class MainWindow
         {
             window.Show();
             var preparation=new Hustler(gpu,info,ShowStep);
-            if(!await Task.Run(()=>preparation.Prepare(cancel.Token)))
-                MessageBox.Show(window,"La création du paquet optimisé a échoué. Le jeu utilisera le paquet de base. La création sera réessayée au prochain lancement.","AMD");
+            while(true)
+            {
+                try { await Task.Run(()=>preparation.Prepare(cancel.Token)); break; }
+                catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                {
+                    cancel.Token.ThrowIfCancellationRequested();
+                    if(MessageBox.Show(window,ex.Message+"\n\nRéessayer la préparation ?","Préparation AMD",
+                        MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes) throw;
+                }
+            }
             await Task.Run(SaveImport.BackupActive);
             stop.Content="Annuler la relance";
             stop.Width=175;
             for(int attempt=0;attempt<2;attempt++)
             {
                 cancel.Token.ThrowIfCancellationRequested();
-                ShowStep(3,attempt==0?"Compilation des pipelines…":"Compilation terminée. Relance du jeu…",null);
+                ShowStep(3,attempt==0?(first?"Compilation des pipelines : 20 minutes ou plus selon le processeur.":"Démarrage…"):"Compilation terminée. Relance du jeu…",null);
                 info.Environment["HUSTLER_STARTS_AGAIN"]=attempt==0?"1":"0";
                 File.WriteAllText(progress,"");
                 var launch=await CrashMonitor.StartGameAsync(info,gpu,config);
@@ -59,8 +69,10 @@ public partial class MainWindow
                         if(process.MainWindowHandle!=IntPtr.Zero)
                         {
                             playing=true;
+                            bar.IsIndeterminate=false;
                             window.Hide();
                             Hide();
+                            await SuspendMedia();
                         }
                         else
                         {
@@ -85,12 +97,13 @@ public partial class MainWindow
                 cancel.Token.ThrowIfCancellationRequested();
                 if(code==75 && attempt==0)
                 {
-                    if(playing) { playing=false; Show(); window.Show(); }
+                    if(playing) { playing=false; await RestoreMedia(); Show(); window.Show(); }
                     continue;
                 }
                 if(code==0 && playing)
                 {
-                    File.WriteAllText(Path.Combine(Hustler.Cache,"series3.started"),Hustler.EngineHash);
+                    File.WriteAllText(Path.Combine(Hustler.Cache,"hustler11.started"),Hustler.EngineHash);
+                    await AutoClean(gpu);
                     finished=true;
                     window.Close();
                     busy=false;
@@ -103,7 +116,7 @@ public partial class MainWindow
         }
         finally
         {
-            if(!finished) { finished=true; window.Close(); if(!IsVisible) Show(); }
+            if(!finished) { finished=true; window.Close(); await RestoreMedia(); if(!IsVisible) Show(); }
             try { File.Delete(progress); } catch(IOException) { }
         }
     }

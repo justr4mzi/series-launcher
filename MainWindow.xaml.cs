@@ -71,7 +71,7 @@ public partial class MainWindow : Window
         StateChanged += (_, _) =>
         {
             UpdateTrailer();
-            inputTimer.IsEnabled = WindowState != WindowState.Minimized && InputMode.SelectedItem is InputChoice { Key: "auto" };
+            inputTimer.IsEnabled = !mediaSuspended && WindowState != WindowState.Minimized && InputMode.SelectedItem is InputChoice { Key: "auto" };
         };
         inputTimer.Tick += (_, _) => RefreshAutomaticInput();
         Closed += (_, _) => { inputTimer.Stop(); cacheScanCancel?.Cancel(); };
@@ -144,7 +144,7 @@ public partial class MainWindow : Window
             _ = CheckNvidia();
             _ = ScanAfterStartup(updates);
             var (poster, logo) = await images;
-            if (!IsLoaded) return;
+            if (!IsLoaded || mediaSuspended) return;
             Poster.Source = poster;
             Logo.Source = logo;
             if (Logo.Source is not null)
@@ -153,7 +153,7 @@ public partial class MainWindow : Window
                 NeutralLogo.Visibility = Visibility.Collapsed;
             }
             string? trailerPath = await LauncherFiles.TrailerPath();
-            if (!IsLoaded) return;
+            if (!IsLoaded || mediaSuspended) return;
             if (trailerPath is null)
             {
                 Sound.Visibility = Visibility.Collapsed;
@@ -181,11 +181,16 @@ public partial class MainWindow : Window
         if (pageOfferPending) TryOfferCache();
         if (!IsLoaded || cachePreview != null || cacheScanCancel != null || busy ||
             CacheOverlay.Visibility == Visibility.Visible) return;
-        await ScanOldCaches();
-        if (cachePreview is not { Bytes: > 0 } preview) return;
-        if (!IsLoaded || !ReferenceEquals(preview, cachePreview) || CacheOverlay.Visibility == Visibility.Visible) return;
-        cacheOfferPending = true;
-        TryOfferCache();
+        if(Gpu.SelectedItem is GraphicsChoice {Card:{} gpu}) await AutoClean(gpu);
+    }
+
+    private Task cleanupTask=Task.CompletedTask;
+    private async Task AutoClean(GraphicsCard gpu)
+    {
+        using var cancel=new System.Threading.CancellationTokenSource();
+        cacheScanCancel=cancel;
+        try { await (cleanupTask=Task.Run(()=>EngineCache.Automatic(gpu.Engine,cancel.Token))); }
+        finally { if(cacheScanCancel==cancel) cacheScanCancel=null; }
     }
 
     private static BitmapImage? ReadImage(string file)
@@ -298,7 +303,7 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio,saved.ColourMode!=0));
+            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio,saved.NeedsVise));
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
             string executable=Path.Combine(bin,"tequila.exe");
             if(await HustlerDownload.Hash(executable,default)!=Tequila.Hash) throw new InvalidDataException("Moteur NVIDIA endommagé.");
@@ -594,7 +599,7 @@ public partial class MainWindow : Window
         var choice = InputMode.SelectedItem as InputChoice;
         bool automatic = choice?.Key == "auto";
         AutoInputStatus.Visibility = automatic ? Visibility.Visible : Visibility.Collapsed;
-        inputTimer.IsEnabled = automatic && WindowState != WindowState.Minimized;
+        inputTimer.IsEnabled = !mediaSuspended && automatic && WindowState != WindowState.Minimized;
         if (automatic)
         {
             AutoInputStatus.Text = "Détection des commandes…";
@@ -752,7 +757,8 @@ public partial class MainWindow : Window
                 "UltimatePack" => saved.OwnsUltimateUpgrade,
                 "ViEmotes" => saved.ViEmotesEnabled,
                 "Menyoo" => saved.MenyooEnabled,
-                "CarLogos" => saved.CarLogosEnabled,
+                "CarLogos" => saved.CarLogosEnabled, "ExtendedShops"=>saved.ExtendedShops, "Kziox"=>saved.Kziox,
+                "KzTextures"=>saved.KzTextures,
                 _ => false
             };
         }
@@ -761,7 +767,9 @@ public partial class MainWindow : Window
     private void ToggleVivid(object sender, RoutedEventArgs e)
     {
         var item = (MenuItem)sender;
-        var config = saved with { ViceHybrid = item.Tag is "ViceHybrid" && item.IsChecked,
+        bool kz=item.Tag is "Kziox" && item.IsChecked;
+        bool conflict=kz && saved.ViEmotesEnabled;
+        var config = saved with { Kziox=kz, ViEmotesEnabled=!kz && saved.ViEmotesEnabled, ViceHybrid = item.Tag is "ViceHybrid" && item.IsChecked,
             ViceNeon = item.Tag is "ViceNeon" && item.IsChecked,
             ViceNights = item.Tag is "ViceNights" && item.IsChecked };
         try
@@ -769,7 +777,7 @@ public partial class MainWindow : Window
             LauncherFiles.Save(config);
             saved = config;
             RefreshMenu(MoreButton.ContextMenu);
-            Status.Text = config.ViEmotesEnabled && item.IsChecked ? EmotesColourNotice :
+            Status.Text = conflict ? MusicRadio.Conflict : kz ? "KZIOX Real au prochain lancement." : config.ViEmotesEnabled && item.IsChecked ? EmotesColourNotice :
                 config.ViceHybrid ? "Vice Hybride au prochain lancement." :
                 config.ViceNights ? "Vice Nights au prochain lancement." :
                 config.ViceNeon ? "Vice City Neon au prochain lancement." :
@@ -840,11 +848,13 @@ public partial class MainWindow : Window
     {
         var item = (MenuItem)sender;
         string tag = item.Tag as string ?? "";
-        string mod = tag switch { "ViEmotes" => "VI Emotes et VISE", "CarLogos" => "Real Car Logos", _ => "Menyoo DX12" };
-        bool conflict=tag=="ViEmotes" && item.IsChecked && saved.MusicRadio!="";
+        string mod = tag switch { "KzTextures"=>"Textures au sol KZIOX", "ExtendedShops"=>"ExtendedShops", "ViEmotes" => "VI Emotes et VISE", "CarLogos" => "Real Car Logos", _ => "Menyoo DX12" };
+        bool conflict=item.IsChecked && (tag=="ViEmotes" && (saved.MusicRadio!="" || saved.Kziox || saved.KzTextures || saved.ExtendedShops) || (tag is "ExtendedShops" or "KzTextures") && saved.ViEmotesEnabled);
         var config = tag switch
         {
-            "ViEmotes" => saved with { ViEmotesEnabled = item.IsChecked, MusicRadio=item.IsChecked?"":saved.MusicRadio },
+            "ViEmotes" => saved with { ViEmotesEnabled = item.IsChecked, KzTextures=!item.IsChecked && saved.KzTextures, ExtendedShops=!item.IsChecked && saved.ExtendedShops, Kziox=!item.IsChecked && saved.Kziox, MusicRadio=item.IsChecked?"":saved.MusicRadio },
+            "KzTextures"=>saved with {KzTextures=item.IsChecked,ViEmotesEnabled=!item.IsChecked && saved.ViEmotesEnabled},
+            "ExtendedShops"=>saved with {ExtendedShops=item.IsChecked,ViEmotesEnabled=!item.IsChecked && saved.ViEmotesEnabled},
             "CarLogos" => saved with { CarLogosEnabled = item.IsChecked },
             _ => saved with { MenyooEnabled = item.IsChecked }
         };
@@ -856,6 +866,8 @@ public partial class MainWindow : Window
                 : tag switch
                 {
                     "ViEmotes" => "VI Emotes et VISE au prochain lancement (507 Mo). Maintiens B ou la croix gauche.",
+                    "ExtendedShops"=>"ExtendedShops sera préparé au prochain lancement après sauvegarde de la partie.",
+                    "KzTextures"=>"Textures au sol KZIOX au prochain lancement.",
                     "CarLogos" => "Real Car Logos sera vérifié au prochain lancement. Première installation : 328 Mo à télécharger.",
                     _ => "Menyoo DX12 sera préparé au prochain lancement. Touche en jeu : F7."
                 };
@@ -864,7 +876,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            item.IsChecked = tag switch { "ViEmotes" => saved.ViEmotesEnabled, "CarLogos" => saved.CarLogosEnabled, _ => saved.MenyooEnabled };
+            RefreshMenu(MoreButton.ContextMenu);
             Status.Text = $"Impossible d’enregistrer le réglage de {mod}.";
         }
     }
@@ -1003,7 +1015,7 @@ public partial class MainWindow : Window
         SoundCross.Visibility = saved.Muted ? Visibility.Visible : Visibility.Collapsed;
         Sound.ToolTip = saved.Muted ? "Réactiver le son du trailer" : "Couper le son du trailer";
         AutomationProperties.SetName(Sound, (string)Sound.ToolTip);
-        if (!trailerReady) return;
+        if (mediaSuspended || !trailerReady) return;
         if (launchInProgress) Trailer.Stop();
         else if (WindowState == WindowState.Minimized) Trailer.Pause();
         else Trailer.Play();
@@ -1011,12 +1023,14 @@ public partial class MainWindow : Window
 
     private void TrailerEnded(object sender, RoutedEventArgs e)
     {
+        if(mediaSuspended) return;
         Trailer.Position = TimeSpan.Zero;
         UpdateTrailer();
     }
 
     private void TrailerFailed(object sender, ExceptionRoutedEventArgs e)
     {
+        if(mediaSuspended) return;
         trailerReady = false;
         Trailer.Visibility = Visibility.Hidden;
         Sound.IsEnabled = false;
@@ -1054,6 +1068,7 @@ public partial class MainWindow : Window
         launchInProgress = true;
         cacheScanCancel?.Cancel();
         SetBusy(true);
+        await cleanupTask;
         LaunchProgress.IsIndeterminate = true;
         LaunchProgress.Visibility = Visibility.Visible;
         Status.Text = "Préparation du premier lancement…\nLes shaders et le cache peuvent prendre plusieurs minutes.";
@@ -1084,7 +1099,7 @@ public partial class MainWindow : Window
             ColourStatus.Visibility=Visibility.Collapsed;
             string Engine(bool colours)=>LauncherFiles.EnginePath(gpu.Engine,
                 config.MenyooEnabled,config.ViEmotesEnabled,plus,config.CarLogosEnabled,config.MusicRadio,colours);
-            string engineDir=await Task.Run(()=>Engine(config.ColourMode!=0));
+            string engineDir=await Task.Run(()=>Engine(config.NeedsVise));
             string bin=native?await Task.Run(()=>Tequila.PrepareFolder(engineDir,config.MusicRadio!="")):engineDir;
             if (!prepareOnly)
             {
@@ -1093,13 +1108,13 @@ public partial class MainWindow : Window
                 try
                 {
                     var progress=new Progress<string>(text=>Status.Text=text);
-                    await Task.Run(()=>MusicRadio.PrepareAsync(bin,config.MusicRadio,progress,config.ColourMode));
+                    await Task.Run(()=>OptionalMods.Prepare(bin,config,progress,()=>Dispatcher.Invoke(ChooseKziox)));
                 }
                 catch(Exception ex) when(ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
                 {
-                    if(config.MusicRadio!="" || config.ColourMode==0)
+                    if(config.MusicRadio!="" || config.ColourMode is 0 or 4 || config.ExtendedShops || config.KzTextures)
                     {
-                        Status.Text=$"Impossible de préparer la radio ou les couleurs : {ex.Message}\nRéessaie ou choisis Paramètres → Radio → Pas de radio.";
+                        Status.Text=$"Préparation des mods impossible : {ex.Message}\nRéessaie ou désactive le mod dans les paramètres.";
                         return;
                     }
                     // A partially installed VISE must not be loaded on fallback.

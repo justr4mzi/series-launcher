@@ -32,12 +32,16 @@ internal sealed record Preferences(
     public bool LargePages { get; init; }
     public string LargePagesGrantedSid { get; init; } = "";
     public bool LargePagesOfferSeen { get; init; }
+    public bool Kziox { get; init; }
+    public bool KzTextures { get; init; }
+    internal bool NeedsVise=>ColourMode!=0 || ExtendedShops || KzTextures;
+    public bool ExtendedShops { get; init; }
     public bool ViceHybrid { get; init; }
     public bool LegacyNvidia { get; init; }
     public bool TequilaConfigured { get; init; }
     public bool NvidiaScaleChosen { get; init; }
     public string NvidiaScale { get; init; } = "1";
-    internal int ColourMode => ViEmotesEnabled ? 0 : ViceHybrid ? 3 : ViceNights ? 1 : ViceNeon ? 2 : 0;
+    internal int ColourMode => ViEmotesEnabled ? 0 : Kziox ? 4 : ViceHybrid ? 3 : ViceNights ? 1 : ViceNeon ? 2 : 0;
     internal int NativeFps => Limit20Fps ? 20 : Limit25Fps ? 25 : 30;
     public const int DefaultTorrentConnectionLimit = 500;
 
@@ -62,8 +66,11 @@ internal sealed record InputChoice(string Key, string Label, string Mode, string
 
 internal static class LauncherFiles
 {
-    internal const string AmdProfile = "amd-hustler-series3-r4";
-    internal const string NvidiaProfile = "nvidia-tequila-v3";
+    internal const string AmdProfile = "amd-hustler-1.1-r1";
+    internal const string NvidiaProfile = "nvidia-tequila-v4";
+    internal static string InstallFolder=>!IsolatedProfile && Environment.ProcessPath is string exe &&
+        Path.GetFileName(exe).Equals("Grand Theft Auto VI.exe",StringComparison.OrdinalIgnoreCase)
+        ?Path.GetDirectoryName(exe)!:"";
     internal const string NvidiaRevision = "330ec3044bb28214297d22537148ecd81efd78fd";
     public const string GameName = "game_scarlett_master.exe";
     // LEONIDA_LAUNCHER_PROFILE (an absolute folder) runs the launcher on an isolated test profile.
@@ -98,6 +105,7 @@ internal static class LauncherFiles
     {
         try {
             var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Config)) ?? new();
+            if(p.ViEmotesEnabled) p=p with {Kziox=false,KzTextures=false,ExtendedShops=false};
             return p.ViEmotesEnabled || p.MusicRadio is not ("apple" or "spotify" or "deezer") ? p with { MusicRadio="" } : p;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return new(); }
@@ -229,9 +237,9 @@ internal static class LauncherFiles
         if (musicRadio is "spotify" or "apple" or "deezer")
         {
             if (viEmotesEnabled) throw new InvalidOperationException(MusicRadio.Conflict);
-            profile += "-radio-vise-0.9.5";
+            profile += "-radio-vise-1.2.2";
         }
-        else if (colours && !viEmotesEnabled) profile += "-ambiance-vise-0.9.5";
+        else if (colours && !viEmotesEnabled) profile += "-ambiance-vise-1.2.2";
         string marker = Path.Combine(Engines, profile + ".txt");
         using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
         if (zip is null)
@@ -276,10 +284,10 @@ internal static class LauncherFiles
                 zip.Position = 0;
                 using var archive = new ZipArchive(zip, ZipArchiveMode.Read);
                 archive.ExtractToDirectory(staged);
-                if (profile.EndsWith("-radio-vise-0.9.5",StringComparison.Ordinal))
+                if (profile.EndsWith("-radio-vise-1.2.2",StringComparison.Ordinal))
                 {
                     // A change of engine, generator or mod also changes the profile marker.
-                    var candidates=Directory.EnumerateDirectories(Engines,engine+"-*-radio-vise-0.9.5-*")
+                    var candidates=Directory.EnumerateDirectories(Engines,engine+"-*-radio-vise-*")
                         .Select(p=>new DirectoryInfo(p))
                         .Where(d=>!d.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         .OrderByDescending(d=>new[]{d.FullName,Path.Combine(d.FullName,"native")}
@@ -411,7 +419,7 @@ internal static class LauncherFiles
         env["LARP_DS_TRIGGERS"] = "1";
         // Real Car Logos is the only native mod: its carswap.dll loads from the
         // profile's mods folder, so every other profile keeps all mods off.
-        if (!config.CarLogosEnabled) env["LARP_NO_MODS"] = "1";
+        if (!config.CarLogosEnabled && !config.KzTextures) env["LARP_NO_MODS"] = "1";
         env["LARP_TRAINER"] = "0";
         env["LARP_LAUNCHER_ADAPTER"] = gpu.Index.ToString(CultureInfo.InvariantCulture);
         env["LARP_RESOLUTION"] = size.Key;

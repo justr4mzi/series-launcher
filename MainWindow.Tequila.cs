@@ -44,7 +44,7 @@ public partial class MainWindow
         var stop=new Button { Content="Annuler",Width=110,Height=34 };
         var play=new Button { Content="Jouer maintenant",Width=170,Height=34,Margin=new Thickness(0,0,10,0),Visibility=Visibility.Collapsed };
         var actions=new StackPanel { Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Children={play,stop} };
-        var window=new Window { Owner=this,Title="NVIDIA · Première préparation : 30 min ou plus",Width=510,
+        var window=new Window { Owner=this,Title="NVIDIA · Première préparation, une seule fois",Width=510,
             SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             ResizeMode=ResizeMode.NoResize,Content=new StackPanel { Margin=new Thickness(24),Children={title,details,bar,actions} } };
         bool cancelled=false,playing=false,done=false;
@@ -75,13 +75,15 @@ public partial class MainWindow
                     if(process.MainWindowHandle!=IntPtr.Zero || NativeWindow(info.WorkingDirectory))
                     {
                         playing=true;
+                        bar.IsIndeterminate=false;
                         window.Hide();
                         Hide();
+                        await SuspendMedia();
                     }
                     else if(Tequila.Read(folder) is {} state)
                     {
                         title.Text=state.Step;
-                        if(stop.IsEnabled) details.Text=state.Count+"\n"+state.Doing;
+                        if(stop.IsEnabled) details.Text=state.Count+"\n"+state.Doing+(state.CanPlayNow?"\nTu peux jouer maintenant, le reste se préparera quand tu fermeras le jeu.":"");
                         bar.IsIndeterminate=state.Indeterminate;
                         bar.Value=state.Percent;
                         play.Visibility=state.CanPlayNow?Visibility.Visible:Visibility.Collapsed;
@@ -101,6 +103,7 @@ public partial class MainWindow
             if(cancelled) throw new OperationCanceledException();
             if(code==76)
             {
+                await RestoreMedia();
                 if(!IsVisible) Show();
                 string message=await Tequila.Fallback(folder,info.Environment["LARP_LOG_FILE"]!);
                 MessageBox.Show(this,message,"NVIDIA");
@@ -109,6 +112,7 @@ public partial class MainWindow
             if(code==0 && playing)
             {
                 File.WriteAllText(Path.Combine(info.Environment["LARP_CACHE_DIR"]!,"tequila.started"),Tequila.Hash);
+                await AutoClean(gpu);
                 busy=false;
                 Close();
             }
@@ -118,7 +122,7 @@ public partial class MainWindow
         finally
         {
             if(!done) { done=true; window.Close(); }
-            if(IsLoaded && !IsVisible) Show();
+            if(IsLoaded && !IsVisible) { await RestoreMedia(); Show(); }
         }
     }
 }

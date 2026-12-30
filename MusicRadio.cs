@@ -9,11 +9,12 @@ namespace LeonidaLauncher;
 
 internal static class MusicRadio
 {
-    internal const string Conflict="VI Emotes et la radio musicale ne peuvent pas être actifs ensemble.";
-    internal const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64";
+    internal const string Conflict="VI Emotes est incompatible avec la radio musicale, ExtendedShops et KZIOX Real. Le choix précédent a été désactivé.";
+    internal const string Bundle="VISE-Runner-Bundle-1.2.2-windows-x64";
     private const string Plugin="a2816e7ce82e305f279d06c2a11da11e6b03bb6392ed6ddfb5b099489f2f009e";
     private const long PluginSize=3_629_056;
-    private const string Ambiance="7aa7c79ccaf18519c63f13e828d1a53a01b7ff716b42adecfaeee10b169fd2ea";
+    private const string Ambiance="a2c5498b688b5a7338ea542e1d3e7443674c712be627d18f41fed6dbe3eb0568";
+    private const string PreviousAmbiance="7aa7c79ccaf18519c63f13e828d1a53a01b7ff716b42adecfaeee10b169fd2ea";
     private static readonly HashSet<string> PreviousPlugins=new(StringComparer.OrdinalIgnoreCase)
     {
         "4627520c7b333dd4b42d1c54bc710dd83a9d316221190835a1362833ef64e016",
@@ -71,14 +72,14 @@ internal static class MusicRadio
             }
         }
     }
-    private static readonly ModArchive Archive=new("VISE 0.9.5",
-        $"https://github.com/letilav0/VISE/releases/download/v0.9.5/{Bundle}.zip",
-        15_887_554,"d4295e512904354bd1932d01a71ea2cd91a9fd6718635e68794f2c75e584622e");
+    private static readonly ModArchive Archive=new("VISE 1.2.2",
+        $"https://github.com/letilav0/VISE/releases/download/v1.2.2/{Bundle}.zip",
+        19_569_618,"06f92c6684e45f3eb51930889db33a2e8033fbecb0dd18bd5c2ab4086c249cdd");
     private static readonly Dictionary<string,string> Files=new(){
-        ["vise_core.dll"]="e6be3dd322d589592863e6fe5fc70bd42a1553fd83cb18dc6ecc103776349cf3",
-        ["xinput1_4.dll"]="ccc77abc8a6218f569892cdd03187a24827c39c20e79e6403f654e48fbc9dfdd",
-        ["ViceHook.dll"]="4dca0b91e0b6816043ae2f21292849ba566f6afbcfdd2ffd352b56145a00de35",
-        ["profiles/1.0.2.1.json"]="4716aff968e8541f5920d983673c901961a6a1db96353110e928ff70d6bdfa22",
+        ["vise_core.dll"]="a6651556d28a47e885c646d39a0126f80bf26df468030cbd034b14ec56a455a9",
+        ["xinput1_4.dll"]="f8a26120ae1c9b181015f38b3100db9c3caef97576c24a3360761a4e44a3a9e6",
+        ["ViceHook.dll"]="2a006c2fb1532a7d496fd7c6753493864ba6a39e03c024c3022d40cc6000497a",
+        ["profiles/1.0.2.1.json"]="4f13109f83f8010214a173d26952297ba84e72fde2ea01d2e1ecb859873f2be4",
         ["profiles/natives.1.0.2.1.json"]="2ae5631f14f1c71ba3309ec6371226841128af288c10c6068c3819b2e24e15fd"
     };
     private const string Settings="""
@@ -98,22 +99,26 @@ internal static class MusicRadio
         using var stream=File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).Equals(hash,StringComparison.OrdinalIgnoreCase);
     }
-    private static string? Select(string name)
+    private static string? Select(string name,Dictionary<string,string> files)
     {
         if(!name.StartsWith(Bundle+"/",StringComparison.Ordinal))return null;
         string file=name[(Bundle.Length+1)..];
-        return Files.ContainsKey(file)||file.StartsWith("licenses/",StringComparison.Ordinal)?file:null;
+        return files.ContainsKey(file)||file.StartsWith("licenses/",StringComparison.Ordinal)?file:null;
     }
-    private static async Task PrepareVise(string bin,IProgress<string>? progress)
+    private static async Task PrepareVise(string bin,IProgress<string>? progress,bool luau,bool textures)
     {
+        var files=new Dictionary<string,string>(Files);
+        if(luau) files["plugins/vise-luau.asi"]="ef5f02fe979e9c710a0e7053baea1f783dfbf9b8a508637ea6a77ac6a59354c3";
+        if(textures) files["plugins/vise-textures.asi"]="a9ae49e05d2fb6021badfab1dd6d779444023d4b58d41bb3caa7931f04ce5f08";
         bool Ready(){
-            foreach(var pair in Files)if(!Verified(Path.Combine(bin,pair.Key),pair.Value))return false;
+            foreach(var pair in files)if(!Verified(Path.Combine(bin,pair.Key),pair.Value))return false;
             return Directory.Exists(Path.Combine(bin,"licenses"));
         }
-        if(!Ready())await Archive.InstallAsync(bin,Select,progress);
-        if(!Ready())throw new InvalidDataException("Échec du contrôle de VISE 0.9.5.");
+        if(!Ready())await Archive.InstallAsync(bin,n=>Select(n,files),progress);
+        if(!Ready())throw new InvalidDataException("Échec du contrôle de VISE 1.2.2.");
         string vise=Path.Combine(bin,"vise.ini");
-        if(!File.Exists(vise)||File.ReadAllText(vise)!=Settings)Ini45.Save(vise,Settings);
+        string settings=luau?Settings.Replace("enable_luau_watch = false","enable_luau_watch = true"):Settings;
+        if(!File.Exists(vise)||File.ReadAllText(vise)!=settings)Ini45.Save(vise,settings);
     }
 
     private static async Task InstallPlugin(string plugins,string name,long size,string hash)
@@ -132,15 +137,24 @@ internal static class MusicRadio
             }finally{File.Delete(stage);}
         }
     }
-    internal static async Task PrepareAsync(string bin,string service,IProgress<string>? progress,int mode=0)
+    internal static Task PrepareAsync(string bin,string service,IProgress<string>? progress,int mode=0) =>
+        Configure(bin,service,progress,mode,false,false);
+    internal static async Task Configure(string bin,string service,IProgress<string>? progress,int mode,bool shops,bool textures)
     {
-        if(service is not ("" or "apple" or "spotify" or "deezer") || mode is <0 or >3)
+        if(service is not ("" or "apple" or "spotify" or "deezer") || mode is <0 or >4)
             throw new InvalidDataException("Choix de radio ou de couleurs inconnu.");
         string plugins=Path.Combine(bin,"plugins");
         string colourIni=Path.Combine(plugins,"ambiance_vice_city.ini");
-        if(mode!=0 || service!="") await PrepareVise(bin,progress);
-        if(mode!=0) await InstallPlugin(plugins,"ambiance_vice_city.asi",162_304,Ambiance);
+        bool kz=mode==4;
+        if(mode!=0 || service!="" || shops || textures || File.Exists(Path.Combine(bin,"vise.ini")))
+            await PrepareVise(bin,progress,shops || kz,textures);
+        if(kz) File.Delete(Path.Combine(Directory.CreateDirectory(plugins).FullName,"ambiance_vice_city.asi"));
+        else
+        {
+        if(mode!=0 || Verified(Path.Combine(plugins,"ambiance_vice_city.asi"),PreviousAmbiance))
+            await InstallPlugin(plugins,"ambiance_vice_city.asi",165_888,Ambiance);
         if(mode!=0 || File.Exists(colourIni)) Ini45.Save(colourIni,$"mode={mode}\r\n");
+        }
         if(service=="") return; // Dedicated colour profile never receives the radio ASI.
         await InstallPlugin(plugins,"spotify_radio.asi",PluginSize,Plugin);
         string ini=Path.Combine(plugins,"spotify_radio.ini");

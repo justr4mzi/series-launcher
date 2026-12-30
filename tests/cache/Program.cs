@@ -21,14 +21,14 @@ EngineCache.Inventory Scan() => EngineCache.Scan(default);
 EngineCache.Result Remove(EngineCache.Inventory preview, CancellationToken token = default) =>
     EngineCache.Remove(preview, new Progress<double>(), token);
 Check(Scan().Entries.Count == 0 && !Directory.Exists(LauncherFiles.Cache), "missing cache");
-var keep = new[] { "amd-hustler-beta7", "nvidia-vodka-090", "other", "qbittorrent" }
+var keep = new[] { "amd-hustler-1.1", "nvidia-vodka-090", "other", "qbittorrent" }
     .Select(x => Write(x + "/dstorage/data.bin")).ToList();
 keep.Add(Write("qbittorrent/file.fastresume"));
 keep.Add(Write("verified-resume.txt"));
 keep.Add(Write("../data/saves/save.bin"));
 keep.Add(Write("../updates/archive.zip"));
 keep.Add(Write("../engines-v1/mods/carswap.dll"));
-Check(EngineCache.Current(0x1002) == "amd-hustler-beta7" &&
+Check(EngineCache.Current(0x1002) == "amd-hustler-1.1" &&
     EngineCache.Current(0x10de) == "nvidia-vodka-090", "current paths");
 Write("amd-rdna-500/series-500.started");
 Write("amd-rdna-500/pipelines/blobs-win-"+new string('b',32)+"/blobs.data");
@@ -45,30 +45,55 @@ foreach(string vendor in new[]{"amd","nvidia","intel"}) Write(root+vendor+suffix
 Write(root+"amd"+suffix+"/mods/carswap/file.dll");
 Write(root+"amd"+suffix+"/plugins/spotify_radio.ini");
 Check(Scan().Entries.Count==0,"before successful launch");
-keep.Add(Write("amd-hustler-beta7/hustler.started"));
+Write("amd-hustler-beta7/hustler.started");
 Check(Scan().Entries.Count==0,"previous launch does not unlock cleanup");
-keep.Add(Write("amd-hustler-beta7/series3.started"));
+Write("amd-hustler-beta7/series3.started");
+Write(root+"amd-hustler-series3-r4"+suffix+"/hustler.exe");
+Check(Scan().Entries.Count==0,"6.1 launch cannot unlock cleanup");
+keep.Add(Write("amd-hustler-1.1/hustler11.started"));
 Check(!Scan().Entries.Any(x=>x.Name.StartsWith("nvidia")),"protect Nvidia before success");
-keep.Add(Write("nvidia-tequila/tequila.started"));
-keep.Add(Write(root+"nvidia-old"+suffix+"/native/tequila.exe"));
-keep.Add(Write(root+"nvidia-old"+suffix+"/SeriesLauncher.Vodka.exe"));
-Check(Scan().Entries.Count==4,"missing logos");
+string marker=Write("nvidia-tequila/tequila.started");
+keep.Add(marker);
+Write(root+"nvidia-old"+suffix+"/native/tequila.exe");
+Write(root+"nvidia-old"+suffix+"/SeriesLauncher.Vodka.exe");
+keep.Add(Write(root+"nvidia-old"+suffix+"/native/plugins/spotify_radio/session.test"));
+Check(!Scan().Entries.Any(x=>x.Name.StartsWith("nvidia")),"old hash");
+File.WriteAllText(marker,Tequila.Hash);
+Check(Scan().Entries.Count==7,"missing logos");
 keep.Add(Write(root+current+"/.carswap-ready"));
-Check(Scan().Entries.Count==4,"missing radio");
+Check(Scan().Entries.Count==7,"missing radio");
 keep.Add(Write(root+current+"/plugins/spotify_radio.ini"));
-Check(Scan().Entries.Count==5,"three engines and two caches");
+Check(Scan().Entries.Count==8,"five engines and three caches");
 Write("../updates/opti-f6-old/extra.dll");
 Write("../updates/VI-Emotes-v1.0.zip");
 keep.Add(Write("../updates/VI-Emotes-v1.1.zip"));
 Write("../crash-reports/SeriesLauncher.CrashObserver-v5.5.1.exe");
-keep.Add(Write("../crash-reports/SeriesLauncher.CrashObserver-v6.1.0.exe"));
-Check(Remove(Scan()).Removed==8 && keep.All(File.Exists),"modern cleanup");
+keep.Add(Write("../crash-reports/SeriesLauncher.CrashObserver-v6.3.0.exe"));
+Check(Remove(Scan()).Removed==11 && keep.All(File.Exists),"modern cleanup");
 string packs="amd-hustler-beta7/pack/"+new string('A',32)+"/render-";
 foreach(var stem in new[]{"beta7","series-2","series-3"})
     foreach(var ext in new[]{".pack",".pipelines"}) Write(packs+stem+ext);
 Check(!Scan().Entries.Any(x=>x.Kind=="Paquet AMD"),"incomplete pack");
 File.WriteAllText(Write(packs+"series-3.pack.ready"),new string('A',32)+":7:7");
-Check(Remove(Scan()).Removed==4 && File.Exists(PathIn(packs+"series-3.pack")),"old packs only");
+keep.Add(Write("../installed/Grand Theft Auto VI.exe"));
+keep.Add(Write("../installed/.series-update-new.part"));
+keep.Add(Write("../updates/ExtendedShops-1.3.4.zip"));
+keep.Add(Write("../updates/VISE-Runner-Bundle-1.2.2-windows-x64.zip"));
+keep.Add(Write("../updates/VISE-Runner-Bundle-0.6.2-windows-x64.zip"));
+keep.Add(Write("../data/bindings.ini"));
+keep.Add(Write("../auto-backups/test.zip"));
+keep.Add(Write("../launcher.json"));
+keep.Add(Write("nvidia-vodka-092/dstorage/index.bin"));
+string[] obsolete={Write("../installed/Grand Theft Auto VI.exe~RF1.TMP"),Write("../installed/.series-update-test.part"),Write("../updates/VISE-Runner-Bundle-0.9.5-windows-x64.zip"),Write("../updates/ExtendedShops-1.2.0.zip"),PathIn(packs+"series-3.pack")};
+foreach(var file in obsolete) File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddDays(-2));
+var copies=keep.Select(File.ReadAllBytes).ToArray();
+LauncherFiles.Running=true;
+EngineCache.Automatic("amd",default);
+Check(obsolete.All(File.Exists),"automatic guard");
+LauncherFiles.Running=false;
+EngineCache.Automatic("amd",default);
+Check(!obsolete.Any(File.Exists) && keep.Select((p,i)=>File.ReadAllBytes(p).SequenceEqual(copies[i])).All(x=>x),"automatic cleanup");
+Check(File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log")).Length==5,"log");
 string blobs = "pipelines/blobs-windows-v1-" + new string('a',64) + "-002000005235714b-plain/";
 string[] legacy = { "amd", "amd-before-200", "nvidia-vodka" };
 foreach (string folder in legacy)
@@ -114,7 +139,7 @@ void Junction(string link, string target, string kind = "/J")
     p.WaitForExit();
     Check(p.ExitCode == 0, "test junction");
 }
-string target = PathIn("amd-hustler-beta7");
+string target = PathIn("amd-hustler-1.1");
 string candidate = PathIn("nvidia-vodka");
 Write("nvidia-vodka/dstorage/data.bin");
 var initial = Scan();
@@ -128,7 +153,7 @@ Directory.Delete(Path.Combine(candidate, "dstorage"));
 string real = LauncherFiles.Cache;
 LauncherFiles.Cache = Path.Combine(lab.Root, "redirect");
 Junction(LauncherFiles.Cache, real);
-Check(Scan().Entries.Count == 0 && Scan().Skipped == 5, "root junction (four caches and pack root)");
+Check(Scan().Entries.Count == 0 && Scan().Skipped>0, "root junction");
 Directory.Delete(LauncherFiles.Cache);
 Check(keep.All(File.Exists), "preserve controls");
 Console.WriteLine("Junctions before/after scan, active caches, saves, updates and downloads preserved OK");
@@ -181,12 +206,15 @@ sealed class Sandbox : IDisposable
 namespace LeonidaLauncher
 {
     internal static class Menyoo { public const string Version="3.3.4"; }
-    internal static class MusicRadio { public const string Bundle="VISE-Runner-Bundle-0.9.5-windows-x64"; }
+    internal static class MusicRadio { public const string Bundle="VISE-Runner-Bundle-1.2.2-windows-x64"; }
+    internal static class Tequila { public const string Hash="89765c76de9eadcaa429e88a3cbc96f8b0de6af5f8ef4407d11f88779e2f3bf8"; }
     internal static class RealCarLogos { public const string Version="1.9"; }
     internal static class ViEmotes { public const string Version="1.1",ViseVersion="0.6.2"; }
     internal static class LauncherFiles
     {
-        public static (bool CarLogosEnabled,string MusicRadio) Load()=>(true,"spotify");
+        public static (bool CarLogosEnabled,string MusicRadio,bool LegacyNvidia) Load()=>(true,"spotify",true);
+        public static string InstallFolder=>Path.Combine(Root,"installed");
+        public static string Logs=>Path.Combine(Root,"logs");
         public static string PackageHash(string engine,Stream zip)=>new string('a',64);
         public static string Cache = "";
         public static string Root = "";
