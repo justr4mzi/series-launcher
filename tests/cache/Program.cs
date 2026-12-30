@@ -35,8 +35,8 @@ Write("amd-rdna-500/pipelines/blobs-win-"+new string('b',32)+"/blobs.data");
 Write("intel-vodka/pipelines/created.lock");
 string root="../engines-v1/series-202/";
 string suffix="-123-sha-"+new string('f',32);
-using var package=typeof(LauncherFiles).Assembly.GetManifestResourceStream("amd.zip")!;
-string current="amd-new-"+package.Length+"-sha-"+new string('a',32);
+var package=LauncherFiles.Packages.Info("amd");
+string current="amd-new-"+package.Size+"-sha-"+package.Digest[..32];
 string adopted="nvidia-adopt-123-"+new string('b',32);
 foreach(string n in new[]{current,current.Replace("new","new-mod"),adopted})
     keep.Add(Write(root+n+"/Grand Theft Auto 6.exe"));
@@ -68,7 +68,7 @@ Write("../updates/opti-f6-old/extra.dll");
 Write("../updates/VI-Emotes-v1.0.zip");
 keep.Add(Write("../updates/VI-Emotes-v1.1.zip"));
 Write("../crash-reports/SeriesLauncher.CrashObserver-v5.5.1.exe");
-keep.Add(Write("../crash-reports/SeriesLauncher.CrashObserver-v6.3.0.exe"));
+keep.Add(Write("../crash-reports/"+LeonidaLauncher.Diagnostics.CrashProtocol.ObserverName));
 Check(Remove(Scan()).Removed==11 && keep.All(File.Exists),"modern cleanup");
 string packs="amd-hustler-beta7/pack/"+new string('A',32)+"/render-";
 foreach(var stem in new[]{"beta7","series-2","series-3"})
@@ -86,14 +86,20 @@ keep.Add(Write("../launcher.json"));
 keep.Add(Write("nvidia-vodka-092/dstorage/index.bin"));
 string[] obsolete={Write("../installed/Grand Theft Auto VI.exe~RF1.TMP"),Write("../installed/.series-update-test.part"),Write("../updates/VISE-Runner-Bundle-0.9.5-windows-x64.zip"),Write("../updates/ExtendedShops-1.2.0.zip"),PathIn(packs+"series-3.pack")};
 foreach(var file in obsolete) File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddDays(-2));
+string archive="../packages/amd-"+package.Digest[..32]+".zip";
+keep.Add(Write(archive));
+keep.Add(Write(archive+".part"));
+keep.Add(Write("../packages/note.txt"));
+string discard=Write("../packages/nvidia-old.zip",123);
 var copies=keep.Select(File.ReadAllBytes).ToArray();
 LauncherFiles.Running=true;
 EngineCache.Automatic("amd",default);
-Check(obsolete.All(File.Exists),"automatic guard");
+Check(obsolete.All(File.Exists) && File.Exists(discard),"automatic guard");
 LauncherFiles.Running=false;
 EngineCache.Automatic("amd",default);
 Check(!obsolete.Any(File.Exists) && keep.Select((p,i)=>File.ReadAllBytes(p).SequenceEqual(copies[i])).All(x=>x),"automatic cleanup");
-Check(File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log")).Length==5,"log");
+var log=File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log"));
+Check(!File.Exists(discard) && log.Length==6 && log.Any(l=>l.Contains("123 octets")),"package cleanup log");
 string blobs = "pipelines/blobs-windows-v1-" + new string('a',64) + "-002000005235714b-plain/";
 string[] legacy = { "amd", "amd-before-200", "nvidia-vodka" };
 foreach (string folder in legacy)
@@ -215,9 +221,11 @@ namespace LeonidaLauncher
         public static (bool CarLogosEnabled,string MusicRadio,bool LegacyNvidia) Load()=>(true,"spotify",true);
         public static string InstallFolder=>Path.Combine(Root,"installed");
         public static string Logs=>Path.Combine(Root,"logs");
-        public static string PackageHash(string engine,Stream zip)=>new string('a',64);
-        public static string Cache = "";
         public static string Root = "";
+        static readonly Lazy<EnginePackages> Store = new(() => new(Path.Combine(Root,"packages"),
+            typeof(LauncherFiles).Assembly.GetManifestResourceStream("moteurs.json")!));
+        public static EnginePackages Packages => Store.Value;
+        public static string Cache = "";
         public static bool Running;
         public static bool GameRunning() => Running;
     }

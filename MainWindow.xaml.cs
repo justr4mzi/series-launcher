@@ -303,12 +303,16 @@ public partial class MainWindow : Window
         Play.IsEnabled = false;
         try
         {
-            string bin = await Task.Run(() => LauncherFiles.EnginePath(gpu.Engine, saved.MenyooEnabled, saved.ViEmotesEnabled, false, saved.CarLogosEnabled, saved.MusicRadio,saved.NeedsVise));
+            var config = saved;
+            bool plus = FramePlusModule.UseX3(gpu, config);
+            // On a multi-GPU PC the initial selection may only be a default.
+            if (Gpu.Items.OfType<GraphicsChoice>().Any(c => c.Card?.Engine == "amd") &&
+                !LauncherFiles.EngineReady(gpu.Engine, config.MenyooEnabled, config.ViEmotesEnabled, plus,
+                    config.CarLogosEnabled, config.MusicRadio, config.NeedsVise)) return;
+            string? bin = await PrepareEngine(gpu, config, plus, config.NeedsVise);
+            if (bin == null) return;
             if (!IsLoaded || (Gpu.SelectedItem as GraphicsChoice)?.Card != gpu) return;
-            string executable=Path.Combine(bin,"tequila.exe");
-            if(await HustlerDownload.Hash(executable,default)!=Tequila.Hash) throw new InvalidDataException("Moteur NVIDIA endommagé.");
-            string? result = await NvidiaProfile.Ensure(executable);
-            if (IsLoaded && result is not null) SettingsError.Text = result;
+            await EnsureNvidiaProfile(bin);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -1097,9 +1101,9 @@ public partial class MainWindow : Window
             bool native=Tequila.Use(gpu,config);
             bool plus = FramePlusModule.UseX3(gpu, config);
             ColourStatus.Visibility=Visibility.Collapsed;
-            string Engine(bool colours)=>LauncherFiles.EnginePath(gpu.Engine,
-                config.MenyooEnabled,config.ViEmotesEnabled,plus,config.CarLogosEnabled,config.MusicRadio,colours);
-            string engineDir=await Task.Run(()=>Engine(config.NeedsVise));
+            string? engineDir=await PrepareEngine(gpu,config,plus,config.NeedsVise);
+            if(engineDir==null) return;
+            if(gpu.Engine=="nvidia" && !LauncherFiles.IsolatedProfile) await EnsureNvidiaProfile(engineDir);
             string bin=native?await Task.Run(()=>Tequila.PrepareFolder(engineDir,config.MusicRadio!="")):engineDir;
             if (!prepareOnly)
             {
@@ -1118,7 +1122,8 @@ public partial class MainWindow : Window
                         return;
                     }
                     // A partially installed VISE must not be loaded on fallback.
-                    engineDir=await Task.Run(()=>Engine(false));
+                    engineDir=await PrepareEngine(gpu,config,plus,false);
+                    if(engineDir==null) return;
                     bin=native?await Task.Run(()=>Tequila.PrepareFolder(engineDir,false)):engineDir;
                     notice="VISE ou le mode de couleurs est indisponible. Lancement avec les couleurs d’origine.";
                 }

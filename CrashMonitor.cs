@@ -103,9 +103,8 @@ internal static class CrashMonitor
         {
             var assembly = Assembly.GetExecutingAssembly();
             string engine = gpu.Engine;
-            using Stream? package = assembly.GetManifestResourceStream(engine + ".zip");
-            if (package is null || !InstallObserver(assembly)) return null;
-            string packageHash = LauncherFiles.PackageHash(engine, package);
+            if (!InstallObserver(assembly)) return null;
+            string packageHash = LauncherFiles.Packages.Info(engine).Digest;
             string gamePath = Path.Combine(config.GameFolder,LauncherFiles.GameName);
             string? gameBuild = FileVersionInfo.GetVersionInfo(gamePath).FileVersion;
             if (!IsVersionNumber(gameBuild))

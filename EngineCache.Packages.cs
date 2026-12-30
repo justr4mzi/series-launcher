@@ -60,11 +60,10 @@ internal static partial class EngineCache
             var suffixes=new List<string>();
             foreach(string engine in new[]{"amd","nvidia"})
             {
-                using var zip=typeof(LauncherFiles).Assembly.GetManifestResourceStream(engine+".zip");
-                if(zip==null) yield break;
-                string digest=LauncherFiles.PackageHash(engine,zip)[..32];
-                suffixes.Add($"-{zip.Length}-sha-{digest}");
-                suffixes.Add($"-{zip.Length}-{digest}");
+                var package=LauncherFiles.Packages.Info(engine);
+                string digest=package.Digest[..32];
+                suffixes.Add($"-{package.Size}-sha-{digest}");
+                suffixes.Add($"-{package.Size}-{digest}");
             }
             bool CurrentName(string n)=>suffixes.Any(s=>n.EndsWith(s,StringComparison.OrdinalIgnoreCase));
             var dirs=items.OfType<DirectoryInfo>().Where(x=>Package.IsMatch(x.Name)).Select(x=>x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

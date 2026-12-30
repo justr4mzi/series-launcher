@@ -172,8 +172,6 @@ internal static class LauncherFiles
     public static void PreserveEmbeddedAssets()
     {
         foreach (string name in new[] { "trailer.mp4", "poster.jpg", "logo-download.png", "gta.ico" }) MediaPath(name);
-        foreach (string engine in new[] { "amd", "nvidia" })
-            if (Assembly.GetExecutingAssembly().GetManifestResourceInfo(engine + ".zip") is not null) EnginePath(engine);
     }
 
     private static void RetryEngineMove(Action move)
@@ -189,9 +187,13 @@ internal static class LauncherFiles
         }
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> PackageHashes = new();
-    internal static string PackageHash(string engine, Stream package) =>
-        PackageHashes.GetOrAdd(engine, static (_, stream) => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(), package);
+    private static readonly Lazy<EnginePackages> EngineStore = new(() =>
+    {
+        using var manifest = typeof(LauncherFiles).Assembly.GetManifestResourceStream("moteurs.json")
+            ?? throw new InvalidDataException("Fiche des moteurs introuvable.");
+        return new EnginePackages(Path.Combine(Root, "packages"), manifest);
+    });
+    internal static EnginePackages Packages => EngineStore.Value;
 
     // Older launchers keyed the directory on the launcher's build ID. Adopt
     // only the exact same profile, after checking every packaged file once.
@@ -224,10 +226,10 @@ internal static class LauncherFiles
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false, string musicRadio = "", bool colours = false)
+    private static (string Profile, string Prefix, string Bin, string Executable, bool Ready) EngineFolder(
+        string engine, bool menyooEnabled, bool viEmotesEnabled, bool framePlus, bool carLogosEnabled, string musicRadio, bool colours)
     {
         if (engine is not ("amd" or "nvidia")) throw new ArgumentOutOfRangeException(nameof(engine));
-        Directory.CreateDirectory(Engines);
         string executable = engine=="amd" ? "hustler_game.dll" : EngineName(engine);
         string profile = engine switch { "nvidia" => NvidiaProfile, _ => AmdProfile };
         if (framePlus) profile += FramePlusModule.Profile;
@@ -240,25 +242,9 @@ internal static class LauncherFiles
             profile += "-radio-vise-1.2.2";
         }
         else if (colours && !viEmotesEnabled) profile += "-ambiance-vise-1.2.2";
-        string marker = Path.Combine(Engines, profile + ".txt");
-        using Stream? zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(engine + ".zip");
-        if (zip is null)
-        {
-            if (File.Exists(marker))
-            {
-                string folder = File.ReadAllText(marker).Trim();
-                if (folder.StartsWith(profile + "-", StringComparison.Ordinal) && folder == Path.GetFileName(folder))
-                {
-                    string installed = Path.Combine(Engines, folder);
-                    if (File.Exists(Path.Combine(installed, executable))) return installed;
-                }
-            }
-            string label = menyooEnabled ? $"{engine.ToUpperInvariant()} avec Menyoo DX12" : engine.ToUpperInvariant();
-            throw new InvalidOperationException($"Moteur {label} absent de cette version du lanceur.");
-        }
-        string digest = PackageHash(engine, zip);
-        string prefix = $"{profile}-{zip.Length}-";
-        string bin = Path.Combine(Engines, prefix + "sha-" + digest[..32]);
+        var package = Packages.Info(engine);
+        string prefix = $"{profile}-{package.Size}-";
+        string bin = Path.Combine(Engines, prefix + "sha-" + package.Digest[..32]);
         string adoption = bin + ".ref";
         if (File.Exists(adoption))
         {
@@ -268,15 +254,28 @@ internal static class LauncherFiles
                 !File.GetAttributes(Path.Combine(Engines, name)).HasFlag(FileAttributes.ReparsePoint))
                 bin = Path.Combine(Engines, name);
         }
-        if (!File.Exists(Path.Combine(bin, executable)) &&
-            PreviousEngine(marker, prefix, zip) is string previous)
+        return (profile, prefix, bin, executable, File.Exists(Path.Combine(bin, executable)));
+    }
+
+    public static bool EngineReady(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false, string musicRadio = "", bool colours = false) =>
+        EngineFolder(engine, menyooEnabled, viEmotesEnabled, framePlus, carLogosEnabled, musicRadio, colours).Ready;
+
+    public static string EnginePath(string engine, bool menyooEnabled = false, bool viEmotesEnabled = false, bool framePlus = false, bool carLogosEnabled = false, string musicRadio = "", bool colours = false)
+    {
+        var (profile, prefix, bin, executable, ready) = EngineFolder(engine, menyooEnabled, viEmotesEnabled, framePlus, carLogosEnabled, musicRadio, colours);
+        string marker = Path.Combine(Engines, profile + ".txt");
+        string adoption = bin + ".ref";
+        Directory.CreateDirectory(Engines);
+        using var zip = ready ? null : Packages.Open(engine) ?? throw new InvalidOperationException(
+            $"Télécharge d’abord le moteur {engine.ToUpperInvariant()} pour ce profil.");
+        if (zip != null && PreviousEngine(marker, prefix, zip) is string previous)
         {
             bin = previous;
             string temp = adoption + "." + Guid.NewGuid().ToString("N");
             try { File.WriteAllText(temp, Path.GetFileName(bin)); File.Move(temp, adoption, true); }
             finally { File.Delete(temp); }
         }
-        if (!File.Exists(Path.Combine(bin, executable)))
+        else if (zip != null)
         {
             string staged = Path.Combine(Engines, Guid.NewGuid().ToString("N"));
             try
@@ -478,6 +477,7 @@ internal static class LauncherFiles
             env["LARP_XINPUT_RUMBLE_PERCENT"] = "45";
             env["LARP_UPSCALER"] = "fsr";
             env["LARP_FSR_VERSION"] = "4.1.2";
+            env["LARP_SHARPENING"] = "0";
             env["LARP_FRAME_GENERATOR"] = config.XeFg ? "xess" : "off";
             env["LARP_FRAME_GENERATION"] = config.XeFg ? (triple ? "3x" : "2x") : "off";
             env["LARP_MOUSE_RAW_THREAD"] = "1";

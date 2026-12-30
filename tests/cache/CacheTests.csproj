@@ -10,7 +10,7 @@
     <Compile Include="../../EngineCache.Legacy.cs" />
     <Compile Include="../../EngineCache.Packages.cs" />
     <Compile Include="../../observer/CrashProtocol.cs" />
-    <EmbeddedResource Include="Program.cs" LogicalName="amd.zip" />
-    <EmbeddedResource Include="CacheTests.csproj" LogicalName="nvidia.zip" />
+    <Compile Include="../../EnginePackages.cs" />
+    <EmbeddedResource Include="../../moteurs.json" LogicalName="moteurs.json" />
   </ItemGroup>
 </Project>

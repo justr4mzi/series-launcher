@@ -9,7 +9,7 @@
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>Grand Theft Auto VI</AssemblyName>
     <Product Condition="'$(PrivateAssets)' != 'true'">Series Launcher</Product>
-    <Version>6.3.0</Version>
+    <Version>6.3.1</Version>
     <!-- Keep the preview below the final release for the Windows updater. -->
     <InformationalVersion Condition="'$(LocalPreview)' == 'true'">$(Version)-preview</InformationalVersion>
     <FileVersion Condition="'$(LocalPreview)' == 'true'">3.0.1.2</FileVersion>
@@ -23,13 +23,8 @@
     <EmbeddedResource Include="gta.ico" LogicalName="gta.ico" />
     <EmbeddedResource Include="trailer.mp4" LogicalName="trailer.mp4" />
   </ItemGroup>
-  <PropertyGroup>
-    <HustlerBundle Condition="'$(HustlerBundle)' == ''">amd.zip</HustlerBundle>
-    <Nvidia092Bundle Condition="'$(Nvidia092Bundle)' == ''">nvidia-1.0.zip</Nvidia092Bundle>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(PrivateAssets)' == 'true' Or '$(BundleEngines)' == 'true'">
-    <EmbeddedResource Include="$(HustlerBundle)" LogicalName="amd.zip" />
-    <EmbeddedResource Include="$(Nvidia092Bundle)" LogicalName="nvidia.zip" />
+  <ItemGroup>
+    <EmbeddedResource Include="moteurs.json" LogicalName="moteurs.json" />
   </ItemGroup>
   <ItemGroup Condition="'$(NativeMfg)' == 'true'">
     <EmbeddedResource Include="obj/native/SeriesNativeMfg.dll" LogicalName="SeriesNativeMfg.dll" />

@@ -28,6 +28,7 @@ if(Path.GetFileName(Environment.ProcessPath)=="hustler.exe" && Environment.GetEn
 var lab=Directory.CreateTempSubdirectory("launcher-smoke-");
 Environment.SetEnvironmentVariable("LEONIDA_LAUNCHER_PROFILE",lab.FullName);
 Environment.SetEnvironmentVariable("LARP_ALIAS_TEST","1");
+Environment.SetEnvironmentVariable("LARP_SHARPENING","1");
 var assembly=Assembly.LoadFrom(Path.GetFullPath(args[0]));
 Type T(string name)=>assembly.GetType("LeonidaLauncher."+name,true)!;
 object Call(string type,string method,params object[] args)=>T(type).GetMethod(method,BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!.Invoke(null,args)!;
@@ -35,13 +36,18 @@ void Require(bool test,string name) { if(!test) throw new Exception(name); }
 try
 {
     var display=Activator.CreateInstance(T("Display"),Screen.PrimaryScreen,null)!;
-    foreach(var (name,length,hash) in new[]{
-        ("amd.zip",82254506,"ad803f9df49e58397c42d9d1705663f990dd41687036adfd66b03579784da18a"),
-        ("nvidia.zip",229074454,"5e3db0071c4a8df5ae5732e17778e013e91c5e368828fe81b32361d2a41d1772")})
+    using var manifest=JsonDocument.Parse(assembly.GetManifestResourceStream("moteurs.json")!);
+    foreach(string name in new[]{"amd","nvidia"})
     {
-        using var package=assembly.GetManifestResourceStream(name)!;
+        Require(assembly.GetManifestResourceInfo(name+".zip")==null,"engine embedded: "+name);
+        var entry=manifest.RootElement.GetProperty(name);
+        string hash=entry.GetProperty("sha256").GetString()!;
+        long length=entry.GetProperty("octets").GetInt64();
+        string source=Path.Combine(Environment.GetEnvironmentVariable("SERIES_TEST_PACKAGES")??".","moteur-"+name+".zip");
+        using var package=File.OpenRead(source);
         Require(package.Length==length && Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(package))
             .Equals(hash,StringComparison.OrdinalIgnoreCase),name);
+        File.Copy(source,Path.Combine(lab.CreateSubdirectory("packages").FullName,name+"-"+hash[..32]+".zip"));
     }
     var size=Activator.CreateInstance(T("SizeChoice"),1920,1080)!;
     foreach(uint vendor in new uint[]{0x1002,0x10de})
@@ -54,6 +60,7 @@ try
             MaxGraphics=mode==1,MaximumQuality=mode==2,XeFg=fg!=0,NvidiaXeFg=fg!=0,FramePlus=fg==3,CarLogosEnabled=x}),T("Preferences"))!;
         var p=(ProcessStartInfo)Call("LauncherFiles","GameStart",lab.FullName,gpu,display,size,settings);
         var e=p.Environment;
+        Require(vendor==0x1002 ? e["LARP_SHARPENING"]=="0" : !e.ContainsKey("LARP_SHARPENING"),"sharpening");
         Require(e["LARP_RENDER_1080P"]=="1" && e["LARP_FRAME_GENERATION"]==(fg==0?"off":fg+"x"),"1080p / FG");
         Require(e.ContainsKey("LARP_NO_MODS")!=x && e.ContainsKey("LARP_SERIES_MAXIMUM")==(mode==2),"mods / maximum");
         if(vendor==0x1002)

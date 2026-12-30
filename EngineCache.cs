@@ -43,6 +43,19 @@ internal static partial class EngineCache
         try
         {
             if(engine is not ("amd" or "nvidia") || LauncherFiles.GameRunning() || !Allowed(engine)) return;
+            var packages=new DirectoryInfo(Path.Combine(LauncherFiles.Root,"packages"));
+            if(packages.Exists && !cancel.IsCancellationRequested)
+            {
+                using var root=Pin(new DirectoryInfo(LauncherFiles.Root));
+                using var folder=Pin(packages);
+                long freed=LauncherFiles.Packages.Clean(engine);
+                if(freed>0)
+                {
+                    Directory.CreateDirectory(LauncherFiles.Logs);
+                    File.AppendAllText(Path.Combine(LauncherFiles.Logs,"nettoyage.log"),
+                        $"{DateTime.Now:s} Archives moteur : {freed} octets libérés ({Format(freed)})\r\n");
+                }
+            }
             var scan=Scan(cancel);
             foreach(var entry in scan.Entries)
             {

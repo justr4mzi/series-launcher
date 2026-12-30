@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.3.1
+
+Le lanceur récupère uniquement le moteur de la carte choisie : 82 Mo sur AMD ou 229 Mo sur NVIDIA. Les profils déjà installés en 6.3.0 restent utilisables hors ligne. La netteté AMD revient à 0. [Notes et crédits](RELEASE_NOTES_v6.3.1.md).
+
 ## Series Launcher 6.3.0
 
 Tequila 1.0.0 sur NVIDIA, nettoyage automatique après un lancement réussi et trois options désactivées par défaut : plus de vêtements et de coiffures, textures au sol KZIOX et lumière réaliste KZIOX. Les textures peuvent se combiner avec Vice City Neon. [Notes et crédits](RELEASE_NOTES_v6.3.0.md).
