@@ -36,6 +36,7 @@ internal sealed record Preferences(
     public bool KzTextures { get; init; }
     internal bool NeedsVise=>ColourMode!=0 || ExtendedShops || KzTextures;
     public bool ExtendedShops { get; init; }
+    public bool AntivirusOfferSeen { get; init; }
     public bool ViceHybrid { get; init; }
     public bool LegacyNvidia { get; init; }
     public bool TequilaConfigured { get; init; }
@@ -286,13 +287,13 @@ internal static class LauncherFiles
                 if (profile.EndsWith("-radio-vise-1.2.2",StringComparison.Ordinal))
                 {
                     // A change of engine, generator or mod also changes the profile marker.
-                    var candidates=Directory.EnumerateDirectories(Engines,engine+"-*-radio-vise-*")
+                    var candidates=Directory.EnumerateDirectories(Engines,"*-radio-vise-*")
                         .Select(p=>new DirectoryInfo(p))
                         .Where(d=>!d.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         .OrderByDescending(d=>new[]{d.FullName,Path.Combine(d.FullName,"native")}
                             .Max(dir=>File.GetLastWriteTimeUtc(Path.Combine(dir,"plugins","spotify_radio.ini"))));
                     string old=File.Exists(marker)?File.ReadAllText(marker).Trim():"";
-                    foreach(var d in candidates.OrderByDescending(d=>d.Name==old))
+                    foreach(var d in candidates.OrderByDescending(d=>d.Name==old).ThenByDescending(d=>d.Name.StartsWith(engine+"-",StringComparison.Ordinal)))
                     {
                         MusicRadio.CopySettings(d.FullName,staged);
                         if(engine=="nvidia") MusicRadio.CopySettings(d.FullName,Path.Combine(staged,"native"));

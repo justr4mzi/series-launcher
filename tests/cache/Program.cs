@@ -51,6 +51,8 @@ Write("amd-hustler-beta7/series3.started");
 Write(root+"amd-hustler-series3-r4"+suffix+"/hustler.exe");
 Check(Scan().Entries.Count==0,"6.1 launch cannot unlock cleanup");
 keep.Add(Write("amd-hustler-1.1/hustler11.started"));
+Check(Scan().Entries.Count==0,"old AMD engine cannot unlock cleanup");
+File.WriteAllText(keep.Last(),Hustler.EngineHash);
 Check(!Scan().Entries.Any(x=>x.Name.StartsWith("nvidia")),"protect Nvidia before success");
 string marker=Write("nvidia-tequila/tequila.started");
 keep.Add(marker);
@@ -77,7 +79,7 @@ Check(!Scan().Entries.Any(x=>x.Kind=="Paquet AMD"),"incomplete pack");
 File.WriteAllText(Write(packs+"series-3.pack.ready"),new string('A',32)+":7:7");
 keep.Add(Write("../installed/Grand Theft Auto VI.exe"));
 keep.Add(Write("../installed/.series-update-new.part"));
-keep.Add(Write("../updates/ExtendedShops-1.3.4.zip"));
+keep.Add(Write("../updates/ExtendedShops-1.3.5.zip"));
 keep.Add(Write("../updates/VISE-Runner-Bundle-1.2.2-windows-x64.zip"));
 keep.Add(Write("../updates/VISE-Runner-Bundle-0.6.2-windows-x64.zip"));
 keep.Add(Write("../data/bindings.ini"));
@@ -90,7 +92,8 @@ string archive="../packages/amd-"+package.Digest[..32]+".zip";
 keep.Add(Write(archive));
 keep.Add(Write(archive+".part"));
 keep.Add(Write("../packages/note.txt"));
-string discard=Write("../packages/nvidia-old.zip",123);
+string discard=Write("../packages/nvidia-"+new string('b',32)+".zip",123);
+int previousLog=File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log")).Length;
 var copies=keep.Select(File.ReadAllBytes).ToArray();
 LauncherFiles.Running=true;
 EngineCache.Automatic("amd",default);
@@ -99,7 +102,7 @@ LauncherFiles.Running=false;
 EngineCache.Automatic("amd",default);
 Check(!obsolete.Any(File.Exists) && keep.Select((p,i)=>File.ReadAllBytes(p).SequenceEqual(copies[i])).All(x=>x),"automatic cleanup");
 var log=File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log"));
-Check(!File.Exists(discard) && log.Length==6 && log.Any(l=>l.Contains("123 octets")),"package cleanup log");
+Check(!File.Exists(discard) && log.Length==previousLog+6 && log.Any(l=>l.Contains("123 octets")),"package cleanup log");
 string blobs = "pipelines/blobs-windows-v1-" + new string('a',64) + "-002000005235714b-plain/";
 string[] legacy = { "amd", "amd-before-200", "nvidia-vodka" };
 foreach (string folder in legacy)
@@ -203,6 +206,35 @@ Junction(linked, keep[0], "/H");
 Check(Remove(stale).Removed==0 && Scan().Entries.Count==0 && File.Exists(linked) && File.Exists(keep[0]),"shared files protected");
 Console.WriteLine("Legacy engines, locks, cancellation, changes, redirects and protected profiles OK");
 
+foreach(string engine in new[]{"amd","nvidia"})
+{
+    using var otherLab=new Sandbox();
+    LauncherFiles.Root=otherLab.Root;
+    LauncherFiles.Cache=Path.Combine(otherLab.Root,"cache");
+    string other=engine=="amd"?"nvidia":"amd";
+    var p=LauncherFiles.Packages.Info(other);
+    string key=other+"-new-"+p.Size+"-sha-"+p.Digest[..32];
+    string cache=other=="amd"?"amd-hustler-1.1":"nvidia-tequila";
+    var files=new[]{Write(root+key+"/tequila.exe"),Write(root+other+"-new.txt"),Write(root+key+".ref"),
+        Write(cache+"/dstorage/index.bin"),Write("../packages/"+other+"-"+p.Digest[..32]+".zip")};
+    File.WriteAllText(files[1],key);File.WriteAllText(files[2],key);
+    var safe=new[]{Write(root+key+"/plugins/ExtendedShops/data/KeptStyles.txt"),Write(root+key+"/native/plugins/spotify_radio/session"),
+        Write(root+key+"/mods/textures/kz_1.dgtex"),Write("../mods-locaux/ExtendedShops/empreintes.txt")};
+    Hardware.Only=engine;
+    Check(Scan().Entries.Count==0,"no marker");
+    File.WriteAllText(Write(engine=="amd"?"amd-hustler-1.1/hustler11.started":"nvidia-tequila/tequila.started"),engine=="amd"?Hustler.EngineHash:Tequila.Hash);
+    var preview=Scan();
+    Check(preview.Entries.Count==5 && preview.Bytes==files.Sum(f=>new FileInfo(f).Length),"single GPU sizes "+engine);
+    Hardware.Only=null;
+    Check(Scan().Entries.Count==0 && Remove(preview).Removed==0,"dual or unknown GPU");
+    Hardware.Only=engine;
+    LauncherFiles.Running=true;EngineCache.Automatic(engine,default);LauncherFiles.Running=false;
+    Check(files.All(File.Exists),"game running");
+    if(engine=="amd") EngineCache.Automatic(engine,default); else Remove(Scan());
+    Check(!files.Any(File.Exists) && safe.All(File.Exists) && File.ReadAllLines(Path.Combine(LauncherFiles.Logs,"nettoyage.log")).Length==5,"other brand "+engine);
+}
+Console.WriteLine("Single AMD/NVIDIA, dual or unknown GPU, markers, manual and automatic cleanup OK");
+
 sealed class Sandbox : IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("cache-test-").FullName;
@@ -211,6 +243,8 @@ sealed class Sandbox : IDisposable
 
 namespace LeonidaLauncher
 {
+    internal static class Hardware { public static string? Only; public static string? OnlyEngine()=>Only; }
+    internal static class Hustler { public static readonly string EngineHash=new string('d',64); }
     internal static class Menyoo { public const string Version="3.3.4"; }
     internal static class MusicRadio { public const string Bundle="VISE-Runner-Bundle-1.2.2-windows-x64"; }
     internal static class Tequila { public const string Hash="89765c76de9eadcaa429e88a3cbc96f8b0de6af5f8ef4407d11f88779e2f3bf8"; }

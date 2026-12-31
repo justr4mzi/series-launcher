@@ -12,7 +12,7 @@ namespace LeonidaLauncher;
 
 internal sealed class Hustler(GraphicsCard gpu, ProcessStartInfo launch, Action<int,string,double?> report)
 {
-    internal const string EngineHash="d05dbacb63ecf39d76bdfa4d6773a4ebb167cfc7120cb41d32a38ffc6995deed";
+    internal const string EngineHash="a669bb20dbcd0ee8bc1487564015e68a258ca180f9ad23376f9ba0f89cbaa150";
     const string BuilderHash="c123abc8abe5168b69800de8f42879343bbe34a60806fa9611c115830ea6d159";
     const string MakerHash="c55fa1314d9e670b4c58ee15ccc77aeba92ca4274c0166b7c7d455c2c0695933";
     const string ListHash="da6c9400574f547d3b05d5e61c95a7cf2f59b9ac7a33a36a25c7be7b28380d49";

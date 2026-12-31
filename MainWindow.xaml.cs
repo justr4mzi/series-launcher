@@ -175,6 +175,7 @@ public partial class MainWindow : Window
         await Task.Delay(1500);
         await updates;
         if (!IsLoaded) return;
+        OfferModSecurity();
         RefreshPageStatus();
         pageOfferPending = NvidiaSelected && !LauncherFiles.IsolatedProfile &&
             LargePagePolicy.Recommend(LargePagePolicy.InstalledMiB(), saved.LargePages, saved.LargePagesOfferSeen);
@@ -709,6 +710,39 @@ public partial class MainWindow : Window
         GameFolderError.Text = "";
         MissingGame.Visibility = Visibility.Collapsed;
         SettingsError.Text = "";
+        Dispatcher.InvokeAsync(OfferModSecurity);
+    }
+
+    private bool securityOpen;
+    private void OfferModSecurity()
+    {
+        if(saved.AntivirusOfferSeen || !HasGame() || LauncherFiles.IsolatedProfile || !IsLoaded ||
+           !IsActive || !MainContent.IsEnabled || updateOfferPending || checkingNvidia ||
+           MoreButton.ContextMenu.IsOpen || OwnedWindows.Count!=0 || MouseOptions.Visibility==Visibility.Visible) return;
+        try
+        {
+            using var status=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender");
+            if(status==null || status.GetValue("PassiveMode") is int mode && mode!=0 ||
+               status.GetValue("DisableAntiSpyware") is int disabled && disabled!=0) return;
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return; }
+        ShowModSecurity(this,new RoutedEventArgs());
+    }
+
+    private void ShowModSecurity(object sender,RoutedEventArgs args)
+    {
+        if(securityOpen || busy || LauncherFiles.GameRunning()) return;
+        securityOpen=true;
+        try
+        {
+            bool open=LauncherDialog.SecurityNotice().Ask(this);
+            saved=saved with {AntivirusOfferSeen=true};
+            LauncherFiles.Save(saved);
+            if(open) Process.Start(new ProcessStartInfo("windowsdefender:"){UseShellExecute=true});
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
+        { Status.Text="Sécurité des mods : "+ex.Message; }
+        finally { securityOpen=false; }
     }
 
     private void ShowFolders(object sender, RoutedEventArgs e)

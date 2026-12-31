@@ -18,6 +18,10 @@ internal static partial class EngineCache
         0x1002 => "amd-hustler-1.1", 0x10de => "nvidia-vodka-090", _ => throw new NotSupportedException()
     };
 
+    // Scans and removals are synchronous. Repeat detection on confirmation.
+    [ThreadStatic] private static string? onlyEngine;
+    private static bool Other(string name) => onlyEngine!=null &&
+        name.StartsWith(onlyEngine=="amd"?"nvidia":"amd",StringComparison.OrdinalIgnoreCase);
     private static bool Allowed(string name)
     {
         bool Started(string dir,string marker,string? hash=null)
@@ -30,8 +34,9 @@ internal static partial class EngineCache
             return !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
                 (hash==null || file.Length<=128 && File.ReadAllText(path).Trim()==hash);
         }
-        bool amd=Started(Current(0x1002),"hustler11.started");
+        bool amd=Started(Current(0x1002),"hustler11.started",Hustler.EngineHash);
         bool nv=Started("nvidia-tequila","tequila.started",Tequila.Hash);
+        if(Other(name)) return onlyEngine=="amd"?amd:nv;
         if(name.StartsWith("amd",StringComparison.OrdinalIgnoreCase)) return amd;
         if(name.StartsWith("nvidia",StringComparison.OrdinalIgnoreCase))
             return nv && !(LauncherFiles.Load().LegacyNvidia && name.StartsWith("nvidia-vodka-09",StringComparison.OrdinalIgnoreCase))
@@ -42,36 +47,17 @@ internal static partial class EngineCache
     {
         try
         {
-            if(engine is not ("amd" or "nvidia") || LauncherFiles.GameRunning() || !Allowed(engine)) return;
-            var packages=new DirectoryInfo(Path.Combine(LauncherFiles.Root,"packages"));
-            if(packages.Exists && !cancel.IsCancellationRequested)
-            {
-                using var root=Pin(new DirectoryInfo(LauncherFiles.Root));
-                using var folder=Pin(packages);
-                long freed=LauncherFiles.Packages.Clean(engine);
-                if(freed>0)
-                {
-                    Directory.CreateDirectory(LauncherFiles.Logs);
-                    File.AppendAllText(Path.Combine(LauncherFiles.Logs,"nettoyage.log"),
-                        $"{DateTime.Now:s} Archives moteur : {freed} octets libérés ({Format(freed)})\r\n");
-                }
-            }
+            onlyEngine=Hardware.OnlyEngine();
+            if(engine is not ("amd" or "nvidia") || Other(engine) || LauncherFiles.GameRunning() || !Allowed(engine)) return;
             var scan=Scan(cancel);
-            foreach(var entry in scan.Entries)
-            {
-                if(cancel.IsCancellationRequested || !Allowed(engine) || LauncherFiles.GameRunning()) break;
-                if((entry.Engine || entry.Kind==null) && !entry.Name.StartsWith(engine,StringComparison.OrdinalIgnoreCase)) continue;
-                var result=Remove(new([entry],0,false),new Progress<double>(),cancel);
-                if(result.Removed==0 && result.Bytes==0) continue;
-                Directory.CreateDirectory(LauncherFiles.Logs);
-                File.AppendAllText(Path.Combine(LauncherFiles.Logs,"nettoyage.log"),
-                    $"{DateTime.Now:s} {entry.Label} : {result.Bytes} octets libérés ({Format(result.Bytes)})\r\n");
-            }
+            scan.Entries.RemoveAll(e=>(e.Engine || e.Kind==null) && !Other(e.Name) &&
+                !e.Name.StartsWith(engine,StringComparison.OrdinalIgnoreCase));
+            Remove(scan,new Progress<double>(),cancel,engine);
         }
         catch(Exception ex) when(Unavailable(ex) || ex is OperationCanceledException) { }
     }
     private static bool Eligible(string name) => Regex.IsMatch(name,@"\A(?:amd|nvidia|intel)(?:-[\w.-]+)?\z",RegexOptions.IgnoreCase)
-        && Allowed(name) && !new uint[] { 0x1002, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase));
+        && Allowed(name) && (Other(name) || !new uint[] { 0x1002, 0x10de }.Any(v => Current(v).Equals(name, StringComparison.OrdinalIgnoreCase)));
 
     public static string Format(long bytes) => bytes switch
     {
@@ -97,6 +83,7 @@ internal static partial class EngineCache
 
     public static Inventory Scan(CancellationToken cancel)
     {
+        onlyEngine=Hardware.OnlyEngine();
         var found = new List<Entry>();
         int skipped = 0;
         if (LauncherFiles.GameRunning()) return new(found, 0, true);
@@ -131,8 +118,19 @@ internal static partial class EngineCache
         return new(found, skipped, false);
     }
 
-    public static Result Remove(Inventory preview, IProgress<double> progress, CancellationToken cancel)
+    private static void LogRemoval(Entry item)
     {
+        try
+        {
+            Directory.CreateDirectory(LauncherFiles.Logs);
+            File.AppendAllText(Path.Combine(LauncherFiles.Logs,"nettoyage.log"),
+                $"{DateTime.Now:s} {item.Label} : {item.Bytes} octets libérés ({Format(item.Bytes)})\r\n");
+        }
+        catch(Exception e) when(Unavailable(e)) { }
+    }
+    public static Result Remove(Inventory preview, IProgress<double> progress, CancellationToken cancel,string? automatic=null)
+    {
+        onlyEngine=Hardware.OnlyEngine();
         int removed = 0, files = 0;
         long bytes = 0;
         int total = Math.Max(1, preview.Entries.Sum(e => e.Files));
@@ -143,6 +141,7 @@ internal static partial class EngineCache
             if (cancel.IsCancellationRequested || (running = LauncherFiles.GameRunning())) break;
             try
             {
+                if(automatic!=null && (Other(automatic) || !Allowed(automatic))) break;
                 if (item.Engine || item.Kind!=null)
                 {
                     if(item.Kind!=null) InspectPackage(item.Name,item.Kind,cancel,item);
@@ -150,6 +149,7 @@ internal static partial class EngineCache
                     bytes += item.Bytes;
                     files += item.Files;
                     removed++;
+                    LogRemoval(item);
                     progress.Report((double)files / total);
                     continue;
                 }
@@ -173,6 +173,7 @@ internal static partial class EngineCache
                     if (++files % 512 == 0) progress.Report((double)files / total);
                 }, remove: true);
                 removed++;
+                LogRemoval(item);
             }
             catch (OperationCanceledException) { running |= LauncherFiles.GameRunning(); break; }
             catch (Exception ex) when (Unavailable(ex)) { /* Locked or changed: allow a later retry. */ }
@@ -225,9 +226,9 @@ internal static partial class EngineCache
         Level.Images => file.Length == 31 && file.StartsWith("larp-image-", StringComparison.Ordinal) &&
             file.EndsWith(".dll", StringComparison.Ordinal) && Hex(file.Substring(11, 16), 16),
         Level.Storage => file is "data.bin" or "index.bin" or "series-ranges-v1.bin",
-        Level.Root => file is "series-500.started" or "series-prepared-v2.txt" or "created.lock" or "hustler.started" or "series3.started" or "preparation.lock",
+        Level.Root => file is "series-500.started" or "series-prepared-v2.txt" or "created.lock" or "hustler.started" or "series3.started" or "preparation.lock" or "tequila.started" or "hustler11.started" or "render.pack" or "render.pipelines",
         Level.Base => file is "render.pack" or "render.pipelines",
-        Level.Pack => Regex.IsMatch(file,@"\Arender-(?:beta7|series-\d+)\.(?:pack(?:\.ready)?|pipelines)\z"),
+        Level.Pack => Regex.IsMatch(file,@"\Arender-(?:beta7|series-\d+|hustler11-\d+)\.(?:pack(?:\.ready)?|pipelines)\z"),
         Level.Collection => file=="family.txt",
         Level.Pc => file is "created-shaders.bin" or "created.bin" or "drawn.bin" or "pipelines.bin" or "pipelines.list" or "places.bin" or "programs-wanted.bin",
         Level.Own => Shader.IsMatch(file),

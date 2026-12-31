@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.3.2
+
+Les 440 textures KZIOX se téléchargent à la première activation (914 Mo). Elles fonctionnent avec Vice City Neon et restent indépendantes de la lumière KZIOX. Cette version met à jour le moteur AMD, la radio et ExtendedShops. [Notes et crédits](RELEASE_NOTES_v6.3.2.md).
+
 ## Series Launcher 6.3.1
 
 Le lanceur récupère uniquement le moteur de la carte choisie : 82 Mo sur AMD ou 229 Mo sur NVIDIA. Les profils déjà installés en 6.3.0 restent utilisables hors ligne. La netteté AMD revient à 0. [Notes et crédits](RELEASE_NOTES_v6.3.1.md).

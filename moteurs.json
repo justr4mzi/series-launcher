@@ -1,9 +1,9 @@
 {
   "amd": {
     "nom": "Hustler 1.1",
-    "adresse": "https://github.com/justr4mzi/series-launcher/releases/download/v6.3.1/moteur-amd.zip",
-    "octets": 82254506,
-    "sha256": "ad803f9df49e58397c42d9d1705663f990dd41687036adfd66b03579784da18a"
+    "adresse": "https://github.com/justr4mzi/series-launcher/releases/download/v6.3.2/moteur-amd.zip",
+    "octets": 82505897,
+    "sha256": "ee2814765726433014437d6e02bede9f11621b858720c8437272d8c6cdfc0d5b"
   },
   "nvidia": {
     "nom": "Tequila 1.0.0",

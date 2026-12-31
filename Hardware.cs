@@ -337,8 +337,20 @@ internal static class Hardware
     private static T Method<T>(IntPtr instance, int slot) where T : Delegate =>
         Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(instance), slot * IntPtr.Size));
 
-    public static List<GraphicsCard> Cards()
+    public static List<GraphicsCard> Cards() => EnumerateCards(out _);
+    internal static string? OnlyEngine()
     {
+        try
+        {
+            var cards=EnumerateCards(out bool complete);
+            return complete && cards.Count>0 && cards.TrueForAll(c=>c.Vendor==cards[0].Vendor) ? cards[0].Engine : null;
+        }
+        catch(Exception) { return null; }
+    }
+
+    private static List<GraphicsCard> EnumerateCards(out bool complete)
+    {
+        complete=false;
         var result = new List<GraphicsCard>();
         var factoryId = new Guid("c1b6694f-ff09-44a9-b03c-77900a0a1d17");
         var adapterId = new Guid("29038f61-3839-4626-91fd-086879011a05");
@@ -349,13 +361,16 @@ internal static class Hardware
         {
             // Same order as LARP: IDXGIFactory6::EnumAdapterByGpuPreference, HIGH_PERFORMANCE.
             var enumerate = Method<EnumAdapter>(factory, 29);
-            for (uint index = 0; enumerate(factory, index, 2, in adapterId, out IntPtr adapter) >= 0; index++)
+            bool failed=false;
+            for (uint index = 0; ; index++)
             {
+                int hr=enumerate(factory,index,2,in adapterId,out IntPtr adapter);
+                if(hr<0) { complete=!failed && hr==unchecked((int)0x887A0002); break; }
                 try
                 {
                     // IDXGIAdapter1::GetDesc1.
-                    if (Method<GetDescription>(adapter, 10)(adapter, out var desc) >= 0 &&
-                        (desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de)
+                    if (Method<GetDescription>(adapter, 10)(adapter, out var desc) < 0) { failed=true; continue; }
+                    if ((desc.Flags & 2) == 0 && desc.Vendor is 0x1002 or 0x10de)
                         result.Add(new GraphicsCard(index, desc.Vendor, desc.Device, desc.Subsystem, desc.Name.Trim(), (ulong)desc.DedicatedVideo)
                             { DriverVersion = DriverPackage(adapter) });
                 }

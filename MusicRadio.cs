@@ -11,12 +11,13 @@ internal static class MusicRadio
 {
     internal const string Conflict="VI Emotes est incompatible avec la radio musicale, ExtendedShops et KZIOX Real. Le choix précédent a été désactivé.";
     internal const string Bundle="VISE-Runner-Bundle-1.2.2-windows-x64";
-    private const string Plugin="a2816e7ce82e305f279d06c2a11da11e6b03bb6392ed6ddfb5b099489f2f009e";
-    private const long PluginSize=3_629_056;
+    private const string Plugin="f6d0018555ce42b6ef77d310601e8e54aaa96f5e1a58135fa182f45f89b4227b";
+    private const long PluginSize=3_638_784;
     private const string Ambiance="a2c5498b688b5a7338ea542e1d3e7443674c712be627d18f41fed6dbe3eb0568";
     private const string PreviousAmbiance="7aa7c79ccaf18519c63f13e828d1a53a01b7ff716b42adecfaeee10b169fd2ea";
     private static readonly HashSet<string> PreviousPlugins=new(StringComparer.OrdinalIgnoreCase)
     {
+        "a2816e7ce82e305f279d06c2a11da11e6b03bb6392ed6ddfb5b099489f2f009e",
         "4627520c7b333dd4b42d1c54bc710dd83a9d316221190835a1362833ef64e016",
         "75e1ca86d10860e994cf9330bf6b642144771536bec61937aee4cfc3a7c29ac5",
         "cbb2a6d53fc6b96fcb63355901225c722a95385e39ca171737673db30453ce3e",
@@ -105,7 +106,7 @@ internal static class MusicRadio
         string file=name[(Bundle.Length+1)..];
         return files.ContainsKey(file)||file.StartsWith("licenses/",StringComparison.Ordinal)?file:null;
     }
-    private static async Task PrepareVise(string bin,IProgress<string>? progress,bool luau,bool textures)
+    private static async Task PrepareVise(string bin,IProgress<string>? progress,bool luau,bool textures,bool shops)
     {
         var files=new Dictionary<string,string>(Files);
         if(luau) files["plugins/vise-luau.asi"]="ef5f02fe979e9c710a0e7053baea1f783dfbf9b8a508637ea6a77ac6a59354c3";
@@ -118,6 +119,7 @@ internal static class MusicRadio
         if(!Ready())throw new InvalidDataException("Échec du contrôle de VISE 1.2.2.");
         string vise=Path.Combine(bin,"vise.ini");
         string settings=luau?Settings.Replace("enable_luau_watch = false","enable_luau_watch = true"):Settings;
+        if(shops) settings=settings.Replace("enable_save_blob = false","enable_save_blob = true");
         if(!File.Exists(vise)||File.ReadAllText(vise)!=settings)Ini45.Save(vise,settings);
     }
 
@@ -147,7 +149,7 @@ internal static class MusicRadio
         string colourIni=Path.Combine(plugins,"ambiance_vice_city.ini");
         bool kz=mode==4;
         if(mode!=0 || service!="" || shops || textures || File.Exists(Path.Combine(bin,"vise.ini")))
-            await PrepareVise(bin,progress,shops || kz,textures);
+            await PrepareVise(bin,progress,shops || kz,textures,shops);
         if(kz) File.Delete(Path.Combine(Directory.CreateDirectory(plugins).FullName,"ambiance_vice_city.asi"));
         else
         {

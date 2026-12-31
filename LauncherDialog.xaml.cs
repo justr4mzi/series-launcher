@@ -51,6 +51,10 @@ public partial class LauncherDialog : Window
         return dialog;
     }
 
+    internal static LauncherDialog SecurityNotice() => new("🛡  Sécurité des mods",
+        "Windows peut bloquer un mod qu’il juge dangereux. Consulte l’historique de protection pour connaître le fichier concerné. N’installe que des mods de confiance.\n\nLes textures KZIOX utilisent VISE. Le module kz-texfix.asi signalé par Defender n’est pas fourni. Le lanceur ne modifie pas ta protection.",
+        "Ouvrir Sécurité Windows","Non merci",false);
+
     private void RefreshGuard()
     {
         Accept.IsEnabled=allowed?.Invoke()!=false;

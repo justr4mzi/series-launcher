@@ -16,9 +16,10 @@ internal static partial class EngineCache
     static readonly HashSet<string> Keep=new(StringComparer.OrdinalIgnoreCase) {
         $"Menyoo-DX12-v{Menyoo.Version}-Windows-x64.zip",$"Menyoo-DX12-v{Menyoo.Version}.zip",
         $"VISE-Runner-Bundle-{ViEmotes.ViseVersion}-windows-x64.zip",MusicRadio.Bundle+".zip",
-        "ExtendedShops-1.3.4.zip",$"VI-Emotes-v{ViEmotes.Version}.zip",$"Vrais-Logos-Voitures-{RealCarLogos.Version}.zip" };
+        "ExtendedShops-1.3.5.zip",$"VI-Emotes-v{ViEmotes.Version}.zip",$"Vrais-Logos-Voitures-{RealCarLogos.Version}.zip" };
     static string PackageRoot(string kind)=>kind switch {
         "Moteur"=>Path.Combine(LegacyRoot,"series-202"),
+        "Archive moteur"=>Path.Combine(LauncherFiles.Root,"packages"),
         "Rapporteur"=>Path.Combine(LauncherFiles.Root,CrashProtocol.DiagnosticFolder),
         "Téléchargement"=>Path.Combine(LauncherFiles.Root,"updates"),
         "Mise à jour"=>LauncherFiles.InstallFolder,
@@ -40,7 +41,15 @@ internal static partial class EngineCache
                 foreach(var item in items)
                 {
                     string n=item.Name;
-                    if(kind=="Mise à jour")
+                    if(kind=="Archive moteur")
+                    {
+                        var match=Regex.Match(n,@"\A(amd|nvidia)-([a-f0-9]{32})\.zip(?:\.part)?\z");
+                        if(item is not FileInfo || !match.Success) continue;
+                        string vendor=match.Groups[1].Value;
+                        if(Allowed(vendor) && (Other(vendor) || match.Groups[2].Value!=LauncherFiles.Packages.Info(vendor).Digest[..32]))
+                            yield return n;
+                    }
+                    else if(kind=="Mise à jour")
                     {
                         if(item is FileInfo && item.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-1) &&
                            Regex.IsMatch(n,@"\A(?:Grand Theft Auto VI\.exe~RF[^\\/]*\.TMP|\.series-update-[^\\/]+\.part)\z",RegexOptions.IgnoreCase))
@@ -67,14 +76,15 @@ internal static partial class EngineCache
             }
             bool CurrentName(string n)=>suffixes.Any(s=>n.EndsWith(s,StringComparison.OrdinalIgnoreCase));
             var dirs=items.OfType<DirectoryInfo>().Where(x=>Package.IsMatch(x.Name)).Select(x=>x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var active=dirs.Where(CurrentName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var active=dirs.Where(n=>CurrentName(n) && !Other(n)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach(var file in items.OfType<FileInfo>())
             {
                 string n=file.Name;
                 bool adoption=n.EndsWith(".ref",StringComparison.OrdinalIgnoreCase);
                 if(file.Length>1024 || !(adoption?Package.IsMatch(n[..^4]):Regex.IsMatch(n,@"\A(?:amd|intel|nvidia)[\w.-]*\.txt\z",RegexOptions.IgnoreCase))) continue;
                 string target=File.ReadAllText(file.FullName).Trim();
-                if(dirs.Contains(target)) { if(adoption) active.Add(target); }
+                if(Other(n) && Allowed(n) && (target=="" || Package.IsMatch(target))) yield return n;
+                else if(dirs.Contains(target)) { if(adoption) active.Add(target); }
                 else if(Allowed(n) && (Package.IsMatch(target) || target=="")) yield return n;
             }
             var config=LauncherFiles.Load();
@@ -84,8 +94,8 @@ internal static partial class EngineCache
             {
                 if(Guid.TryParseExact(d.Name,"N",out _) && Allowed(d.Name) && d.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-1)) { yield return d.Name; continue; }
                 if(!dirs.Contains(d.Name) || active.Contains(d.Name) || !Allowed(d.Name)) continue;
-                if(logos && Directory.Exists(Path.Combine(d.FullName,"mods","carswap"))) continue;
-                if(radio && File.Exists(Path.Combine(d.FullName,"plugins","spotify_radio.ini"))) continue;
+                if(!Other(d.Name) && logos && Directory.Exists(Path.Combine(d.FullName,"mods","carswap"))) continue;
+                if(!Other(d.Name) && radio && File.Exists(Path.Combine(d.FullName,"plugins","spotify_radio.ini"))) continue;
                 if(new[]{"Grand Theft Auto 6.exe","SeriesLauncher.Vodka.exe","hustler.exe","hustler_game.dll","tequila.exe","vodka.exe","larp.exe"}.Any(n=>File.Exists(Path.Combine(d.FullName,n)))) yield return d.Name;
             }
         }
@@ -94,7 +104,7 @@ internal static partial class EngineCache
 
     static void ScanPackages(List<Entry> found,CancellationToken cancel)
     {
-        foreach(string kind in new[]{"Moteur","Rapporteur","Téléchargement","Mise à jour"})
+        foreach(string kind in new[]{"Moteur","Archive moteur","Rapporteur","Téléchargement","Mise à jour"})
         foreach(string name in Candidates(kind))
         {
             cancel.ThrowIfCancellationRequested();

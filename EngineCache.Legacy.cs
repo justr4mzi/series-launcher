@@ -118,7 +118,8 @@ internal static partial class EngineCache
                 cancel.ThrowIfCancellationRequested();
                 if (child.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException();
                 string path = relative.Length == 0 ? child.Name : relative + "/" + child.Name;
-                if(kind=="Moteur" && Regex.IsMatch(path,@"\A(?:native/)?(?:plugins/(?:spotify_radio(?:\.ini|\.asi)?|ExtendedShops|ambiance_vice_city\.ini)|scripts/\.data)\z",RegexOptions.IgnoreCase))
+                if(kind=="Moteur" && (Regex.IsMatch(path,@"\A(?:native/)?(?:plugins/(?:spotify_radio(?:\.ini|\.asi)?|ExtendedShops|ambiance_vice_city\.ini)|scripts/\.data|mods/textures|\.kz-ground-3\.2|plugins/[^/]+\.ini)\z",RegexOptions.IgnoreCase)
+                   || Other(name) && Regex.IsMatch(path,@"\A(?:native/)?(?:mods|plugins|scripts|\.kz-light-3\.2|\.carswap-ready|vise\.ini)\z",RegexOptions.IgnoreCase)))
                 {
                     for(var parent=folder;parent!=null;parent=parent.Parent) preserved.Add(parent.FullName);
                     continue;

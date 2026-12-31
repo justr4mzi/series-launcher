@@ -61,6 +61,7 @@ try
         var p=(ProcessStartInfo)Call("LauncherFiles","GameStart",lab.FullName,gpu,display,size,settings);
         var e=p.Environment;
         Require(vendor==0x1002 ? e["LARP_SHARPENING"]=="0" : !e.ContainsKey("LARP_SHARPENING"),"sharpening");
+        Require(!new[]{"LARP_PC_RENDER_TIMES","LARP_PC_RENDER_SPANS","LARP_HOLD_TRACE"}.Any(e.ContainsKey),"diagnostic flags");
         Require(e["LARP_RENDER_1080P"]=="1" && e["LARP_FRAME_GENERATION"]==(fg==0?"off":fg+"x"),"1080p / FG");
         Require(e.ContainsKey("LARP_NO_MODS")!=x && e.ContainsKey("LARP_SERIES_MAXIMUM")==(mode==2),"mods / maximum");
         if(vendor==0x1002)

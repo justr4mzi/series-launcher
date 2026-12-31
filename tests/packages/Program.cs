@@ -51,7 +51,8 @@ _ = Task.Run(async () =>
         });
     }
 });
-string json = File.ReadAllText(Path.Combine(source, "moteurs.json")).Replace("https://github.com/justr4mzi/series-launcher/releases/download/v6.3.1/", $"http://127.0.0.1:{port}/");
+string json = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(source, "moteurs.json")),
+    @"https://github\.com/justr4mzi/series-launcher/releases/download/v[0-9.]+/", $"http://127.0.0.1:{port}/");
 EnginePackages New(string dir) => new(Path.Combine(work, dir), new MemoryStream(Encoding.UTF8.GetBytes(json))) { Stalled = TimeSpan.FromSeconds(1) };
 void Check(string what, bool ok) { Console.WriteLine((ok ? "OK    " : "ECHEC ") + what); if (!ok) Environment.ExitCode = 1; }
 async Task<Exception?> Try(EnginePackages p, string e, CancellationToken t = default) { try { await p.EnsureAsync(e, null, t); return null; } catch (Exception x) { return x; } }

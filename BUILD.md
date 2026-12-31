@@ -1,34 +1,34 @@
 # Construire et publier une version
 
-## Assemblage 6.3.1
+## Assemblage 6.3.2
 
-Le lanceur embarque `moteurs.json`. Publier les ZIP indiqués dans ce manifeste avec la version GitHub avant de la rendre publique. Vérifier ensuite les tailles et les SHA-256 depuis les adresses du manifeste. Pour chaque moteur inchangé, conserver son adresse `v6.3.1` lors des versions suivantes. Les profils utilisent la taille et les 32 premiers caractères du SHA-256 comme en 6.3.0.
+Le lanceur embarque `moteurs.json`. Publier le ZIP AMD avant de rendre la version publique et conserver l’adresse NVIDIA `v6.3.1`. Vérifier ensuite les tailles et les SHA-256 depuis les adresses du manifeste. Les profils utilisent la taille et les 32 premiers caractères du SHA-256 comme en 6.3.0.
 
 Tequila 1.0.0 (recompdev, GPL-3.0) : correctif `moteurs/nvidia/series-launcher.patch`, SHA-256 `465bfeba3e971406f11af445887b2e78d5f307891dfd617c64ff5590301ccb23`.
 
 Extraire `tequila-sources.zip` (recompdev/tequila, tag `v1.0.0`, commit `e5ae11a553eb8b06925acf306d99958245f9bce5`). À la racine des sources extraites, appliquer `git apply chemin/tequila-series-launcher.patch`. Ce fichier est identique au correctif de `moteurs/nvidia`. Le fichier `series-launcher.patch` à la racine du dépôt concerne AMD.
 
-VISE 1.2.2 (MIT) accompagne la radio, les couleurs, ExtendedShops 1.3.4 (iMex6K) et les textures de KZIOX Real 3.2 (Kziox). VI Emotes garde VISE 0.6.2. ExtendedShops se télécharge chez l’auteur et KZIOX s’installe depuis le ZIP du joueur. Exclure leurs archives et leurs fichiers des distributions et du dépôt.
+VISE 1.2.2 (MIT) accompagne la radio, les couleurs, ExtendedShops 1.3.5 (iMex6K) et les textures de KZIOX Real 3.2 (Kziox). VI Emotes garde VISE 0.6.2. ExtendedShops se télécharge chez l’auteur. Publier séparément `KZIOX-Textures-3.2.zip` (440 fichiers `.dgtex`, 913 867 051 octets, SHA-256 `d5019274a56d5273e1e7e76805718d9b2b81aa7d7f1859683f69286560bb1f2e`). La lumière exige le ZIP du joueur. Exclure les mods locaux des distributions et du dépôt.
 
-Utiliser le SDK .NET 8 x64 sous Windows. Le moteur AMD fourni est basé sur Hustler AMD 1.1, compilé avec Rust 1.98.1, sans PGO. Le correctif GPL-3.0 se trouve dans `moteurs/amd/series-launcher.patch`. Pour consulter les sources modifiées, extraire `Hustler-AMD-1.1-Vice-source.zip` et appliquer le patch à la racine de `hustler-amd-1.1` avec `git apply -p1 --exclude="*.ico" --exclude="*.ttf" --exclude="*.dxil" chemin/series-launcher.patch`. Le patch décrit les différences binaires sans inclure leurs octets. Copier le contenu de `moteurs/amd/binaires/` de l’archive jointe à la racine de l’arborescence extraite (icône, polices et shader).
+Utiliser le SDK .NET 8 x64 sous Windows. Le moteur AMD fourni est basé sur Hustler AMD 1.1, compilé avec Rust 1.98.1, sans PGO. Le correctif GPL-3.0 se trouve dans `moteurs/amd/series-launcher.patch`. Extraire `Hustler-AMD-1.1-Vice-source.zip` et appliquer le correctif à la racine de `hustler-amd-1.1` avec `git apply --binary chemin/series-launcher.patch`. Les fichiers binaires sont inclus.
 
 Crédits : CoinTosser et Macko (Hustler AMD), skuza (VODKA), Darner et Avngr001, PandaChanMan, relaymlg, Baphomet's agent, thelunt, RYUKI.
 
-Garder `pipelines.bin` à côté de `make-pack.exe`. Le lanceur utilise directement le dossier du jeu. Conserver Radio 11 et utiliser Ambiance Vice City 6 (165 888 octets, SHA-256 `a2c5498b688b5a7338ea542e1d3e7443674c712be627d18f41fed6dbe3eb0568`). Ne recompiler ni les moteurs ni les ASI.
+Garder `pipelines.bin` à côté de `make-pack.exe`. Le lanceur utilise directement le dossier du jeu. Utiliser Radio 1.1 (livraison 12, 3 638 784 octets, SHA-256 `f6d0018555ce42b6ef77d310601e8e54aaa96f5e1a58135fa182f45f89b4227b`) et Ambiance Vice City 6 (165 888 octets, SHA-256 `a2c5498b688b5a7338ea542e1d3e7443674c712be627d18f41fed6dbe3eb0568`). Ne recompiler ni les moteurs ni les ASI.
 
-Utiliser sans recompression les archives fournies : `moteur-amd.zip` (82 254 506 octets, SHA-256 `ad803f9df49e58397c42d9d1705663f990dd41687036adfd66b03579784da18a`) et `moteur-nvidia.zip` (229 074 454 octets, `5e3db0071c4a8df5ae5732e17778e013e91c5e368828fe81b32361d2a41d1772`). Les correctifs GPL-3.0 et les polices sont dans `moteurs/amd` et `moteurs/nvidia`. Exclure les données de jeu, les mods, `hustler.exe` et les paquets de rendu générés. Pour XeFG 3×, fournir `SeriesNativeMfg.dll`, `SeriesVodkaMfg.dll`, `MinHook-LICENSE.txt` et `MFG-Unlocker-LICENSE.txt` sous `obj/native`.
+Utiliser sans recompression les archives fournies : `moteur-amd.zip` (82 505 897 octets, SHA-256 `ee2814765726433014437d6e02bede9f11621b858720c8437272d8c6cdfc0d5b`) et `moteur-nvidia.zip` (229 074 454 octets, `5e3db0071c4a8df5ae5732e17778e013e91c5e368828fe81b32361d2a41d1772`). Les correctifs GPL-3.0 et les polices sont dans `moteurs/amd` et `moteurs/nvidia`. Exclure des moteurs les données de jeu, les mods, `hustler.exe` et les paquets de rendu générés. Pour XeFG 3×, fournir `SeriesNativeMfg.dll`, `SeriesVodkaMfg.dll`, `MinHook-LICENSE.txt` et `MFG-Unlocker-LICENSE.txt` sous `obj/native`.
 
 ```powershell
 $options = @('-c','Release','-r','win-x64','--self-contained','true','-m:2','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')
 dotnet publish observer/CrashObserver.csproj @options -o obj/observer-windows
 dotnet publish Launcher.csproj @options -p:NativeMfg=true "-p:CrashObserverBundle=$PWD\obj\observer-windows\SeriesLauncher.CrashObserver.exe" -o bin/series-6
-$env:SERIES_TEST_PACKAGES = "C:\chemin\moteurs-6.3.1" # les deux ZIP et moteurs.json
+$env:SERIES_TEST_PACKAGES = "C:\chemin\moteurs-6.3.2" # les deux ZIP et moteurs.json
 dotnet run --project tests/packages -c Release -- $env:SERIES_TEST_PACKAGES "$env:TEMP\moteurs-$([Guid]::NewGuid())"
 dotnet run --project tests/cache -c Release
 dotnet run --project tests/hustler -c Release -- "bin/Release/net8.0-windows/win-x64/Grand Theft Auto VI.dll"
 ```
 
-Le test hors jeu accepte les chemins des ASI radio 8 à 11 en arguments supplémentaires. Les ressources graphiques facultatives et les propriétés de l’installeur sont décrites plus bas. Utiliser `tools/make_delta.py` avec l’EXE 6.3.0, puis `tests/update` avec l’ancien EXE, le delta et le nouvel EXE.
+Le test hors jeu accepte les chemins des ASI radio 8 à 12 en arguments supplémentaires. Les ressources graphiques facultatives et les propriétés de l’installeur sont décrites plus bas. Utiliser `tools/make_delta.py` avec l’EXE 6.3.1, puis `tests/update` avec l’ancien EXE, le delta et le nouvel EXE.
 
 ## Assemblage 5.5.1 (historique)
 

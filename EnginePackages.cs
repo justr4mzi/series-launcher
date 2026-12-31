@@ -35,6 +35,12 @@ internal sealed class EnginePackages
         packages = JsonSerializer.Deserialize<Dictionary<string, Package>>(manifest) ?? throw new InvalidDataException("Fiche des moteurs illisible.");
     }
 
+    internal EnginePackages(string folder,string key,Package package)
+    {
+        this.folder=folder;
+        packages=new Dictionary<string,Package>{{key,package}};
+    }
+
     internal Package Info(string engine) => packages.TryGetValue(engine, out var p) ? p : throw new ArgumentOutOfRangeException(nameof(engine));
     private string FilePath(string engine) => Path.Combine(folder, $"{engine}-{Info(engine).Digest[..32]}.zip");
 
@@ -73,7 +79,8 @@ internal sealed class EnginePackages
             long have = File.Exists(part) ? new FileInfo(part).Length : 0;
             if (have > info.Size) { File.Delete(part); have = 0; }
             long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace;
-            if (free < info.Size - have + (1L << 30)) throw new IOException($"Il faut {(info.Size - have + (1L << 30)) / (double)(1L << 30):N1} Gio libres pour le moteur {info.Name}.");
+            long needed=info.Size-have+(engine=="textures" ? 1536L<<20 : 1L<<30);
+            if (free < needed) throw new IOException($"Il faut {needed / (double)(1L << 30):N1} Gio libres pour {info.Name}.");
             await using (var output = new FileStream(part, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1 << 16, true))
             {
                 output.Position = output.Length;
