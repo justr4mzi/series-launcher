@@ -2,6 +2,10 @@
 
 À télécharger dans les [Releases](https://github.com/justr4mzi/series-launcher/releases/latest) : **Grand Theft Auto VI.exe**.
 
+## Series Launcher 6.3.3
+
+Le moteur AMD corrige un ralentissement avec Real Car Logos, libère plus vite la mémoire du ray tracing et ajoute une protection contre un plantage rare lors des collisions. [Notes de version](RELEASE_NOTES_v6.3.3.md).
+
 ## Series Launcher 6.3.2
 
 Les 440 textures KZIOX se téléchargent à la première activation (914 Mo). Elles fonctionnent avec Vice City Neon et restent indépendantes de la lumière KZIOX. Cette version met à jour le moteur AMD, la radio et ExtendedShops. [Notes et crédits](RELEASE_NOTES_v6.3.2.md).

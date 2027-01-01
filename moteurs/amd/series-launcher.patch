@@ -18364,6 +18364,20 @@ index 0000000..4a9a9ee
 +        }
 +    }
 +}
+diff --git a/crates/hustler-pc/src/engine/jobs.rs b/crates/hustler-pc/src/engine/jobs.rs
+index 369d977..6347561 100644
+--- a/crates/hustler-pc/src/engine/jobs.rs
++++ b/crates/hustler-pc/src/engine/jobs.rs
+@@ -225,7 +225,8 @@ impl State {
+     }
+ 
+     fn look(&self, turn: usize) -> Look {
+-        self.looks[if turn == LOADING { 0 } else { turn }]
++        let look = self.looks[if turn == LOADING { 0 } else { turn }];
++        if crate::render::duel::on("look", true) { look } else { Look { micros: 0, ..look } }
+     }
+ 
+     /// What has been taken out of each queue of the two pools so far.
 diff --git a/crates/hustler-pc/src/engine/mod.rs b/crates/hustler-pc/src/engine/mod.rs
 index 9f499b2..bbb5547 100644
 --- a/crates/hustler-pc/src/engine/mod.rs
@@ -19628,7 +19642,7 @@ index 7e4c9e1..7692bb0 100644
  
      #[test]
 diff --git a/crates/hustler-pc/src/render/clock.rs b/crates/hustler-pc/src/render/clock.rs
-index 0e1a5d1..316fa33 100644
+index 0e1a5d1..2a02fd6 100644
 --- a/crates/hustler-pc/src/render/clock.rs
 +++ b/crates/hustler-pc/src/render/clock.rs
 @@ -18,7 +18,7 @@ use super::recorder::Open;
@@ -19640,6 +19654,243 @@ index 0e1a5d1..316fa33 100644
  /// Lists that have some, by their number; and as many behind them for those that show the pictures ([`Clock::flown`]).
  const LISTS: usize = 2048;
  pub(crate) const FLIGHTS: usize = 16;
+@@ -45,6 +45,15 @@ pub(crate) struct Clock {
+     sums: Mutex<Sums>,
+     names: Mutex<HashMap<u64, String>>,
+     frames: Option<Mutex<Frames>>,
++    /// Knows the card's time by the processor's ([`Clock::line_of`]).
++    queue: ID3D12CommandQueue,
++}
++
++/// `LARP_PC_RENDER_TIMELINE=1`: the trace (`LARP_HOLD_TRACE`) hears when each list began and ended on the card (milliseconds of its clock), what that
++/// clock says now, and when lists were sent and queues told to wait.
++pub(super) fn timeline() -> bool {
++    static YES: OnceLock<bool> = OnceLock::new();
++    *YES.get_or_init(|| std::env::var("LARP_PC_RENDER_TIMELINE").is_ok_and(|v| v.trim() == "1"))
+ }
+ 
+ /// The file of single frames: `F <frame> <ms since the last one> <graphics queue's ms> <compute queue's ms>`, then ` <queue><kind>=<ms>` for each kind
+@@ -135,7 +144,7 @@ impl Clock {
+             let (heap, answers) = (marks.ok_or("no timestamps")?, answers.ok_or("no room for timestamps")?);
+             let mut seen = std::ptr::null_mut();
+             answers.Map(0, None, Some(&mut seen)).map_err(err("timestamps for the processor"))?;
+-            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default(), frames: Frames::wanted() })
++            Ok(Clock { heap, answers, seen: seen as usize, rate, sums: Mutex::default(), names: Mutex::default(), frames: Frames::wanted(), queue })
+         }
+     }
+ 
+@@ -166,6 +175,7 @@ impl Clock {
+ 
+     /// The card is through with list `number`, which ran on `queue` behind those that were told of before.
+     pub(crate) fn landed(&self, queue: usize, number: usize, marks: &[u64]) {
++        self.line_of(queue, number, marks);
+         let mut s = lock(&self.sums);
+         if number >= LISTS || marks.is_empty() {
+             s.without += 1;
+@@ -198,6 +208,26 @@ impl Clock {
+         }
+     }
+ 
++    /// What the timeline has of a list.
++    fn line_of(&self, queue: usize, number: usize, marks: &[u64]) {
++        if !timeline() || number >= LISTS || marks.is_empty() {
++            return;
++        }
++        // SAFETY: as in [`Clock::landed`].
++        let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(number * MARKS), marks.len() + 1) };
++        let (longest, _) = marks.iter().enumerate().map(|(i, k)| (*k, at[i + 1].saturating_sub(at[i]))).max_by_key(|k| k.1).unwrap_or_default();
++        super::hold::trace(&format!("L{queue};{:.4};{longest:x}", at[marks.len()] as f64 / self.rate), at[0] as f64 / self.rate);
++    }
++
++    /// What the card's clock says now.
++    fn says_now(&self) {
++        let (mut card, mut then) = (0u64, 0u64);
++        // SAFETY: a plain query with places for the answers.
++        if unsafe { self.queue.GetClockCalibration(&mut card, &mut then) }.is_ok() {
++            super::hold::trace("card", card as f64 / self.rate);
++        }
++    }
++
+     /// A list that shows pictures, `place` among [`FLIGHTS`], is begun, or closed next (`ends`). (They are none of the engine's, but its graphics
+     /// queue runs them: without them the card seems to have time left that it has not.)
+     pub(crate) fn flight(&self, list: &ID3D12GraphicsCommandList7, place: usize, ends: bool) {
+@@ -217,6 +247,9 @@ impl Clock {
+         // SAFETY: the answers of this list, which the card has written.
+         let at = unsafe { std::slice::from_raw_parts((self.seen as *const u64).add(MARKS * LISTS + 2 * place), 2) };
+         let took = at[1].saturating_sub(at[0]);
++        if timeline() {
++            super::hold::trace(&format!("P;{:.4};{kind:x}", at[1] as f64 / self.rate), at[0] as f64 / self.rate);
++        }
+         lock(&self.names).entry(kind).or_insert_with(|| if kind == BETWEEN { "frame generation" } else { "the picture to the window" }.into());
+         let mut s = lock(&self.sums);
+         let k = s.kinds.entry((0, kind)).or_default();
+@@ -231,6 +264,9 @@ impl Clock {
+     }
+ 
+     pub(crate) fn frame(&self) {
++        if timeline() {
++            self.says_now();
++        }
+         lock(&self.sums).frames += 1;
+         if let Some(f) = &self.frames {
+             lock(f).ends(&lock(&self.names), self.rate);
+diff --git a/crates/hustler-pc/src/render/crash.rs b/crates/hustler-pc/src/render/crash.rs
+index 1243220..691247e 100644
+--- a/crates/hustler-pc/src/render/crash.rs
++++ b/crates/hustler-pc/src/render/crash.rs
+@@ -40,7 +40,18 @@ pub(crate) fn watched() -> bool {
+ 
+ fn kept() -> [bool; 2] {
+     static KEPT: OnceLock<[bool; 2]> = OnceLock::new();
+-    *KEPT.get_or_init(|| std::env::var_os("LARP_D3D12_DRED").map_or([false; 2], |what| [true, what != "faults"]))
++    *KEPT.get_or_init(|| wanted(std::env::var_os("LARP_D3D12_DRED").as_deref()))
++}
++
++/// What the variable asks for: nothing without it or with `0`.
++fn wanted(what: Option<&std::ffi::OsStr>) -> [bool; 2] {
++    what.filter(|what| !what.is_empty() && *what != "0").map_or([false; 2], |what| [true, what != "faults"])
++}
++
++/// Reads what was asked for, before there are mods: one of them (Real Car Logos) switches the record on for everybody, and with it each draw of
++/// a frame is named, marked and noted, which is the processor's work in a city.
++pub(crate) fn settle() {
++    kept();
+ }
+ 
+ /// What follows in the list is this.
+@@ -226,6 +237,12 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn nought_and_nothing_keep_no_record() {
++        let of = |what: &str| wanted(Some(std::ffi::OsStr::new(what)));
++        assert_eq!([wanted(None), of("0"), of(""), of("faults"), of("1")], [[false; 2], [false; 2], [false; 2], [true, false], [true, true]]);
++    }
++
+     #[test]
+     fn the_names_are_those_of_the_recording_the_card_was_at() {
+         const M: D3D12_AUTO_BREADCRUMB_OP = D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
+diff --git a/crates/hustler-pc/src/render/duel.rs b/crates/hustler-pc/src/render/duel.rs
+new file mode 100644
+index 0000000..e1b3904
+--- /dev/null
++++ b/crates/hustler-pc/src/render/duel.rs
+@@ -0,0 +1,114 @@
++//! Two ways to do something, taken in turns in one run: a street driven twice is never the same, ten seconds behind each other nearly are.
++//!
++//! `LARP_TRIAL=<name>[,<name>...]`: what is named here is done the other way every second ten seconds, and the log hears how the frames of both went.
++//! Without it nothing is counted.
++use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
++use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
++
++const TURN: Duration = Duration::from_secs(10);
++/// What the turn before left behind is not counted.
++const SETTLES: Duration = Duration::from_millis(1500);
++/// A longer one is a load or a menu.
++const FRAME: Duration = Duration::from_millis(400);
++
++static NOW: AtomicUsize = AtomicUsize::new(0);
++
++fn named() -> &'static [String] {
++    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
++    NAMES.get_or_init(|| std::env::var("LARP_TRIAL").unwrap_or_default().split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect())
++}
++
++/// Whether what is called `name` is done: `usually`, or the other way while it is that one's turn.
++pub(crate) fn on(name: &str, usually: bool) -> bool {
++    let names = named();
++    usually != (!names.is_empty() && NOW.load(Relaxed) == 1 && names.iter().any(|n| n == name))
++}
++
++#[derive(Default)]
++struct Turn {
++    frames: Vec<f32>,
++    /// From one frame's length to the next.
++    jumps: Vec<f32>,
++    /// From the tick to the present.
++    lags: Vec<f32>,
++}
++
++#[derive(Default)]
++struct All {
++    since: Option<Instant>,
++    last: Option<Instant>,
++    before: f32,
++    of: [Turn; 2],
++    turns: u32,
++}
++
++static ALL: Mutex<Option<All>> = Mutex::new(None);
++
++fn middle(all: &[f32], of_thousand: usize) -> f32 {
++    let mut all = all.to_vec();
++    all.sort_unstable_by(f32::total_cmp);
++    all.get((all.len() * of_thousand / 1000).min(all.len().saturating_sub(1))).copied().unwrap_or(0.0)
++}
++
++fn mean(all: &[f32]) -> f32 {
++    all.iter().sum::<f32>() / all.len().max(1) as f32
++}
++
++impl All {
++    /// A frame of the engine's came.
++    fn frame(&mut self, now: Instant) -> Option<String> {
++        let since = *self.since.get_or_insert(now);
++        let took = self.last.replace(now).map(|last| now - last);
++        let turn = NOW.load(Relaxed);
++        super::hold::trace("turn", turn as f64);
++        if let Some(took) = took.filter(|&t| t < FRAME && now - since > SETTLES) {
++            let ms = took.as_secs_f32() * 1000.0;
++            let of = &mut self.of[turn];
++            of.frames.push(ms);
++            of.jumps.push((ms - self.before).abs());
++            self.before = ms;
++        }
++        if now - since < TURN {
++            return None;
++        }
++        self.since = Some(now);
++        self.turns += 1;
++        NOW.store(1 - turn, Relaxed);
++        (self.turns % 2 == 0).then(|| self.line())
++    }
++
++    fn line(&self) -> String {
++        let of = |t: &Turn| {
++            format!(
++                "{} frames of {:.2} ms, half within {:.1}, 99 of 100 within {:.1}, from one to the next {:.2}, tick to present {:.1}",
++                t.frames.len(),
++                mean(&t.frames),
++                middle(&t.frames, 500),
++                middle(&t.frames, 990),
++                mean(&t.jumps),
++                middle(&t.lags, 500)
++            )
++        };
++        format!("trial of {}: as usual {}; the other way {}", named().join(","), of(&self.of[0]), of(&self.of[1]))
++    }
++}
++
++pub(super) fn frame(now: Instant) {
++    if named().is_empty() {
++        return;
++    }
++    let line = super::submit::lock(&ALL).get_or_insert_default().frame(now);
++    if let Some(line) = line {
++        tracing::info!("{line}");
++    }
++}
++
++/// A frame whose tick began `begun` is presented.
++pub(super) fn presented(begun: Option<Instant>) {
++    if let Some(begun) = begun.filter(|_| !named().is_empty())
++        && let Some(all) = super::submit::lock(&ALL).as_mut()
++    {
++        all.of[NOW.load(Relaxed)].lags.push(begun.elapsed().as_secs_f32() * 1000.0);
++    }
++}
 diff --git a/crates/hustler-pc/src/render/fast.rs b/crates/hustler-pc/src/render/fast.rs
 index 6880654..3fefec9 100644
 --- a/crates/hustler-pc/src/render/fast.rs
@@ -20428,10 +20679,10 @@ index 0000000..c7a215c
 +}
 diff --git a/crates/hustler-pc/src/render/hold.rs b/crates/hustler-pc/src/render/hold.rs
 new file mode 100644
-index 0000000..9c13b11
+index 0000000..9029b61
 --- /dev/null
 +++ b/crates/hustler-pc/src/render/hold.rs
-@@ -0,0 +1,877 @@
+@@ -0,0 +1,878 @@
 +//! Reads the player's input later, by as much as every frame has to spare (`LARP_SERIES_HOLD_TICK=0`: not at all).
 +//!
 +//! While the card is what a frame waits for, the engine is through with the next one early and waits: what the player did in that time shows a frame
@@ -20695,6 +20946,7 @@ index 0000000..9c13b11
 +            }
 +            _ => now,
 +        };
++        let at = if super::duel::on("hold", true) { at } else { now };
 +        self.read = Some(at);
 +        self.held = at > now + 0.3;
 +        at
@@ -22094,7 +22346,7 @@ index f0a21a5..64ee248 100644
      }
  }
 diff --git a/crates/hustler-pc/src/render/mod.rs b/crates/hustler-pc/src/render/mod.rs
-index a939af2..384083f 100644
+index a939af2..3782ed9 100644
 --- a/crates/hustler-pc/src/render/mod.rs
 +++ b/crates/hustler-pc/src/render/mod.rs
 @@ -18,7 +18,9 @@
@@ -22140,7 +22392,23 @@ index a939af2..384083f 100644
  mod start;
  mod stock;
  pub(crate) mod submit;
-@@ -147,6 +154,25 @@ pub(crate) fn upscaling() -> Option<[u32; 4]> {
+@@ -108,6 +115,7 @@ mod tokens;
+ pub mod translated;
+ mod trial;
+ mod turns;
++pub(crate) mod duel;
+ pub(crate) mod views;
+ mod water;
+ #[cfg(test)]
+@@ -119,6 +127,7 @@ pub(crate) use files::Landing;
+ pub use convert::from_the_game;
+ pub use prepare::{before_play, compile_everything, only_compiles};
+ pub(crate) use card::windows_build;
++pub(crate) use crash::settle as settle_diagnostics;
+ pub(crate) use space::keep_low;
+ pub use start::{Places, install};
+ 
+@@ -147,6 +156,25 @@ pub(crate) fn upscaling() -> Option<[u32; 4]> {
      hooks::upscaler::sizes()
  }
  
@@ -22442,7 +22710,7 @@ index 62d30cc..3eb26c0 100644
  
  fn stencil_of(format: u32) -> bool {
 diff --git a/crates/hustler-pc/src/render/rays.rs b/crates/hustler-pc/src/render/rays.rs
-index eed3a20..11d18a0 100644
+index eed3a20..6b4a0f9 100644
 --- a/crates/hustler-pc/src/render/rays.rs
 +++ b/crates/hustler-pc/src/render/rays.rs
 @@ -23,9 +23,11 @@ use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFac
@@ -22483,7 +22751,7 @@ index eed3a20..11d18a0 100644
      /// The geometries of a structure (none of one of instances).
      ///
      /// # Safety
-@@ -267,6 +281,166 @@ struct Taken {
+@@ -267,6 +281,176 @@ struct Taken {
      /// What the list of places has for it, or gets from the card, since which frame (`None`: no instance may name it).
      says: Option<u32>,
      since: u64,
@@ -22617,6 +22885,16 @@ index eed3a20..11d18a0 100644
 +    }
 +}
 +
++/// Bytes that copies on their way may take where much waits. A batch is over only [`super::field::FRAMES`] frames after it was handed over, and
++/// while a part of the town comes in those are long ones: one batch behind the other got 128 MiB away in three seconds. (A player's card, 12 GB, thrice
++/// in two minutes: structures had 1.4 GiB more within two seconds, Windows moved others out, and single frames took 430 to 690 ms.)
++const ON_THEIR_WAY: u64 = 256 << 20;
++
++/// Whether another batch may begin: `moving` bytes are on their way to where they stay, `waiting` wait for their turn.
++fn another(short: bool, moving: u64, waiting: u64, said: Option<&str>) -> bool {
++    moving == 0 || said.map(str::trim) != Some("0") && (short || waiting >= BEHIND) && moving < ON_THEIR_WAY
++}
++
 +/// Whether structures of files are made smaller: on AMD's cards, unless `LARP_PC_RENDER_SMALL_FILES` says 1 or 0. (On NVIDIA's they get hardly smaller.)
 +fn files_go_small(maker: u32, said: Option<&str>) -> bool {
 +    match said.map(str::trim) {
@@ -22650,7 +22928,7 @@ index eed3a20..11d18a0 100644
  }
  
  /// A word the card writes: where, and what.
-@@ -345,11 +519,29 @@ pub(crate) struct Counts {
+@@ -345,11 +529,29 @@ pub(crate) struct Counts {
      pub(super) unknown_in_span: AtomicU64,
      pub(super) outside_span: AtomicU64,
      pub(super) null_views: AtomicU64,
@@ -22680,7 +22958,7 @@ index eed3a20..11d18a0 100644
      structures: Field,
      /// The structures' addresses, in the program.
      _numbers: Option<Numbers>,
-@@ -365,6 +557,12 @@ pub(crate) struct Rays {
+@@ -365,6 +567,12 @@ pub(crate) struct Rays {
      fading: Mutex<Vec<(u64, u64, Taken)>>,
      /// [`FADES`], or 0.
      fades: u64,
@@ -22693,7 +22971,7 @@ index eed3a20..11d18a0 100644
      /// The stretch the engine deals out by itself.
      dealt: Mutex<Vec<(u64, u64)>>,
      pub(super) signature: ID3D12RootSignature,
-@@ -386,6 +584,8 @@ pub(crate) struct Rays {
+@@ -386,6 +594,8 @@ pub(crate) struct Rays {
      fast: bool,
      frame: AtomicU64,
      old: Mutex<Vec<(u64, ID3D12Resource)>>,
@@ -22702,7 +22980,7 @@ index eed3a20..11d18a0 100644
  
      /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
      past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
-@@ -528,6 +728,11 @@ impl Rays {
+@@ -528,6 +738,11 @@ impl Rays {
          // SAFETY: the whole mapping, which is ours.
          unsafe { std::ptr::write_bytes(places.cpu as *mut u8, 0xff, places.bytes as usize) };
          let least = ask(&own, &inputs(BOTTOM, FAST_TRACE, 0, 0, &[]))[0];
@@ -22714,7 +22992,7 @@ index eed3a20..11d18a0 100644
          let nothing = empty(device, &own, &queue, &structures, mapper)?;
          // (The first of the pool is nobody's and stays noughts: where a program is led there, no triangle is found.)
          pool.take(ALIGN)?;
-@@ -540,6 +745,7 @@ impl Rays {
+@@ -540,6 +755,7 @@ impl Rays {
          );
          Ok(Rays {
              device: own,
@@ -22722,7 +23000,7 @@ index eed3a20..11d18a0 100644
              nothing,
              least,
              on: AtomicBool::new(on),
-@@ -555,11 +761,15 @@ impl Rays {
+@@ -555,11 +771,15 @@ impl Rays {
              taken: Mutex::default(),
              fading: Mutex::default(),
              fades: if std::env::var("LARP_PC_RAYS_FADE").is_ok_and(|v| v.trim() == "0") { 0 } else { FADES },
@@ -22738,7 +23016,7 @@ index eed3a20..11d18a0 100644
              past: Mutex::default(),
              counts: Counts::default(),
          })
-@@ -605,8 +815,9 @@ impl Rays {
+@@ -605,8 +825,9 @@ impl Rays {
      pub(super) fn pool(&self) -> u64 {
          self.pool.va
      }
@@ -22750,7 +23028,7 @@ index eed3a20..11d18a0 100644
      }
  
      /// An address lies in the structures' memory.
-@@ -620,6 +831,10 @@ impl Rays {
+@@ -620,6 +841,10 @@ impl Rays {
  
      /// How big a structure gets that is built with these flags, as the driver says it.
      fn says(&self, of: &Inputs, flags: u32, geometries: &[Geometry]) -> [u64; 3] {
@@ -22761,7 +23039,7 @@ index eed3a20..11d18a0 100644
          self.counts.asked.fetch_add(1, Relaxed);
          // (The builder looks whether an address is there, not where it is.)
          let there = |address: u64| if address != 0 { ALIGN } else { 0 };
-@@ -673,6 +888,165 @@ impl Rays {
+@@ -673,6 +898,170 @@ impl Rays {
          }
      }
  
@@ -22845,13 +23123,18 @@ index eed3a20..11d18a0 100644
 +        let mut s = self.small();
 +        let now = self.frame.load(Relaxed);
 +        let (mut all, mut left) = (Vec::new(), 0);
-+        // (One batch at a time. What it leaves goes before the next, or waits for its turn with what was given back.)
-+        if s.known.is_empty() || now < s.later || !s.moving.is_empty() {
++        if s.known.is_empty() || now < s.later {
 +            return all;
 +        }
 +        static SAID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 +        let said = SAID.get_or_init(|| std::env::var("LARP_PC_RAYS_HURRY").ok());
-+        let (most, bytes_most) = batch(super::card::short(), s.known.iter().map(|&(_, bytes)| bytes).sum(), said.as_deref());
++        let (short, waiting) = (super::card::short(), s.known.iter().map(|&(_, bytes)| bytes).sum());
++        let said = if super::duel::on("small", true) { said.as_deref() } else { Some("0") };
++        // (One batch at a time, but where much waits. What it leaves goes before the next, or waits for its turn with what was given back.)
++        if !another(short, s.moving.iter().map(|m| m.bytes).sum(), waiting, said) {
++            return all;
++        }
++        let (most, bytes_most) = batch(short, waiting, said);
 +        let taken = self.taken();
 +        while all.len() < most
 +            && left < bytes_most
@@ -22927,7 +23210,7 @@ index eed3a20..11d18a0 100644
      /// A stretch the engine deals out by itself: memory comes behind the pieces.
      pub(crate) fn take_stretch(&self, bytes: u64) -> Option<u64> {
          let at = self.structures.take_bare(bytes)?;
-@@ -755,7 +1129,7 @@ impl Rays {
+@@ -755,7 +1144,7 @@ impl Rays {
  
      /// Those that were given back and are chosen (since when, where, how long) are gone from here on.
      fn fade(&self, chosen: impl Fn(u64, u64, u64) -> bool) {
@@ -22936,7 +23219,7 @@ index eed3a20..11d18a0 100644
          let now = self.frame.load(Relaxed);
          gone.iter().for_each(|(_, at, t)| self.goes(*at, t, now));
      }
-@@ -768,7 +1142,10 @@ impl Rays {
+@@ -768,7 +1157,10 @@ impl Rays {
          if let Some((place, bytes)) = t.beside {
              self.pool.leave(place, bytes, now);
          }
@@ -22948,7 +23231,7 @@ index eed3a20..11d18a0 100644
              self.structures.leave_memory(at, t.len, now);
          } else {
              self.structures.leave(at, t.len, now);
-@@ -901,15 +1278,36 @@ impl Rays {
+@@ -901,15 +1293,36 @@ impl Rays {
          self.taken().get(&address.wrapping_sub(self.structures.va))?.beside.map(|(place, _)| place)
      }
  
@@ -22988,7 +23271,7 @@ index eed3a20..11d18a0 100644
          let mut taken = self.taken();
          // (Where memory is short, nothing is kept for them.)
          let until = if super::card::short() { u64::MAX } else { Self::until(&taken) };
-@@ -920,7 +1318,8 @@ impl Rays {
+@@ -920,7 +1333,8 @@ impl Rays {
          taken.values_mut().filter(|t| t.top.is_some_and(past)).for_each(|t| t.past = true);
          drop(taken);
          self.settle(now);
@@ -22998,7 +23281,7 @@ index eed3a20..11d18a0 100644
      }
  
      /// The buffers programs look a hit's triangle up in, for files: what their names end in, and the bytes that are used.
-@@ -941,6 +1340,10 @@ impl Rays {
+@@ -941,6 +1355,10 @@ impl Rays {
          text
      }
  
@@ -23009,7 +23292,7 @@ index eed3a20..11d18a0 100644
      /// The counters in one line.
      pub(crate) fn line(&self) -> String {
          let c = &self.counts;
-@@ -956,7 +1359,7 @@ impl Rays {
+@@ -956,7 +1374,7 @@ impl Rays {
          format!(
              "structures: {} built ({} of the game's files, {} in place of an update), {} brought up to date, {} of instances ({} instances), {} made smaller; {} asked as new, {} of them the same geometry; {} buffers unpacked, \
               {} triangles kept; {alive} there ({built} built), {} MiB in pieces of the engine's {} MiB, {} MiB in all with {} MiB of memory, triangles beside them {} of {} MiB; \
@@ -23018,7 +23301,7 @@ index eed3a20..11d18a0 100644
              n(&c.built),
              n(&c.of_files),
              n(&c.anew),
-@@ -980,6 +1383,9 @@ impl Rays {
+@@ -980,6 +1398,9 @@ impl Rays {
              n(&c.given_back),
              n(&c.held) >> 20,
              n(&c.refused),
@@ -23028,10 +23311,19 @@ index eed3a20..11d18a0 100644
              n(&c.skipped_unbuilt),
              n(&c.ran_built),
              n(&c.unknown_in_span),
-@@ -1012,6 +1418,14 @@ fn unnamed_waits([maker, device]: [u32; 2], asked: Option<&str>) -> bool {
+@@ -1012,6 +1433,23 @@ fn unnamed_waits([maker, device]: [u32; 2], asked: Option<&str>) -> bool {
  }
  
  #[cfg(test)]
++#[test]
++fn batches_overlap_only_where_much_waits() {
++    assert!(another(false, 0, 1, None) && another(false, 0, 1, Some("0")));
++    assert!(!another(false, 1, BEHIND - 1, None));
++    assert!(another(true, 1, 1, None) && another(false, 1, BEHIND, None));
++    assert!(!another(true, ON_THEIR_WAY, u64::MAX, None) && !another(true, 1, u64::MAX, Some("0")));
++}
++
++#[cfg(test)]
 +#[test]
 +fn more_is_copied_at_once_where_memory_is_short() {
 +    assert_eq!(batch(false, 0, None), (MOVES, MOVES_BYTES));
@@ -24041,9 +24333,18 @@ index 689e28e..f828a1c 100644
  /// reads it; so is a level of any texture for an item of the engine's.
  #[test]
 diff --git a/crates/hustler-pc/src/render/screen.rs b/crates/hustler-pc/src/render/screen.rs
-index 5fd7c0b..3dfbd82 100644
+index 5fd7c0b..8a86151 100644
 --- a/crates/hustler-pc/src/render/screen.rs
 +++ b/crates/hustler-pc/src/render/screen.rs
+@@ -33,7 +33,7 @@ use super::fidelityfx::{Between, Generator};
+ use super::textures::{Tex, Textures};
+ use super::xess::{self, Intel};
+ use super::between_car::{self, Car};
+-use super::{antilag, between, between_passes, clock, framegen, frames, pictures};
++use super::{antilag, between, between_passes, clock, framegen, frames, pictures, duel};
+ use crate::d3d::err;
+ use crate::panels::Pane;
+ use crate::system::{self, window};
 @@ -62,6 +62,11 @@ const PICTURES: u32 = (OF_ONE * IN_THE_AIR) as u32;
  /// The player wants the picture without the engine's warm tint (`colour_filter`).
  static FILTER: AtomicBool = AtomicBool::new(false);
@@ -24056,16 +24357,17 @@ index 5fd7c0b..3dfbd82 100644
  /// Whether the picture's warm tint is taken out, from the next frame on. The interface over it stays as it is.
  pub(crate) fn filter(on: bool) {
      if FILTER.swap(on, Relaxed) != on {
-@@ -254,6 +259,8 @@ fn shown_as(format: u32) -> Option<DXGI_FORMAT> {
+@@ -254,6 +259,9 @@ fn shown_as(format: u32) -> Option<DXGI_FORMAT> {
  
  impl State {
      fn show(&mut self, planes: &[Plane]) -> Result<(), String> {
 +        let spare = Instant::now();
 +        super::hold::trace("show", self.air.n as f64);
++        super::duel::frame(spare);
          // (`n` is the last picture's number: this one is the next.)
          if let Some(n) = in_step().and_then(|ahead| (self.air.n + 1).checked_sub(ahead)) {
              self.air.wait(n)?;
-@@ -264,6 +271,16 @@ impl State {
+@@ -264,6 +272,16 @@ impl State {
              antilag::seen(tick, came);
          }
          let begun = antilag::presented();
@@ -24082,7 +24384,7 @@ index 5fd7c0b..3dfbd82 100644
          let frame = frames::so_far() + 1;
          // The picture is the one for a bright screen, if there is one (it comes second then); else the first.
          let under = planes.iter().position(|p| p.colours == BRIGHT).unwrap_or(0);
-@@ -342,7 +359,8 @@ impl State {
+@@ -342,7 +360,8 @@ impl State {
                  *said = why;
                  tracing::info!("frame generation: for this frame: {why}");
              }
@@ -24092,7 +24394,7 @@ index 5fd7c0b..3dfbd82 100644
              (Some(chain), _) if !evenly && chain.bright == bright => chain.window,
              (_, Some(e)) if evenly && e.kind == kind && e.bright == bright => e.window,
              (chain, e) => {
-@@ -354,7 +372,7 @@ impl State {
+@@ -354,7 +373,7 @@ impl State {
                      (self.chain, self.evenly) = (None, None);
                  }
                  if evenly {
@@ -24101,7 +24403,7 @@ index 5fd7c0b..3dfbd82 100644
                          Ok(evenly) => Some(evenly),
                          Err(why) => {
                              self.refused = true;
-@@ -439,6 +457,7 @@ impl State {
+@@ -439,6 +458,7 @@ impl State {
          antilag::worked();
          antilag::shows(false);
          let sent = Instant::now();
@@ -24109,23 +24411,29 @@ index 5fd7c0b..3dfbd82 100644
          chain.present()?;
          self.begun = begun;
          self.seen.plain(chain.window, came);
-@@ -590,6 +609,7 @@ impl State {
+@@ -590,14 +610,20 @@ impl State {
          }
          antilag::worked();
          let sent = Instant::now();
 +        super::hold::sent();
          let step = paced::apart(step, generated);
-         let told = e.paced.give(paced::Frame { set, before: generated, made, step, begun, inputs: inputs.filter(|_| intels) }).map(|waited| e.waited = waited);
+-        let told = e.paced.give(paced::Frame { set, before: generated, made, step, begun, inputs: inputs.filter(|_| intels) }).map(|waited| e.waited = waited);
++        let apart = paced::apart_now();
++        let told = e.paced.give(paced::Frame { set, before: generated, made, step, begun, inputs: inputs.filter(|_| intels) }, apart).map(|waited| e.waited = waited);
          // (Intel's window shows nothing any more when that went wrong.)
-@@ -598,6 +618,7 @@ impl State {
+         self.refused |= intels && told.is_err();
+         Shown::tell(&self.air, [came, sent, Instant::now()]);
          self.shown += 1;
          self.generated += u64::from(generated) + e.paced.generated();
          frames::given();
-+        super::hold::shown();
++        // (Else the thread that presents it says so.)
++        if !(apart && intels) {
++            super::hold::shown();
++        }
          told
      }
  
-@@ -829,8 +850,19 @@ impl Drawn {
+@@ -829,8 +855,19 @@ impl Drawn {
  }
  
  impl Evenly {
@@ -24147,7 +24455,7 @@ index 5fd7c0b..3dfbd82 100644
          Ok(Evenly { paced, kind, window, size, format, bright, beat: Default::default(), waited: Default::default(), sets: Vec::new(), made: None, making: None, fresh: true })
      }
  
-@@ -1318,8 +1350,10 @@ impl Air {
+@@ -1318,8 +1355,10 @@ impl Air {
          unsafe {
              f.list.Close().map_err(err("the present's list closes"))?;
              queue.ExecuteCommandLists(&[Some(f.list.cast().map_err(err("the present's list"))?)]);
@@ -24159,8 +24467,17 @@ index 5fd7c0b..3dfbd82 100644
      }
  }
  
+@@ -1501,7 +1540,7 @@ fn on(name: &str) -> bool {
+ fn in_step() -> Option<u64> {
+     static AHEAD: OnceLock<Option<u64>> = OnceLock::new();
+     // (As it is unless somebody says otherwise: `0` is off.)
+-    *AHEAD.get_or_init(|| std::env::var("LARP_PC_RENDER_EVEN").map_or(Some(1), |v| v.trim().parse().ok()).filter(|&n| n != 0))
++    (*AHEAD.get_or_init(|| std::env::var("LARP_PC_RENDER_EVEN").map_or(Some(1), |v| v.trim().parse().ok()).filter(|&n| n != 0))).filter(|_| super::duel::on("even", true))
+ }
+ 
+ /// Every present waits for the screen's refresh (`LARP_VSYNC=1`).
 diff --git a/crates/hustler-pc/src/render/screen_paced.rs b/crates/hustler-pc/src/render/screen_paced.rs
-index 9c3b471..235f698 100644
+index 9c3b471..283b808 100644
 --- a/crates/hustler-pc/src/render/screen_paced.rs
 +++ b/crates/hustler-pc/src/render/screen_paced.rs
 @@ -107,6 +107,8 @@ struct Line {
@@ -24172,18 +24489,24 @@ index 9c3b471..235f698 100644
      chain: Chain,
      queue: ID3D12CommandQueue,
      air: Air,
-@@ -128,7 +130,10 @@ impl Show {
+@@ -126,9 +128,15 @@ impl Show {
+     }
+ 
      /// Presents a frame the card has drawn through Intel's library: how many pictures the window gets for it.
-     fn by_intel(&mut self, device: &ID3D12Device, frame: &Frame) -> Result<u32, String> {
+-    fn by_intel(&mut self, device: &ID3D12Device, frame: &Frame) -> Result<u32, String> {
++    /// (`apart`: a thread of its own does, and nobody is held by it.)
++    fn by_intel(&mut self, device: &ID3D12Device, frame: &Frame, apart: bool) -> Result<u32, String> {
          let intel = self.chain.intel.as_mut().ok_or("the window's buffers are not Intel's")?;
 +        let began = Instant::now();
          intel.begin();
-+        intel.held(began.elapsed());
++        if !apart {
++            intel.held(began.elapsed());
++        }
 +        slow::span(began, "sleeps for XeLL", String::new);
          let n = self.air.open(device)?;
          let list = self.air.all[n].list.clone();
          // SAFETY: a plain query.
-@@ -143,8 +148,28 @@ impl Show {
+@@ -143,8 +151,28 @@ impl Show {
              }
          };
          self.air.fly(n, &self.queue)?;
@@ -24197,7 +24520,7 @@ index 9c3b471..235f698 100644
 +            let began = Instant::now();
 +            self.chain.present()?;
 +            slow::span(began, "presents", String::new);
-+            if let Some(intel) = self.chain.intel.as_mut() {
++            if let Some(intel) = self.chain.intel.as_mut().filter(|_| !apart) {
 +                intel.held(began.elapsed());
 +            }
 +            steps::made(&self.queue, began);
@@ -24213,7 +24536,7 @@ index 9c3b471..235f698 100644
          intel.before_present();
          self.chain.present()?;
          let shown = self.chain.intel.as_mut().map_or(Ok(1), Intel::after_present);
-@@ -180,11 +205,57 @@ struct Shared {
+@@ -180,12 +208,72 @@ struct Shared {
      show: Mutex<Show>,
      /// The pictures between two that Intel's library has shown and nobody has asked for yet.
      generated: AtomicU64,
@@ -24232,6 +24555,18 @@ index 9c3b471..235f698 100644
 +        Some("engine") => true,
 +        _ => true,
 +    }
++}
++
++/// Whether a thread of ours presents through Intel's library while the engine's goes on, both on the engine's queue.
++///
++/// The engine's thread waited until the card had drawn the frame, gave Intel's library its turn, and sent the first lists of the next frame only then:
++/// the card had nothing to do in between, each frame. And whatever the engine had recorded by then lay there (a player's session, RX 6700 XT: 18 to 28 ms
++/// of each frame in that wait, 10 to 14 of them with the card idle, when the processor was behind). What the library reads of a frame are copies of its
++/// own, so the lists of the next may run before its work is done, and they come a few at a time ([`steps::awaits`]).
++/// Off unless `LARP_XESS_APART=1`: in the city frames took 54 ms with it for 42 (Intel's present then stood 115).
++pub(super) fn apart_now() -> bool {
++    static YES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    duel::on("apart", *YES.get_or_init(|| std::env::var("LARP_XESS_APART").as_deref().map(str::trim) == Ok("1")))
 +}
 +
 +/// Microseconds a frame takes lately ([`Intel::usual`]).
@@ -24269,9 +24604,12 @@ index 9c3b471..235f698 100644
 +    /// The fence [`Frame::made`] counts by.
 +    made: ID3D12Fence,
      shared: Arc<Shared>,
++    /// As [`Show::engines`], for who does not want to wait for that.
++    engines: bool,
      thread: Option<JoinHandle<()>>,
  }
-@@ -195,24 +266,31 @@ impl Paced {
+ 
+@@ -195,24 +283,31 @@ impl Paced {
      pub(super) fn new(
          device: &ID3D12Device,
          made: ID3D12Fence,
@@ -24303,15 +24641,24 @@ index 9c3b471..235f698 100644
 +        let ours = made_too;
          let thread = std::thread::Builder::new().name("pc-shows".into()).spawn(work).map_err(|e| format!("a thread that shows pictures: {e}"))?;
 -        Ok(Paced { device: device.clone(), shared, thread: Some(thread) })
-+        Ok(Paced { device: device.clone(), made: ours, shared, thread: Some(thread) })
++        Ok(Paced { device: device.clone(), made: ours, shared, engines, thread: Some(thread) })
      }
  
      /// The pictures between two that Intel's library has shown since the last call.
-@@ -223,6 +301,26 @@ impl Paced {
+@@ -221,8 +316,36 @@ impl Paced {
+     }
+ 
      /// A frame joins the line. The call waits while that is long, and says for how long it did. An error is one of the frames before.
-     pub(super) fn give(&self, frame: Frame) -> Result<Duration, String> {
+-    pub(super) fn give(&self, frame: Frame) -> Result<Duration, String> {
++    pub(super) fn give(&self, frame: Frame, apart: bool) -> Result<Duration, String> {
          let began = Instant::now();
-+        {
++        if self.engines && apart {
++            // (The next frame's lists take turns with its pictures from here on, not only from its present.)
++            steps::awaited(3, usual().max(Duration::from_millis(16)) * 2);
++        } else if self.engines {
++            // (One the thread still has is shown first.)
++            self.drain();
++            let begun = frame.begun;
 +            let show = &mut *lock(&self.shared.show);
 +            if show.engines {
 +                // (Intel's library counts its steps from the present on. Before the card has drawn the frame that is too early by all that is left of it:
@@ -24320,11 +24667,13 @@ index 9c3b471..235f698 100644
 +                    // SAFETY: a fence of the screen's. (Without an event the call itself waits; of a card that is gone all fences are at their end.)
 +                    let _ = unsafe { if self.made.GetCompletedValue() < frame.made { self.made.SetEventOnCompletion(frame.made, Default::default()) } else { Ok(()) } };
 +                }
++                super::super::hold::trace("made", 0.0);
 +                let waited = began.elapsed();
 +                slow::span(began, "waits for the frame's end", String::new);
 +                trial();
 +                // (Its copies run on the queue that drew the set, before that draws into it again.)
-+                let shown = show.by_intel(&self.device, &frame)?;
++                let shown = show.by_intel(&self.device, &frame, false)?;
++                duel::presented(begun);
 +                self.shared.generated.fetch_add(u64::from(shown - 1), Relaxed);
 +                let now = Instant::now();
 +                lock(&self.shared.counted).get_or_insert_with(|| Counted::new(now)).add(now, shown, shown - 1);
@@ -24334,7 +24683,35 @@ index 9c3b471..235f698 100644
          let mut line = lock(&self.shared.line);
          line.frames.push_back(frame);
          self.shared.told.notify_all();
-@@ -589,7 +687,7 @@ mod tests {
+@@ -285,12 +408,24 @@ fn work(shared: &Shared, device: &ID3D12Device, made: &ID3D12Fence, intel: bool)
+         let _ = unsafe { if made.GetCompletedValue() < frame.made { made.SetEventOnCompletion(frame.made, Default::default()) } else { Ok(()) } };
+         let ready = Instant::now();
+         if intel {
+-            let shown = lock(&shared.show).by_intel(device, &frame);
++            let (shown, engines) = {
++                let mut show = lock(&shared.show);
++                (show.by_intel(device, &frame, true), show.engines)
++            };
++            if engines {
++                duel::presented(frame.begun);
++                super::super::hold::shown();
++            }
+             match shown {
+                 Ok(shown) => {
+                     shared.generated.fetch_add(u64::from(shown - 1), Relaxed);
+-                    gaps.counted.add(Instant::now(), shown, shown - 1);
+-                    frames::pictures(Instant::now(), shown, shown - 1);
++                    let now = Instant::now();
++                    if engines {
++                        lock(&shared.counted).get_or_insert_with(|| Counted::new(now)).add(now, shown, shown - 1);
++                    } else {
++                        gaps.counted.add(now, shown, shown - 1);
++                        frames::pictures(now, shown, shown - 1);
++                    }
+                 }
+                 Err(why) => lock(&shared.line).failed = Some(why),
+             }
+@@ -589,7 +724,7 @@ mod tests {
          };
          let Ok(window) = window else { return };
          let format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -24343,7 +24720,16 @@ index 9c3b471..235f698 100644
          // SAFETY: a plain query.
          let presents = || unsafe { lock(&paced.shared.show).chain.swap.GetLastPresentCount() }.unwrap();
          let mut made = 0;
-@@ -630,7 +728,7 @@ mod tests {
+@@ -610,7 +745,7 @@ mod tests {
+                 made += 1;
+                 // SAFETY: the queue that made them.
+                 unsafe { gpu.queue.Signal(&fence, made) }.unwrap();
+-                paced.give(Frame { set, before, made, step: MS * 8, begun: None, inputs: None }).unwrap();
++                paced.give(Frame { set, before, made, step: MS * 8, begun: None, inputs: None }, false).unwrap();
+                 std::thread::sleep(MS * 16);
+             }
+             std::thread::sleep(MS * 60);
+@@ -630,7 +765,7 @@ mod tests {
          drop(has);
          for _ in 0..3 {
              drop(Chain::new(&gpu.device, &gpu.queue, window.0 as usize, [96, 48], format, None, false).expect("switched off"));
@@ -24593,7 +24979,7 @@ index 0d03063..a3a79d0 100644
          Width: 8,
          Height: 8,
 diff --git a/crates/hustler-pc/src/render/screen_tests.rs b/crates/hustler-pc/src/render/screen_tests.rs
-index fe083df..23416cc 100644
+index fe083df..1f54dad 100644
 --- a/crates/hustler-pc/src/render/screen_tests.rs
 +++ b/crates/hustler-pc/src/render/screen_tests.rs
 @@ -468,6 +468,10 @@ mod presents {
@@ -24616,6 +25002,15 @@ index fe083df..23416cc 100644
          for frame in 0..FRAMES as i32 {
              let free = sets.iter().find(|set| Arc::strong_count(set) == 1).cloned();
              let set = free.unwrap_or_else(|| {
+@@ -546,7 +550,7 @@ fn intels_chain_shows_a_picture_between_two() {
+             }
+             engine.fly(n, &gpu.queue).unwrap();
+             let step = std::time::Duration::from_millis(10);
+-            paced.give(paced::Frame { set, before: 0, made: engine.n, step, begun: None, inputs: Some(inputs.clone()) }).unwrap();
++            paced.give(paced::Frame { set, before: 0, made: engine.n, step, begun: None, inputs: Some(inputs.clone()) }, false).unwrap();
+         }
+         // (Until all are shown.)
+         paced.change(SIZE, format).unwrap();
 @@ -569,6 +573,6 @@ fn intels_chain_shows_a_picture_between_two() {
      let short = steps.iter().filter(|g| **g < mean / 5.0).count();
      let some = steps.iter().skip(40).take(12).map(|g| (g * 10.0).round() / 10.0).collect::<Vec<_>>();
@@ -25650,10 +26045,10 @@ index f15cb1e..fae31f2 100644
 +    s.d.quiet();
 +}
 diff --git a/crates/hustler-pc/src/render/submit.rs b/crates/hustler-pc/src/render/submit.rs
-index f730beb..a52c204 100644
+index f730beb..8054e14 100644
 --- a/crates/hustler-pc/src/render/submit.rs
 +++ b/crates/hustler-pc/src/render/submit.rs
-@@ -212,8 +212,174 @@ static LANDED: [Mutex<(u64, Option<Instant>)>; QUEUES] = [const { Mutex::new((0,
+@@ -212,8 +212,181 @@ static LANDED: [Mutex<(u64, Option<Instant>)>; QUEUES] = [const { Mutex::new((0,
  /// Microseconds each had nothing to do, and how many times. (Likewise.)
  static IDLE: [[AtomicU64; 2]; QUEUES] = [const { [const { AtomicU64::new(0) }; 2] }; QUEUES];
  
@@ -25744,6 +26139,13 @@ index f730beb..a52c204 100644
 +    assert_eq!(h.more, 0);
 +}
 +
++/// The timeline hears of a word: a queue is to write it, waits for it, or the processor wrote it.
++fn traced(what: char, queue: usize, address: u64, value: u64) {
++    if clock::timeline() {
++        super::hold::trace(&format!("{what};{queue:x};{address:x}"), value as f64);
++    }
++}
++
 +impl Fed {
 +    /// Groups the card has, the one that runs among them.
 +    const AT_HAND: u64 = 2;
@@ -25778,7 +26180,7 @@ index f730beb..a52c204 100644
 +        if dry && self.first.swap(false, Relaxed) == false {
 +            DRY_US.fetch_add((self.born.elapsed().as_micros() as u64).saturating_sub(last), Relaxed);
 +        }
-+        let at_hand = self.at_hand.unwrap_or_else(|| Self::AT_HAND + lock(&HAND).more);
++        let at_hand = self.at_hand.unwrap_or_else(|| Self::AT_HAND + lock(&HAND).more + u64::from(super::duel::on("hand", false)));
 +        let want = (sent + 1).saturating_sub(at_hand);
 +        // SAFETY: a fence and an event that live as long as `self`.
 +        while super::screen::pictures_due() && unsafe { self.fence.GetCompletedValue() } < want {
@@ -25828,7 +26230,7 @@ index f730beb..a52c204 100644
      device: ID3D12Device1,
      /// Who puts memory behind addresses our lists use: the queues wait for it.
      mapper: Arc<Mapper>,
-@@ -242,6 +408,7 @@ impl Submission {
+@@ -242,6 +415,7 @@ impl Submission {
              card(unsafe { device.CreateCommandQueue(&desc) }.map_err(err("a queue for dispatches"))?, 1)
          };
          Ok(Submission {
@@ -25836,7 +26238,7 @@ index f730beb..a52c204 100644
              cards: [card(graphics, 0)?, compute()?, compute()?, compute()?, compute()?],
              device: device.cast().map_err(err("a device that waits for several fences"))?,
              mapper,
-@@ -275,6 +442,7 @@ impl Submission {
+@@ -275,6 +449,7 @@ impl Submission {
                          Ok(list) if kind == card.kind => {
                              super::between::sent(&open.list);
                              super::listing::ran(open.name, which);
@@ -25844,16 +26246,19 @@ index f730beb..a52c204 100644
                              labels::went("run", which, open.name, 0);
                              g.group.push(Some(list));
                              g.ran.push((open.number, open.marks));
-@@ -314,8 +482,31 @@ impl Submission {
+@@ -314,8 +489,34 @@ impl Submission {
          slow::span(began, "waits for mappings", String::new);
          self.idled(which, g.signalled);
          let calls = Instant::now();
 -        // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
 -        unsafe { queue.ExecuteCommandLists(&g.group) };
++        if clock::timeline() {
++            super::hold::trace(&format!("S{which}"), g.group.len() as f64);
++        }
 +        if which == 0 {
 +            super::hold::lists();
 +        }
-+        match self.fed.as_ref().filter(|_| which == 0 && super::screen::pictures_due()) {
++        match self.fed.as_ref().filter(|_| which == 0 && super::screen::pictures_due() && super::duel::on("fed", true)) {
 +            Some(fed) => {
 +                for one in g.group.chunks(1) {
 +                    fed.turn();
@@ -25878,7 +26283,7 @@ index f730beb..a52c204 100644
          slow::span(calls, "hands over lists", || format!(" {which}x{}", g.group.len()));
          labels::went("called", which, began.elapsed().as_micros() as u64, g.group.len() as u64);
          g.group.clear();
-@@ -487,7 +678,7 @@ impl Submission {
+@@ -487,7 +688,7 @@ impl Submission {
      /// A list of ours that will not run.
      fn lost(&self, open: Open, how: &AtomicU64) {
          how.fetch_add(1, Relaxed);
@@ -25887,7 +26292,7 @@ index f730beb..a52c204 100644
      }
  
      /// What the engine's list had in it when it began anew.
-@@ -582,6 +773,7 @@ impl Lists for Submission {
+@@ -582,6 +783,7 @@ impl Lists for Submission {
      }
  
      fn waste(&self, open: Open) {
@@ -25895,6 +26300,30 @@ index f730beb..a52c204 100644
          self.give_back(open.number);
      }
  
+@@ -700,6 +902,7 @@ impl Signals {
+ 
+     fn write(&self, queue: &ID3D12CommandQueue, address: u64, value: u64) {
+         self.writes.fetch_add(1, Relaxed);
++        traced('G', queue.as_raw() as usize, address, value);
+         let Some((fence, _)) = self.fence(address, Some(value)) else { return };
+         // SAFETY: a fence that lives as long as `self`.
+         let _ = unsafe { queue.Signal(&fence, value) };
+@@ -708,6 +911,7 @@ impl Signals {
+ 
+     fn wait(&self, queue: &ID3D12CommandQueue, address: u64, value: u64) {
+         self.waits.fetch_add(1, Relaxed);
++        traced('W', queue.as_raw() as usize, address, value);
+         let Some((fence, followed)) = self.fence(address, None) else { return };
+         // SAFETY: as above, and a plain query.
+         let there = unsafe {
+@@ -723,6 +927,7 @@ impl Signals {
+ 
+     fn told(&self, address: u64, value: u64) {
+         self.told.fetch_add(1, Relaxed);
++        traced('T', 0, address, value);
+         let Some((fence, _)) = self.fence(address, Some(value)) else { return };
+         // SAFETY: as above.
+         let _ = unsafe { fence.Signal(value) };
 diff --git a/crates/hustler-pc/src/render/testgpu.rs b/crates/hustler-pc/src/render/testgpu.rs
 index 0f665c9..420bbe5 100644
 --- a/crates/hustler-pc/src/render/testgpu.rs
@@ -27555,7 +27984,7 @@ index 692e1a2..3b1ccab 100644
  
  /// The profile an environment variable asks for.
 diff --git a/crates/hustler-pc/src/start.rs b/crates/hustler-pc/src/start.rs
-index 75e0875..5648e3b 100644
+index 75e0875..efc2ca6 100644
 --- a/crates/hustler-pc/src/start.rs
 +++ b/crates/hustler-pc/src/start.rs
 @@ -136,7 +136,7 @@ fn game(at: &Folders) -> Result<Game, String> {
@@ -27567,7 +27996,15 @@ index 75e0875..5648e3b 100644
          storage: at.kept("storage")?,
          storage_bytes: title::STORAGE_BYTES,
          model: if small { "Xbox Series S" } else { "Xbox Series X" },
-@@ -188,7 +188,7 @@ fn set_up() -> Result<Option<usize>, String> {
+@@ -179,6 +179,7 @@ fn set_up() -> Result<Option<usize>, String> {
+     system::copies::before_play(&at.data);
+     render::from_the_game(&places, &at.game)?;
+     // (Others' changes go into the program as it is, before ours.)
++    render::settle_diagnostics();
+     mods::load_mods();
+     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
+     let base = image.base();
+@@ -188,7 +189,7 @@ fn set_up() -> Result<Option<usize>, String> {
      crashes(&at, base);
      let game = game(&at)?;
      session::begins(&game, &at.data);
@@ -27576,7 +28013,7 @@ index 75e0875..5648e3b 100644
      // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
      unsafe {
          // (First of all: it moves what other changes would keep the address of.)
-@@ -213,6 +213,12 @@ fn set_up() -> Result<Option<usize>, String> {
+@@ -213,6 +214,12 @@ fn set_up() -> Result<Option<usize>, String> {
      let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();
      // (Only with `LARP_PC_CENSUS`.)
      system::census::install(&programs)?;
@@ -27589,6 +28026,16 @@ index 75e0875..5648e3b 100644
      system::discord::begin();
      tracing::info!("everything is in place; the game begins");
      // SAFETY: all that the program and its libraries ask for is filled in.
+@@ -234,6 +241,9 @@ fn crashes(at: &Folders, base: usize) {
+     // (A mission's script that lets go of what it never had, and a search that finds no model.)
+     let on = larp_loader::guard_scripts(base);
+     tracing::info!("a script's clean-up and a search without their data are {}", if on { "answered (LARP_SCRIPT_NULL=0: not)" } else { "left to crash" });
++    // (Two things that touched, one of them gone before the game has looked at how.)
++    let on = larp_loader::guard_collisions(base);
++    tracing::info!("a collision of things that are gone is {}", if on { "passed over (LARP_SCRIPT_NULL=0: not)" } else { "left to crash" });
+     // (A frame so long that its jobs find the ones before still at work.)
+     if !larp_loader::wait_for_contexts(base) {
+         tracing::warn!("jobs that find no context free are left to crash: another program");
 diff --git a/crates/hustler-pc/src/system/ending.rs b/crates/hustler-pc/src/system/ending.rs
 index ec0abde..f517363 100644
 --- a/crates/hustler-pc/src/system/ending.rs
@@ -28302,6 +28749,194 @@ index 7ea53d6..c064c31 100644
  /// Read a switch from a value already read, as [`on`] does; `name` is only
  /// for the warning.
  fn value_on(name: &str, value: Option<&OsStr>) -> bool {
+diff --git a/crates/larp-loader/src/collision_guard.rs b/crates/larp-loader/src/collision_guard.rs
+new file mode 100644
+index 0000000..61e8334
+--- /dev/null
++++ b/crates/larp-loader/src/collision_guard.rs
+@@ -0,0 +1,169 @@
++//! Two things that have touched, and are gone before the game has looked at how (build 1.0.2.1). On by default;
++//! `LARP_SCRIPT_NULL=0` leaves the crashes, as it does those of [`crate::script_null`].
++//!
++//! Jobs take the pairs of things that touch from one list (`+0x4fc1250`) and look at each (`+0x115100`). It asks first
++//! whether the pair has contacts, and passes over one without. Its contacts can go while it is at work: then it reads the
++//! first of none (`+0x115465`), and the game ends. So it does when one of the two things has gone by the time it is looked
++//! up (`+0x115189` and `+0x115191`), for the look-up then gives nothing. Each goes where the function itself goes with a
++//! pair it has nothing to do for: its own end.
++//!
++//! The first was met once, in a car carried over the city faster than it loads. The other two are from the code alone.
++
++use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
++
++use windows_sys::Win32::Foundation::EXCEPTION_ACCESS_VIOLATION;
++use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_RECORD};
++
++use crate::script_null::read;
++
++/// `movzx r12d,[rdi+0x155]` and `movzx r10d,[rbx+0x155]`: what kind of thing each of the two is.
++const KINDS_RVA: usize = 0x11_5189;
++const KINDS: [u8; 16] = [0x44, 0x0f, 0xb6, 0xa7, 0x55, 0x01, 0, 0, 0x44, 0x0f, 0xb6, 0x93, 0x55, 0x01, 0, 0];
++const KIND_AT: usize = 0x155;
++/// From `mov rdx,[rsi+0x10]`, the first contact, to the function's `ret`.
++const CONTACT_RVA: usize = 0x11_5459;
++const CONTACT: [u8; 65] = [
++    0x48, 0x8b, 0x56, 0x10, 0x80, 0xe1, 0x01, 0x24, 0x01, 0x41, 0x89, 0xd8, 0xc5, 0xfa, 0x10, 0x42, 0x58, 0x48, 0x8b, 0x54, 0x24, 0x70,
++    0x88, 0x4c, 0x24, 0x30, 0x4c, 0x89, 0xf9, 0x88, 0x44, 0x24, 0x28, 0xc5, 0xfa, 0x11, 0x44, 0x24, 0x20, 0xe8, 0x3b, 0xae, 0x26, 0x03,
++    0x90, 0x48, 0x81, 0xc4, 0xa8, 0, 0, 0, 0x5b, 0x5d, 0x5f, 0x5e, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0xc3,
++];
++/// `vmovss xmm0,[rdx+0x58]`, and what it reads of a contact.
++const READ_RVA: usize = 0x11_5465;
++const READ_AT: usize = 0x58;
++/// The function's end: it gives its frame back and returns.
++const END_RVA: usize = 0x11_5485;
++
++/// Where the program is mapped, or 0 if it is another one or the guard is off.
++static BASE: AtomicUsize = AtomicUsize::new(0);
++static TIMES: AtomicU32 = AtomicU32::new(0);
++/// The log names so many.
++const TOLD: u32 = 8;
++
++/// Has them answered in the program mapped at `base`, if its code is the known one; whether it does. Call before any of it runs.
++pub fn guard_collisions(base: usize) -> bool {
++    let on = !crate::script_null::turned_off() && base != 0 && known(base);
++    BASE.store(if on { base } else { 0 }, Relaxed);
++    on
++}
++
++fn known(base: usize) -> bool {
++    base.checked_add(KINDS_RVA).and_then(read) == Some(KINDS) && base.checked_add(CONTACT_RVA).and_then(read) == Some(CONTACT)
++}
++
++/// For the exception handler: `true` if `ctx` now goes on past the fault. `false` leaves everything as it was.
++pub(crate) fn recover(fault: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
++    let base = BASE.load(Relaxed);
++    if base == 0 || !recover_for(base, fault, ctx) {
++        return false;
++    }
++    let times = TIMES.fetch_add(1, Relaxed) + 1;
++    if times <= TOLD {
++        tracing::warn!("two things that touched were gone before the game had looked at how, passed over ({times} times; LARP_SCRIPT_NULL)");
++    }
++    true
++}
++
++fn recover_for(base: usize, fault: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> bool {
++    if fault.ExceptionCode != EXCEPTION_ACCESS_VIOLATION
++        || fault.ExceptionFlags != 0
++        || fault.NumberParameters != 2
++        || fault.ExceptionInformation[0] != 0
++        || fault.ExceptionAddress as usize != ctx.Rip as usize
++    {
++        return false;
++    }
++    const SECOND_RVA: usize = KINDS_RVA + 8;
++    let (nothing, at) = match (ctx.Rip as usize).wrapping_sub(base) {
++        READ_RVA => (ctx.Rdx, READ_AT),
++        KINDS_RVA => (ctx.Rdi, KIND_AT),
++        SECOND_RVA => (ctx.Rbx, KIND_AT),
++        _ => return false,
++    };
++    if nothing != 0 || fault.ExceptionInformation[1] != at || !known(base) {
++        return false;
++    }
++    ctx.Rip = (base + END_RVA) as u64;
++    true
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn image() -> Vec<u8> {
++        let mut image = vec![0u8; CONTACT_RVA + CONTACT.len()];
++        image[KINDS_RVA..][..KINDS.len()].copy_from_slice(&KINDS);
++        image[CONTACT_RVA..][..CONTACT.len()].copy_from_slice(&CONTACT);
++        image
++    }
++
++    /// A read through nothing at `rva`, with every other register something.
++    fn fault(base: usize, rva: usize, at: usize) -> (EXCEPTION_RECORD, CONTEXT) {
++        // SAFETY: the Windows structs contain integral fields, pointers and byte arrays.
++        let (mut fault, mut ctx): (EXCEPTION_RECORD, CONTEXT) = unsafe { std::mem::zeroed() };
++        fault.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
++        fault.ExceptionAddress = (base + rva) as *mut _;
++        fault.NumberParameters = 2;
++        fault.ExceptionInformation[1] = at;
++        (ctx.Rip, ctx.Rdx, ctx.Rdi, ctx.Rbx, ctx.Rsp) = ((base + rva) as u64, 1, 1, 1, 0x1000);
++        match rva {
++            READ_RVA => ctx.Rdx = 0,
++            KINDS_RVA => ctx.Rdi = 0,
++            _ => ctx.Rbx = 0,
++        }
++        (fault, ctx)
++    }
++
++    const ALL: [(usize, usize); 3] = [(READ_RVA, READ_AT), (KINDS_RVA, KIND_AT), (KINDS_RVA + 8, KIND_AT)];
++
++    #[test]
++    fn the_places_are_where_the_code_has_them() {
++        assert_eq!(CONTACT[READ_RVA - CONTACT_RVA..][..5], [0xc5, 0xfa, 0x10, 0x42, 0x58]);
++        // The `nop` before the frame is given back.
++        assert_eq!(CONTACT[END_RVA - CONTACT_RVA..][..4], [0x90, 0x48, 0x81, 0xc4]);
++        assert_eq!(CONTACT.last(), Some(&0xc3));
++    }
++
++    #[test]
++    fn a_pair_that_is_gone_is_passed_over_and_nothing_else_is() {
++        let mut image = image();
++        let base = image.as_ptr() as usize;
++        for (rva, at) in ALL {
++            let run = |spoil: fn(&mut EXCEPTION_RECORD, &mut CONTEXT)| {
++                let (mut record, mut ctx) = fault(base, rva, at);
++                spoil(&mut record, &mut ctx);
++                let before = ctx.Rip;
++                let answered = recover_for(base, &record, &mut ctx);
++                assert_eq!(ctx.Rip, if answered { (base + END_RVA) as u64 } else { before });
++                assert_eq!(ctx.Rsp, 0x1000);
++                answered
++            };
++            assert!(run(|_, _| ()));
++            // A write, another address, a thing that is there, another place.
++            assert!(!run(|r, _| r.ExceptionInformation[0] = 1));
++            assert!(!run(|r, _| r.ExceptionInformation[1] += 8));
++            assert!(!run(|_, c| (c.Rdx, c.Rdi, c.Rbx) = (1, 1, 1)));
++            assert!(!run(|r, c| {
++                c.Rip += 1;
++                r.ExceptionAddress = c.Rip as *mut _;
++            }));
++            assert!(!run(|r, _| r.ExceptionFlags = 1));
++        }
++        // Another program.
++        for at in [KINDS_RVA, CONTACT_RVA, CONTACT_RVA + CONTACT.len() - 1] {
++            image[at] ^= 1;
++            std::hint::black_box(&mut image);
++            assert!(!known(base) && !guard_collisions(base), "{at:#x}");
++            let (record, mut ctx) = fault(base, READ_RVA, READ_AT);
++            assert!(!recover_for(base, &record, &mut ctx));
++            image[at] ^= 1;
++            std::hint::black_box(&mut image);
++        }
++        // Armed, by the way the handler takes, and not any more.
++        let (record, ctx) = fault(base, READ_RVA, READ_AT);
++        assert!(!recover(&record, &mut { ctx }));
++        assert!(guard_collisions(base) && recover(&record, &mut { ctx }));
++        assert_eq!(TIMES.load(Relaxed), 1);
++        assert!(!guard_collisions(0) && !recover(&record, &mut { ctx }));
++    }
++}
+diff --git a/crates/larp-loader/src/crash.rs b/crates/larp-loader/src/crash.rs
+index 929ea32..5e34d38 100644
+--- a/crates/larp-loader/src/crash.rs
++++ b/crates/larp-loader/src/crash.rs
+@@ -403,7 +403,7 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
+         && {
+             // SAFETY: as above.
+             let context = unsafe { &mut *(*info).ContextRecord };
+-            crate::parachute_guard::recover(fault, context) || crate::script_null::recover(fault, context) || crate::script_guard::recover(fault, context)
++            crate::parachute_guard::recover(fault, context) || crate::script_null::recover(fault, context) || crate::script_guard::recover(fault, context) || crate::collision_guard::recover(fault, context)
+         }
+     {
+         return -1; // EXCEPTION_CONTINUE_EXECUTION
 diff --git a/crates/larp-loader/src/detour.rs b/crates/larp-loader/src/detour.rs
 index a36edff..7e52181 100644
 --- a/crates/larp-loader/src/detour.rs
@@ -28340,10 +28975,25 @@ index a36edff..7e52181 100644
  /// 32-bit displacement) jump to `hook` in place of the code it named. It is
  /// for a tail jump: the jumping function has already taken its frame down,
 diff --git a/crates/larp-loader/src/lib.rs b/crates/larp-loader/src/lib.rs
-index c6fa5c0..6f367fc 100644
+index c6fa5c0..31bacc0 100644
 --- a/crates/larp-loader/src/lib.rs
 +++ b/crates/larp-loader/src/lib.rs
-@@ -56,7 +56,7 @@ pub use parachute_guard::enable_parachute_guard;
+@@ -26,6 +26,7 @@ mod console_insn;
+ mod crash;
+ mod frame_contexts;
+ mod frame_pools;
++mod collision_guard;
+ mod parachute_guard;
+ mod script_guard;
+ mod script_null;
+@@ -50,13 +51,14 @@ pub use crash::{
+     before_a_crash_ends_it, locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+     report_unhandled_crashes, tell_about_memory,
+ };
++pub use collision_guard::guard_collisions;
+ pub use frame_contexts::wait_for_contexts;
+ pub use frame_pools::wait_for_pools;
+ pub use parachute_guard::enable_parachute_guard;
  pub use script_guard::guard_scripts;
  pub use script_null::answer_gone_objects;
  pub use after::call_after;
